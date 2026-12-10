@@ -368,6 +368,109 @@ Claude Code
   check('claude chat page is not usage', parseClaudeUsage('How can I help you today?'), null);
 }
 
+const CLAUDE_RECENTS = `
+析方案
+32GB 内存下草稿模型取舍
+View all
+前沿AI产品分析
+AI Portfolio 产品点子
+LingoClaw 开源与商业化策略
+GitHub 多 agent 评审路由
+Coding agent usage widget
+Hermes Agent 与 oLlama 集成
+1 session: Estha for Mac agentic apps (Unread)
+Recents
+`;
+
+const CLAUDE_USAGE_2026_12_EXPANDED = `
+Your usage Max
+Fresh week. 6% of your weekly limit used.
+Current session
+Resets at 4:20 PM
+38%
+This week
+Resets Saturday 5:00 PM
+6%
+Claude Code
+2%
+Chats
+4%
+Fable
+Up to 50% of your weekly limit
+8% of Fable limit
+Resets Saturday 5:00 PM
+Limit resets
+3 available
+Full reset
+`;
+
+const CLAUDE_USAGE_2026_12_COLLAPSED = `
+Your usage Max
+Fresh week. 6% of your weekly limit used.
+Current session
+Resets at 4:20 PM
+38%
+This week
+Resets Saturday 5:00 PM
+6%
+Limit resets
+3 available
+Full reset
+`;
+
+{
+  const p = parseClaudeUsage(CLAUDE_RECENTS + CLAUDE_USAGE_2026_12_EXPANDED);
+  check('claude 2026-12 weekly from Fresh week, not Fable or Claude Code', p && p.weekly, 6);
+  check('claude 2026-12 weekly reset Saturday', p && p.weeklyReset, 'Saturday 5:00 PM');
+  check('claude 2026-12 session bare 38%', p && p.session, 38);
+  check('claude 2026-12 session reset', p && p.sessionReset, 'at 4:20 PM');
+}
+
+{
+  const p = parseClaudeUsage(CLAUDE_USAGE_2026_12_COLLAPSED);
+  check('claude 2026-12 collapsed This week still 6%', p && p.weekly, 6);
+  check('claude 2026-12 collapsed session 38%', p && p.session, 38);
+}
+
+{
+  check('claude recents / usage widget is not leftover', parseClaudeUsage(CLAUDE_RECENTS), null);
+}
+
+{
+  const p = parseClaudeUsage(`
+Your usage Max
+Fable
+Up to 50% of your weekly limit
+8% of Fable limit
+Resets Saturday 5:00 PM
+Claude Code
+2%
+Chats
+4%
+`);
+  check('claude Fable / product rows fail closed', p, null);
+}
+
+{
+  const { classifyCaptureFailure, captureTextSample } = ctx;
+  check(
+    'claude recents classify as closed overlay, not parse_failed',
+    classifyCaptureFailure('claude.ai', CLAUDE_RECENTS + '\nSome doc is 32% done'),
+    'usage_view_closed',
+  );
+  check(
+    'claude usage panel with unreadable numbers is parse_failed',
+    classifyCaptureFailure('claude.ai', 'Your usage Max plan\nThis week leftover unknown\nCurrent session still loading'),
+    'parse_failed',
+  );
+  const sample = captureTextSample(CLAUDE_RECENTS + CLAUDE_USAGE_2026_12_EXPANDED);
+  check(
+    'claude text sample starts at Your usage, not usage widget',
+    !!(sample && /^Your usage/.test(sample.replace(/^…/, '')) && !/usage widget/.test(sample)),
+    true,
+  );
+}
+
 const { parseCodexUsage } = ctx;
 if (typeof parseCodexUsage !== 'function') {
   console.error('parseCodexUsage was not loaded from parse.js');

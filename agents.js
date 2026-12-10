@@ -11,7 +11,10 @@ const AGENTS = [
     kind: 'code',
     page: 'https://claude.ai/new#settings/usage',
     scrape: ['https://claude.ai/new?cawrefresh=1#settings/usage'],
-    foreground: false,
+    // Usage lives in a settings overlay on /new. Background tabs often never
+    // open that hash modal (chat recents scrape instead), so a manual refresh
+    // briefly brings the tab forward — same pattern as Grok / Cursor.
+    foreground: true,
   },
   {
     id: 'codex',

@@ -222,13 +222,33 @@ function codexBlock(T, startRe, endRe) {
   return rest.slice(0, end);
 }
 
-function claudePctUsed(block) {
-  if (!block) return null;
-  const m = block.match(/(\d+)\s*%\s*used/i);
-  if (!m) return null;
-  const n = parseInt(m[1], 10);
+function claudeClampPct(n) {
   if (!Number.isFinite(n) || n < 0 || n > 100) return null;
   return n;
+}
+
+function claudePctUsed(block) {
+  if (!block) return null;
+  // "8% used" or "6% of your weekly limit used" (Fresh week headline).
+  const m = String(block).match(/(\d+)\s*%\s*(?:of\s+your\s+weekly\s+limit\s+)?used/i);
+  if (!m) return null;
+  return claudeClampPct(parseInt(m[1], 10));
+}
+
+function claudeBarePct(block) {
+  if (!block) return null;
+  // 2026-12 rows dropped "used" next to the bar ("This week 6%", "Current session 38%").
+  // Never take Fable's "8% of Fable limit" or the "Up to 50% of your weekly limit" cap.
+  const cleaned = String(block).replace(/up to\s+\d+\s*%[^\n]*/ig, '');
+  const m = cleaned.match(/(\d+)\s*%(?!\s*of\s+Fable)/i);
+  if (!m) return null;
+  return claudeClampPct(parseInt(m[1], 10));
+}
+
+function claudeRowUsed(block) {
+  const named = claudePctUsed(block);
+  if (named != null) return named;
+  return claudeBarePct(block);
 }
 
 function claudeResetsText(block) {
@@ -239,27 +259,55 @@ function claudeResetsText(block) {
   return s || null;
 }
 
-// Claude usage: legacy "All models" / "Current session", or 2026-09
-// "This week" / "Current session". Ignore Fable's extra weekly row and
-// "This week's usage by product" (Claude Code 98% is share-of-week, not leftover).
+const CLAUDE_USAGE_START = /Your usage\b|Fresh week\b|\bAll models\b|\bCurrent session\b|(?<!Fable\s)This week(?!['’]s)/i;
+const CLAUDE_WEEKLY_START = /All models|(?<!Fable\s)This week(?!['’]s)/i;
+const CLAUDE_WEEKLY_END = /Current session|Fable(?:\s+this week)?\b|Usage credits|This week['’]s usage|Limit resets/i;
+const CLAUDE_SESSION_END = /This week(?!['’]s)|All models|Fable(?:\s+this week)?\b|Usage credits|Limit resets/i;
+const CLAUDE_PRODUCT_ROW = /\n\s*(?:Claude Code|Chats|Cowork)\b/i;
+
+function claudeUsageSlice(T) {
+  if (!T) return T;
+  const start = T.search(CLAUDE_USAGE_START);
+  if (start < 0) return T;
+  return T.slice(start, start + 5000);
+}
+
+function claudeLooksLikeUsage(T) {
+  if (!T) return false;
+  CLAUDE_USAGE_START.lastIndex = 0;
+  return CLAUDE_USAGE_START.test(T);
+}
+
+function claudeParentRow(block) {
+  if (!block) return block;
+  const cut = block.search(CLAUDE_PRODUCT_ROW);
+  return cut < 0 ? block : block.slice(0, cut);
+}
+
+// Claude usage: legacy "All models" / "Current session", 2026-09
+// "This week" / "Current session", or 2026-12 "Fresh week" + bare "6%"
+// rows with an expandable This week (Claude Code / Chats shares). Ignore
+// Fable and product rows — those are not weekly leftover.
 function parseClaudeUsage(T) {
   if (!T) return null;
-  const weeklyBlock = codexBlock(
-    T,
-    /All models|(?<!Fable\s)This week(?!['’]s)/i,
-    /Current session|Fable this week|Usage credits|This week['’]s usage/i
-  );
-  const weekly = claudePctUsed(weeklyBlock);
+  T = claudeUsageSlice(T);
+  if (!claudeLooksLikeUsage(T)) return null;
+
+  const headline = T.match(/(\d+)\s*%\s*of\s+your\s+weekly\s+limit\s+used/i);
+  const headlineWeekly = headline ? claudeClampPct(parseInt(headline[1], 10)) : null;
+
+  const weeklyBlock = codexBlock(T, CLAUDE_WEEKLY_START, CLAUDE_WEEKLY_END);
+  const weeklyRow = claudeParentRow(weeklyBlock);
+  let weekly = headlineWeekly;
+  if (weekly == null) weekly = claudeRowUsed(weeklyRow);
+  if (weekly == null) weekly = claudeRowUsed(weeklyBlock);
   if (weekly == null) return null;
-  const sessionBlock = codexBlock(
-    T,
-    /Current session/i,
-    /This week(?!['’]s)|All models|Fable this week|Usage credits/i
-  );
-  const session = claudePctUsed(sessionBlock);
+
+  const sessionBlock = codexBlock(T, /Current session/i, CLAUDE_SESSION_END);
+  const session = claudeRowUsed(claudeParentRow(sessionBlock));
   return {
     weekly,
-    weeklyReset: claudeResetsText(weeklyBlock),
+    weeklyReset: claudeResetsText(weeklyRow) || claudeResetsText(weeklyBlock),
     session,
     sessionReset: session == null ? null : claudeResetsText(sessionBlock),
   };
@@ -567,6 +615,12 @@ function classifyCaptureFailure(host, text) {
     if (!/SuperGrok|Weekly[^.]{0,20}Limit|Total Usage|Extra Usage Credits/i.test(T)) return 'usage_view_closed';
     return 'parse_failed';
   }
+  if ((host || '').includes('claude.ai')) {
+    // Chat recents on /new often contain "usage widget" and stray percents.
+    // Without the usage panel itself, this is a closed overlay, not a parse miss.
+    if (!claudeLooksLikeUsage(T)) return 'usage_view_closed';
+    return 'parse_failed';
+  }
   if (!/\d\s*%/.test(T)) return 'usage_view_closed';
   return 'parse_failed';
 }
@@ -578,8 +632,15 @@ function captureTextSample(text, max) {
   const limit = max || 700;
   let T = (text || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
   T = T.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]');
-  const anchor = T.search(/SuperGrok|Weekly|Usage|usage limit|Current usage|Cursor Models/i);
-  const start = anchor > 200 ? anchor - 200 : 0;
+  CLAUDE_USAGE_START.lastIndex = 0;
+  const usage = T.search(CLAUDE_USAGE_START);
+  const anchor = usage >= 0
+    ? usage
+    : T.search(/SuperGrok|Weekly limit|Total Usage|usage limit|Current usage|Cursor Models/i);
+  // Start at the usage panel when we found it — 200 chars of chat recents
+  // before "Your usage" is how the log ended up sampling the wrong page.
+  const pad = usage >= 0 ? 0 : 200;
+  const start = anchor > pad ? anchor - pad : 0;
   let s = T.slice(start, start + limit);
   if (start > 0) s = '…' + s;
   if (start + limit < T.length) s += '…';

@@ -55,21 +55,32 @@ function makeAgents() {
   const one = (a) => ({ agents: a ? [a] : [], waiting: false });
 
   if (h.includes('claude.ai')) {
-    const parsed = parseClaudeUsage(T);
-    if (!parsed) return one(null);
-    const limits = [{
-      label: 'Weekly (All models)',
-      percent_left: 100 - parsed.weekly,
-      resets_text: parsed.weeklyReset,
-    }];
-    if (parsed.session != null) {
-      limits.push({
-        label: 'Session (5h)',
-        percent_left: 100 - parsed.session,
-        resets_text: parsed.sessionReset,
-      });
+    const usageText = claudeUsageText() || T;
+    const parsed = parseClaudeUsage(usageText);
+    if (parsed) {
+      const limits = [{
+        label: 'Weekly (All models)',
+        percent_left: 100 - parsed.weekly,
+        resets_text: parsed.weeklyReset,
+      }];
+      if (parsed.session != null) {
+        limits.push({
+          label: 'Session (5h)',
+          percent_left: 100 - parsed.session,
+          resets_text: parsed.sessionReset,
+        });
+      }
+      return one({ id: 'claude-code', name: 'Claude Code', color: '#D97757', limits });
     }
-    return one({ id: 'claude-code', name: 'Claude Code', color: '#D97757', limits });
+    // Hash/scrape tab on /new is the chat shell until the settings overlay
+    // hydrates. Keep waiting instead of parsing recents as leftover.
+    const wantUsage = /settings\/usage/i.test((L().hash || ''))
+      || /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '');
+    const looksUsage = typeof claudeLooksLikeUsage === 'function'
+      ? claudeLooksLikeUsage(usageText)
+      : /Your usage|Fresh week|Current session|This week|All models/i.test(usageText);
+    if (wantUsage && !looksUsage) return { agents: [], waiting: true };
+    return one(null);
   }
 
   if (h.includes('chatgpt.com')) {
@@ -207,7 +218,62 @@ function failureDetail(id, text) {
 
 function pageText() {
   if (!document.body) return '';
-  try { return (document.body.innerText || '') + '\n' + deepText(document.body); } catch (e) { return document.body.innerText || ''; }
+  try {
+    const usage = claudeUsageText();
+    if (usage) return usage;
+    return (document.body.innerText || '') + '\n' + deepText(document.body);
+  } catch (e) { return document.body.innerText || ''; }
+}
+
+function claudeUsageText() {
+  const h = (L().hostname || '');
+  if (!h.includes('claude.ai')) return '';
+  const fromNode = (node) => {
+    if (!node) return '';
+    try {
+      return ((node.innerText || '') + '\n' + deepText(node)).trim();
+    } catch (e) {
+      return ((node && node.innerText) || '').trim();
+    }
+  };
+  const looks = (t) => typeof claudeLooksLikeUsage === 'function'
+    ? claudeLooksLikeUsage(t)
+    : /Your usage|Fresh week|Current session|This week|All models/i.test(t);
+  const roots = [];
+  const collect = (root) => {
+    if (!root || !root.querySelectorAll) return;
+    let found = [];
+    try { found = root.querySelectorAll('dialog, [role="dialog"], [role="alertdialog"]'); } catch (e) { found = []; }
+    for (let i = 0; i < found.length; i++) roots.push(found[i]);
+    try {
+      const all = root.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) collect(all[i].shadowRoot);
+      }
+    } catch (e) {}
+  };
+  try { collect(document); } catch (e) {}
+  for (let i = 0; i < roots.length; i++) {
+    const t = fromNode(roots[i]);
+    if (looks(t) && /\d\s*%/.test(t)) return t;
+  }
+  return '';
+}
+
+// Quiet refresh opens /new?cawrefresh=1#settings/usage. Claude's SPA often
+// drops the hash and leaves the chat shell, so the parser would read recents
+// instead of the usage overlay. Put the hash back on scrape tabs.
+function ensureClaudeUsageView() {
+  if (!inTopFrame()) return;
+  const host = (L().hostname || '');
+  if (!host.includes('claude.ai')) return;
+  const scrape = /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '')
+    || /(?:\?|&)cawrefresh(?:=|&|$)/.test(location.search || '');
+  const want = scrape || /settings\/usage/i.test(L().hash || '');
+  if (!want) return;
+  try {
+    if (!/settings\/usage/i.test(location.hash || '')) location.hash = 'settings/usage';
+  } catch (e) {}
 }
 
 function reportPageOutcomes() {
@@ -563,6 +629,7 @@ function inTopFrame() {
 // 最多盯 36 秒：比 background 杀页的时限短，这样失败原因和文字样本能先报回去。
 const USAGE_WATCH_TICKS = 18;
 function beginUsageWatch() {
+  ensureClaudeUsageView();
   grokRestListen();
   tryOnce();
   if (!done) {

@@ -1,7 +1,7 @@
 // 后台协调"Refresh":
-// - 轻页面(Claude/Codex)：后台悄悄开，抓完自己关。
-// - 重页面(Cursor/Grok)：浏览器会冻结后台标签页导致抓不到，所以逐个"短暂切到前台"、
-//   抓到就自动关，一个接一个，尽量少打扰。
+// - 轻页面(Codex)：后台悄悄开，抓完自己关。
+// - 重页面(Claude/Cursor/Grok)：浏览器会冻结后台标签页导致抓不到，所以逐个"短暂切到前台"、
+//   抓到就自动关，一个接一个，尽量少打扰。 Claude 的用量在 /new 的 hash 浮层里。
 // - 只刷新用户在面板里勾选的产品（enabledAgents，缺省全开）。
 // - 刷新结束后按 agent 记录成/败（refresh.results）。失败文案不要默认写成“可能未登录”。
 
@@ -19,7 +19,7 @@ let quietRunning = false;
 let batchClaimed = false;
 let booting = Promise.resolve();
 
-// 等页面多久：轻页面后台 25s 够用；重页面（Cursor/Grok 的 SPA）首屏加载慢，content.js
+// 等页面多久：轻页面后台 25s 够用；重页面（Claude/Cursor/Grok 的 SPA）首屏加载慢，content.js
 // 自己最多盯 36s 后会先把失败原因和文字样本报回来、再自关，所以这里只是兜底时限。
 const LIGHT_PAGE_MS = 25000;
 const HEAVY_PAGE_MS = 50000;

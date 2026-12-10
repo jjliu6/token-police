@@ -210,6 +210,49 @@ Upgrade
   check(p.agents().length === 0, 'Claude chat /new should not scrape usage');
 }
 {
+  const RECENTS = 'Coding agent usage widget\nView all\nRecents\n1 session: Estha';
+  const p = runPage({
+    host: 'claude.ai',
+    path: '/new',
+    hash: '#settings/usage',
+    search: '?cawrefresh=1',
+    text: RECENTS,
+  });
+  check(p.agents().length === 0, 'Claude scrape must not save recents as leftover');
+  for (let i = 0; i < 31; i++) p.tick();
+  const fail = p.failures()[0];
+  check(fail && fail.agent_id === 'claude-code' && fail.reason === 'usage_view_closed',
+    `Claude chat shell on a scrape tab should be usage_view_closed, got ${JSON.stringify(p.failures())}`);
+}
+{
+  const NEW_CLAUDE_BARE = `
+Coding agent usage widget
+View all
+Your usage Max
+Fresh week. 6% of your weekly limit used.
+Current session
+Resets at 4:20 PM
+38%
+This week
+Resets Saturday 5:00 PM
+6%
+Claude Code
+2%
+Chats
+4%
+Fable
+Up to 50% of your weekly limit
+8% of Fable limit
+`;
+  const p = runPage({ host: 'claude.ai', path: '/new', hash: '#settings/usage', text: NEW_CLAUDE_BARE });
+  const c = p.agents()[0];
+  check(c && c.id === 'claude-code' && c.limits[0].percent_left === 94,
+    `2026-12 Claude weekly leftover from Fresh week 6%, got ${JSON.stringify(c && c.limits[0])}`);
+  check(c && c.limits[1] && c.limits[1].percent_left === 62 && c.limits[1].resets_text === 'at 4:20 PM',
+    `2026-12 Claude session leftover from bare 38%, got ${JSON.stringify(c && c.limits[1])}`);
+  check(c && c.limits.length === 2, `2026-12 Claude must not add Fable or Claude Code 2% as leftover, got ${c && c.limits.length} limits`);
+}
+{
   const p = runPage({ host: 'chatgpt.com', path: '/', text: 'What can I help with?' });
   check(p.agents().length === 0, 'ChatGPT chat home should not scrape Codex usage');
 }

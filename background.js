@@ -414,6 +414,93 @@ function clearCaptureLogs() {
   return writeQueue;
 }
 
+// 最近一次抓取失败截图：只留一张（覆盖写），有大小上限。
+// chrome.tabs.captureVisibleTab 只能拍当前窗口的可见标签——后台静默检查开的
+// inactive 页经常没画出来，拍了也是空白，所以只在标签页 active/可见时拍。
+// 空白页（blank_page）和缺区块（section_missing）也不拍。
+const FAILURE_SHOT_KEY = 'lastFailureShot';
+const FAILURE_SHOT_MAX_CHARS = 380000; // ~280KB JPEG data URL
+const FAILURE_SHOT_MIN_CHARS = 6000;   // 明显过小的“空图”丢掉
+const FAILURE_SHOT_SKIP = { blank_page: 1, section_missing: 1 };
+let failureShotInflight = null;
+const failureShotTabs = Object.create(null);
+
+function estimateDataUrlBytes(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return 0;
+  const comma = dataUrl.indexOf(',');
+  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  return Math.floor(b64.length * 0.75);
+}
+
+function captureVisibleTabJpeg(windowId, quality) {
+  return new Promise((resolve) => {
+    if (!chrome.tabs || !chrome.tabs.captureVisibleTab) return resolve(null);
+    const opts = { format: 'jpeg', quality: quality };
+    const done = (dataUrl) => {
+      if (chrome.runtime.lastError || !dataUrl) return resolve(null);
+      resolve(dataUrl);
+    };
+    try {
+      if (windowId == null) chrome.tabs.captureVisibleTab(opts, done);
+      else chrome.tabs.captureVisibleTab(windowId, opts, done);
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+function storeFailureShot(shot) {
+  const run = () => new Promise((resolve) => {
+    chrome.storage.local.set({ [FAILURE_SHOT_KEY]: shot }, resolve);
+  });
+  writeQueue = writeQueue.then(run, run);
+  return writeQueue;
+}
+
+function clearFailureShot() {
+  const run = () => new Promise((resolve) => {
+    chrome.storage.local.remove(FAILURE_SHOT_KEY, resolve);
+  });
+  writeQueue = writeQueue.then(run, run);
+  return writeQueue;
+}
+
+async function maybeCaptureFailureShot(tab, info) {
+  if (!tab || tab.id == null) return null;
+  const reason = info && info.reason;
+  if (reason && FAILURE_SHOT_SKIP[reason]) return null;
+  // 只拍可见标签。静默刷新开 inactive 页时 captureVisibleTab 拍的是别的页 / 空白。
+  if (!tab.active) return null;
+  if (failureShotTabs[tab.id]) return failureShotTabs[tab.id];
+
+  const job = (async () => {
+    let dataUrl = await captureVisibleTabJpeg(tab.windowId, 55);
+    if (!dataUrl) return null;
+    if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) {
+      dataUrl = await captureVisibleTabJpeg(tab.windowId, 35);
+    }
+    if (!dataUrl) return null;
+    if (dataUrl.length < FAILURE_SHOT_MIN_CHARS) return null;
+    if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) return null;
+    const shot = {
+      dataUrl,
+      agent_id: info.agentId,
+      reason: reason || 'read_failed',
+      trigger: info.trigger || 'page',
+      captured_at: Date.now(),
+      bytes: estimateDataUrlBytes(dataUrl),
+    };
+    await storeFailureShot(shot);
+    return shot;
+  })().finally(() => { delete failureShotTabs[tab.id]; });
+
+  failureShotTabs[tab.id] = job;
+  failureShotInflight = job.finally(() => {
+    if (failureShotInflight === job) failureShotInflight = null;
+  });
+  return job;
+}
+
 // 刷新结束后对账。页面自己已经报过失败（带原因和样本）的就不再重复记；
 // 一声不吭就被杀掉的标签页（页面压根没加载到 content.js 运行）记成 tab_timeout。
 async function recordRefreshFailures(list, started, trigger) {
@@ -452,15 +539,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const agent = AGENTS.find((a) => a.id === msg.agent_id);
     if (agent) {
       const trigger = (msg.trigger === 'manual' || msg.trigger === 'automatic') ? msg.trigger : 'page';
-      saveFailedAttempt(
-        agent,
-        msg.status === 'missing' ? 'missing' : 'failed',
-        msg.reason || 'read_failed',
-        trigger,
-        Number(msg.started) || Date.now(),
-        msg.source_url || (sender.tab && sender.tab.url),
-        msg.detail,
-      ).then(() => sendResponse({ ok: true }));
+      const reason = msg.reason || 'read_failed';
+      const tab = sender && sender.tab;
+      Promise.all([
+        saveFailedAttempt(
+          agent,
+          msg.status === 'missing' ? 'missing' : 'failed',
+          reason,
+          trigger,
+          Number(msg.started) || Date.now(),
+          msg.source_url || (tab && tab.url),
+          msg.detail,
+        ),
+        maybeCaptureFailureShot(tab, {
+          agentId: agent.id,
+          reason,
+          trigger,
+        }),
+      ]).then(() => sendResponse({ ok: true }));
       return true;
     }
   }
@@ -477,8 +573,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     clearCaptureLogs().then(() => sendResponse({ ok: true }));
     return true;
   }
+  if (msg && msg.type === 'clearFailureShot') {
+    clearFailureShot().then(() => sendResponse({ ok: true }));
+    return true;
+  }
   if (msg && msg.type === 'closeMe' && sender.tab && sender.tab.id != null) {
-    chrome.tabs.remove(sender.tab.id, () => void chrome.runtime.lastError);
+    // 等失败截图拍完再关页，否则 captureVisibleTab 会落到别的标签 / 空窗。
+    const tid = sender.tab.id;
+    const wait = failureShotInflight || Promise.resolve();
+    wait.finally(() => {
+      chrome.tabs.remove(tid, () => {
+        void chrome.runtime.lastError;
+        try { sendResponse({ ok: true }); } catch (e) {}
+      });
+    });
+    return true;
   }
   if (msg && msg.type === 'refreshAll') runRefresh();
   if (msg && msg.type === 'dispatchOpen' && Array.isArray(msg.jobs)) {

@@ -98,6 +98,11 @@ const I18N = {
     reasonParse: "The page's wording changed and wasn't recognised. The log keeps a text sample so this can be fixed fast.",
     reasonBlank: 'The page never rendered (Chrome froze the background tab). Click Refresh for a foreground read.',
     reasonTimeout: 'The page took too long to load.',
+    viewFailShot: 'View screenshot',
+    failShotTitle: 'Last failure screenshot',
+    failShotClear: 'Clear screenshot',
+    failShotClose: 'Close',
+    failShotAlt: 'Screenshot of the usage page from the last failed scrape',
     logDiag: 'Diagnostics',
     sectionMissing: "Cursor's spending page has no Grok Bot section — untick it in ⚙ if you don't use it.",
     spark7d: 'Remaining % — past 7 days',
@@ -286,6 +291,11 @@ const I18N = {
     reasonParse: 'Le texte de la page a changé et n’a pas été reconnu. Le journal garde un extrait pour corriger vite.',
     reasonBlank: 'La page ne s’est jamais affichée (Chrome a gelé l’onglet en arrière-plan). Clique Rafraîchir pour une lecture au premier plan.',
     reasonTimeout: 'La page a mis trop de temps à charger.',
+    viewFailShot: 'Voir la capture',
+    failShotTitle: 'Dernière capture d’échec',
+    failShotClear: 'Effacer la capture',
+    failShotClose: 'Fermer',
+    failShotAlt: 'Capture de la page d’usage au dernier échec de lecture',
     logDiag: 'Diagnostic',
     sectionMissing: 'La page spending de Cursor n’a pas de bloc Grok Bot — décoche-le dans ⚙ si tu ne l’utilises pas.',
     spark7d: '% restant — 7 derniers jours',
@@ -474,6 +484,11 @@ const I18N = {
     reasonParse: '页面文字变了，没认出来。日志里留有文字样本，方便快速修复。',
     reasonBlank: '页面没渲染出来（后台标签页被 Chrome 冻结）。点"刷新"用前台读取。',
     reasonTimeout: '页面加载超时。',
+    viewFailShot: '查看截图',
+    failShotTitle: '最近一次失败截图',
+    failShotClear: '清除截图',
+    failShotClose: '关闭',
+    failShotAlt: '上次抓取失败时用量页的截图',
     logDiag: '诊断信息',
     sectionMissing: 'Cursor 的 spending 页里没有 Grok Bot 区块，没用到的话可在 ⚙ 里取消勾选。',
     spark7d: '近 7 天剩余额度走势',
@@ -630,6 +645,9 @@ function applyI18n() {
   }
   if (typeof fillShareCard === 'function') fillShareCard();
   if (typeof fillLogsView === 'function') fillLogsView();
+  if (typeof fillFailShotOverlay === 'function' && typeof cachedFailureShot !== 'undefined' && cachedFailureShot) {
+    fillFailShotOverlay(cachedFailureShot);
+  }
   if (typeof renderDispatch === 'function') renderDispatch();
   if (typeof renderCrosscheck === 'function') renderCrosscheck();
 }

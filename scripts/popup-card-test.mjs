@@ -148,6 +148,14 @@ const els = {
   'share-copy': el(),
   'share-x': el(),
   'share-shot': el({ src: '', alt: '' }),
+  'fail-shot-overlay': el({ hidden: true }),
+  'fail-shot-card': el(),
+  'fail-shot-close': el({ setAttribute: noop }),
+  'fail-shot-title': el(),
+  'fail-shot-img': el({ src: '', alt: '' }),
+  'fail-shot-meta': el(),
+  'fail-shot-clear': el(),
+  'fail-shot-done': el(),
   logs: el(),
   'logs-view': el({ hidden: true }),
   'logs-title': el(),
@@ -184,11 +192,15 @@ const popupCtx = {
           Object.assign(store, obj);
           cb && cb();
         },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => { delete store[k]; });
+          cb && cb();
+        },
       },
       onChanged: { addListener: noop },
     },
     runtime: {
-      sendMessage: (msg) => { sent.push(msg); },
+      sendMessage: (msg, cb) => { sent.push(msg); if (cb) cb({ ok: true }); },
       getContexts: () => Promise.resolve([]),
       getURL: (p) => p,
       getManifest: () => ({ version: '1.2.1' }),
@@ -547,6 +559,63 @@ if (failProblems.length) {
 }
 console.log('ok  Failed refresh is visible on the card with an "open page" link');
 console.log('ok  Grok Bot section missing from the Cursor page shows a dedicated hint');
+
+// --- Failure screenshot button + viewer ---
+const shotProblems = [];
+const shot = {
+  dataUrl: 'data:image/jpeg;base64,' + 'Z'.repeat(80),
+  agent_id: 'grok-build',
+  reason: 'parse_failed',
+  trigger: 'manual',
+  captured_at: Date.now() - 60000,
+  bytes: 60,
+};
+const withShot = ctx.card('grok-build', grok, [], true, null, shot);
+if (!withShot.includes('data-fail-shot="grok-build"') || !withShot.includes('View screenshot')) {
+  shotProblems.push('failed card with a stored shot should show the view-screenshot button');
+}
+const otherShot = ctx.card('codex', grok, [], true, null, shot);
+if (otherShot.includes('data-fail-shot')) {
+  shotProblems.push('only the card matching lastFailureShot.agent_id should show the button');
+}
+const okWithShot = ctx.card('grok-build', grok, [], false, null, shot);
+if (okWithShot.includes('data-fail-shot')) {
+  shotProblems.push('ok cards must not show the failure screenshot button');
+}
+store.lastFailureShot = shot;
+store.refresh = { running: false, started: Date.now(), finished: Date.now(), results: { 'grok-build': 'fail' } };
+ctx.render();
+if (!els.grid.innerHTML.includes('data-fail-shot="grok-build"')) {
+  shotProblems.push('render should surface the view-screenshot button when lastFailureShot matches a failed card');
+}
+if (typeof ctx.openFailShot !== 'function' || typeof ctx.clearFailShot !== 'function') {
+  shotProblems.push('popup must export openFailShot / clearFailShot helpers');
+} else {
+  ctx.openFailShot(shot);
+  if (els['fail-shot-overlay'].hidden) shotProblems.push('openFailShot should show the overlay');
+  if (els['fail-shot-img'].src !== shot.dataUrl) shotProblems.push('viewer should show the stored jpeg');
+  if (els['fail-shot-title'].textContent !== 'Last failure screenshot') {
+    shotProblems.push(`viewer title, got ${JSON.stringify(els['fail-shot-title'].textContent)}`);
+  }
+  ctx.clearFailShot();
+  if (!els['fail-shot-overlay'].hidden) shotProblems.push('clearFailShot should hide the overlay');
+  if (store.lastFailureShot) shotProblems.push('clearFailShot should remove lastFailureShot from storage');
+  if (!sent.some((m) => m && m.type === 'clearFailureShot')) {
+    shotProblems.push('clearFailShot should tell the background to clear too');
+  }
+}
+store.refresh = {};
+delete store.lastFailureShot;
+ctx.render();
+const htmlCssShot = readFileSync(resolve(root, 'popup.html'), 'utf8');
+if (!/id="fail-shot-overlay"[\s\S]*hidden/.test(htmlCssShot) || !/class="fail-shot-card"/.test(htmlCssShot)) {
+  shotProblems.push('popup.html must include the failure screenshot overlay markup');
+}
+if (shotProblems.length) {
+  console.error(shotProblems.join('\n'));
+  process.exit(1);
+}
+console.log('ok  Failure screenshot button opens a viewer and clear removes the stored shot');
 
 // --- Cached-data freshness ---
 const freshnessProblems = [];

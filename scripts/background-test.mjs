@@ -20,6 +20,8 @@ const createdTabs = [];
 const openTabs = {};
 const reloadedTabs = [];
 const tabUpdates = [];
+const captureCalls = [];
+let captureReply = 'data:image/jpeg;base64,' + 'A'.repeat(12000);
 const badge = { texts: [], colors: [] };
 const alarms = { created: [], cleared: 0, listener: null, live: {} };
 const notifications = [];
@@ -166,6 +168,35 @@ const ctxObj = {
             return;
           }
           cb(clone(tab));
+        }, 0);
+      },
+      captureVisibleTab: (windowIdOrOpts, optsOrCb, maybeCb) => {
+        let windowId = null;
+        let opts = {};
+        let cb = null;
+        if (typeof windowIdOrOpts === 'function') {
+          cb = windowIdOrOpts;
+        } else if (typeof optsOrCb === 'function') {
+          if (windowIdOrOpts && typeof windowIdOrOpts === 'object' && !Array.isArray(windowIdOrOpts)) {
+            opts = windowIdOrOpts;
+          } else {
+            windowId = windowIdOrOpts;
+          }
+          cb = optsOrCb;
+        } else {
+          windowId = windowIdOrOpts;
+          opts = optsOrCb || {};
+          cb = maybeCb;
+        }
+        captureCalls.push({ windowId, opts });
+        setTimeout(() => {
+          if (!captureReply) {
+            ctxObj.chrome.runtime.lastError = { message: 'capture failed' };
+            if (cb) cb(undefined);
+            ctxObj.chrome.runtime.lastError = null;
+            return;
+          }
+          if (cb) cb(captureReply);
         }, 0);
       },
       update: (id, props, cb) => {
@@ -704,6 +735,104 @@ if (!removedTabs.includes(501) || !removedTabs.includes(502)) {
 }
 if (createdTabs.length !== restoredBefore) problems.push('closing restored scrape tabs must not open a new batch');
 
+// 18) 失败截图：只在可见标签上拍；blank_page 跳过；覆盖写最新一张；手动清除后可再拍
+function sendFromTab(msg, tab) {
+  return new Promise((res) => {
+    const ret = onMessage(msg, { tab }, res);
+    if (ret !== true) res();
+  });
+}
+captureCalls.length = 0;
+captureReply = 'data:image/jpeg;base64,' + 'B'.repeat(16000);
+delete store.lastFailureShot;
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'grok-build',
+  reason: 'parse_failed',
+  trigger: 'manual',
+  started: Date.now() - 1000,
+  source_url: 'https://grok.com/?_s=usage',
+}, { id: 701, active: true, windowId: 3, url: 'https://grok.com/?_s=usage&cawrefresh=1' });
+await tick(20);
+if (!captureCalls.length) problems.push('visible failed scrape should call captureVisibleTab');
+if (!store.lastFailureShot || store.lastFailureShot.agent_id !== 'grok-build') {
+  problems.push(`lastFailureShot should store the latest failure, got ${JSON.stringify(store.lastFailureShot && store.lastFailureShot.agent_id)}`);
+}
+if (!store.lastFailureShot || !String(store.lastFailureShot.dataUrl || '').startsWith('data:image/jpeg')) {
+  problems.push('failure screenshot must be a jpeg data URL');
+}
+const firstShot = store.lastFailureShot && store.lastFailureShot.dataUrl;
+
+captureCalls.length = 0;
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'claude-code',
+  reason: 'blank_page',
+  trigger: 'manual',
+  started: Date.now() - 500,
+}, { id: 702, active: true, windowId: 3, url: 'https://claude.ai/new' });
+await tick(20);
+if (captureCalls.length) problems.push('blank_page failures must not capture a screenshot');
+if (store.lastFailureShot && store.lastFailureShot.dataUrl !== firstShot) {
+  problems.push('blank_page must not overwrite the previous useful failure screenshot');
+}
+
+captureCalls.length = 0;
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'gemini',
+  reason: 'usage_view_closed',
+  trigger: 'automatic',
+  started: Date.now() - 200,
+}, { id: 703, active: false, windowId: 3, url: 'https://gemini.google.com/usage' });
+await tick(20);
+if (captureCalls.length) problems.push('inactive quiet-refresh tabs must not capture (would be blank/wrong tab)');
+
+captureReply = 'data:image/jpeg;base64,' + 'C'.repeat(18000);
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'codex',
+  reason: 'parse_failed',
+  trigger: 'manual',
+  started: Date.now(),
+}, { id: 704, active: true, windowId: 4, url: 'https://chatgpt.com/...' });
+await tick(20);
+if (!store.lastFailureShot || store.lastFailureShot.agent_id !== 'codex') {
+  problems.push('a newer useful failure should overwrite lastFailureShot');
+}
+
+await send({ type: 'clearFailureShot' });
+await tick(10);
+if (store.lastFailureShot) problems.push('clearFailureShot should remove the stored screenshot');
+
+captureCalls.length = 0;
+captureReply = 'data:image/jpeg;base64,' + 'D'.repeat(14000);
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'cursor',
+  reason: 'login_required',
+  trigger: 'page',
+  started: Date.now(),
+}, { id: 705, active: true, windowId: 5, url: 'https://cursor.com/dashboard/spending' });
+await tick(20);
+if (!store.lastFailureShot || store.lastFailureShot.agent_id !== 'cursor') {
+  problems.push('after a manual clear, the next failure should capture again');
+}
+
+// closeMe still removes the sender tab (and waits for any in-flight shot first)
+captureReply = 'data:image/jpeg;base64,' + 'E'.repeat(15000);
+const tab706 = { id: 706, active: true, windowId: 6, url: 'https://grok.com/?_s=usage' };
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'grok-build',
+  reason: 'parse_failed',
+  trigger: 'manual',
+  started: Date.now(),
+}, tab706);
+await sendFromTab({ type: 'closeMe' }, tab706);
+await tick(30);
+if (!removedTabs.includes(706)) problems.push('closeMe should still remove the sender tab after waiting for a shot');
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
@@ -720,4 +849,5 @@ console.log('ok  Cursor + Grok Bot share one spending-page scrape; missing Grok 
 console.log('ok  Daily update check stores the latest release, survives failures, and is toggleable');
 console.log('ok  Alarms are not recreated on re-sync, so their countdowns are never reset');
 console.log('ok  Quiet check stays on its interval, and scrape tabs close after the deadline across worker restarts');
+console.log('ok  Failure screenshot: visible-only, skip blank, overwrite latest, clearable');
 console.log('\nBackground test passed.');

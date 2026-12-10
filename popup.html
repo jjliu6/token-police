@@ -211,10 +211,22 @@
   .share-dismiss{position:absolute;top:8px;right:8px;z-index:1;width:26px;height:26px;border:none;border-radius:8px;background:rgba(16,18,24,.62);color:var(--ink2);font-size:16px;line-height:1;cursor:pointer}
   .share-dismiss:hover{background:rgba(16,18,24,.88);color:var(--ink)}
   .fail{font-size:11px;color:var(--bad);margin-top:7px;line-height:1.4}
+  .fail .fail-shot-btn{display:inline-block;margin-left:6px;padding:1px 7px;font-size:10.5px;line-height:1.35;border:1px solid rgba(239,125,125,.45);border-radius:6px;background:transparent;color:var(--bad);cursor:pointer;vertical-align:baseline}
+  .fail .fail-shot-btn:hover{background:rgba(239,125,125,.12)}
   .card.stale .ring,.card.stale .stats,.card.stale .spark{filter:grayscale(.8);opacity:.62}
   .freshness{font-size:11px;color:var(--warn);margin-top:7px;line-height:1.4}
   .freshness.cache{color:var(--muted)}
   .attempt{font-size:10.5px;color:var(--bad);margin-top:4px}
+  .fail-shot-overlay{position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:16px 12px;background:rgba(8,10,14,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .fail-shot-card{position:relative;width:100%;max-width:340px;max-height:100%;background:var(--card2);border:1px solid var(--line-strong);border-radius:var(--radius);padding:10px 12px 12px;box-shadow:var(--shadow);overflow:auto;display:flex;flex-direction:column;gap:8px}
+  .fail-shot-card .ttl{font-size:12px;font-weight:700;letter-spacing:.06em;margin:0 28px 0 0}
+  .fail-shot-card .shot{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+  .fail-shot-card .meta{font-size:10.5px;color:var(--muted);line-height:1.4;margin:0}
+  .fail-shot-actions{display:flex;gap:6px}
+  .fail-shot-actions .btn{flex:1;text-align:center;padding:7px 8px}
+  .fail-shot-actions .btn.danger{color:#ffb4b4;border-color:rgba(239,125,125,.35)}
+  .fail-shot-dismiss{position:absolute;top:8px;right:8px;z-index:1;width:26px;height:26px;border:none;border-radius:8px;background:rgba(16,18,24,.62);color:var(--ink2);font-size:16px;line-height:1;cursor:pointer}
+  .fail-shot-dismiss:hover{background:rgba(16,18,24,.88);color:var(--ink)}
   .logs-view{position:fixed;inset:0;z-index:70;background:var(--bg);padding:12px 13px 18px;display:flex;flex-direction:column;overflow:hidden}
   .logs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
   .logs-head h1{font-size:15px;letter-spacing:.04em;font-weight:700}
@@ -281,6 +293,18 @@
       <div class="share-actions">
         <button class="btn copy" id="share-copy" type="button">Copy link</button>
         <button class="btn" id="share-x" type="button">Share on X</button>
+      </div>
+    </div>
+  </div>
+  <div class="fail-shot-overlay" id="fail-shot-overlay" hidden>
+    <div class="fail-shot-card" id="fail-shot-card" role="dialog" aria-modal="true" aria-labelledby="fail-shot-title">
+      <button class="fail-shot-dismiss" id="fail-shot-close" type="button" aria-label="Close">&times;</button>
+      <p class="ttl" id="fail-shot-title"></p>
+      <img class="shot" id="fail-shot-img" src="" alt="" width="640" height="400">
+      <p class="meta" id="fail-shot-meta"></p>
+      <div class="fail-shot-actions">
+        <button class="btn danger" id="fail-shot-clear" type="button">Clear screenshot</button>
+        <button class="btn" id="fail-shot-done" type="button">Close</button>
       </div>
     </div>
   </div>

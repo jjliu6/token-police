@@ -986,13 +986,18 @@ function staleLevel(scrapedAt, now) {
   return 0;
 }
 
-function card(id, a, hist, fail, latestAttempt) {
+function failShotButton(id, fail, failureShot) {
+  if (!fail || !failureShot || failureShot.agent_id !== id || !failureShot.dataUrl) return '';
+  return ` <button type="button" class="fail-shot-btn" data-fail-shot="${esc(id)}">${t('viewFailShot')}</button>`;
+}
+
+function card(id, a, hist, fail, latestAttempt, failureShot) {
   const meta = META[id];
   if (!a) {
     return `<div class="card">
       <div class="chead"><div class="name">${logo(id, meta.color)}${meta.name}</div></div>
       <div class="empty">${t('empty')} ${openLink(id)}</div>
-      ${fail ? `<div class="fail">⚠ ${failText(fail, latestAttempt)}</div>` : ''}
+      ${fail ? `<div class="fail">⚠ ${failText(fail, latestAttempt)}${failShotButton(id, fail, failureShot)}</div>` : ''}
     </div>`;
   }
   const L = a.limits || [], p0 = L[0], p1 = L[1];
@@ -1019,7 +1024,7 @@ function card(id, a, hist, fail, latestAttempt) {
   let burn = '';
   if (est) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
   const failLine = fail
-    ? `<div class="fail">⚠ ${failText(fail, latestAttempt)} ${openLink(id)}</div>`
+    ? `<div class="fail">⚠ ${failText(fail, latestAttempt)} ${openLink(id)}${failShotButton(id, fail, failureShot)}</div>`
     : '';
   const freshness = stale
     ? `<div class="freshness${stale === 2 ? ' cache' : ''}">⚠ ${t(stale === 2 ? 'stale24h' : 'stale2h')}</div>`
@@ -1331,8 +1336,52 @@ function downloadLogs(kind) {
   URL.revokeObjectURL(href);
 }
 
+let cachedFailureShot = null;
+
+function fillFailShotOverlay(shot) {
+  const title = document.getElementById('fail-shot-title');
+  if (title) title.textContent = t('failShotTitle');
+  const img = document.getElementById('fail-shot-img');
+  if (img) {
+    img.src = shot && shot.dataUrl ? shot.dataUrl : '';
+    img.alt = t('failShotAlt');
+  }
+  const meta = document.getElementById('fail-shot-meta');
+  if (meta) {
+    const name = shot && META[shot.agent_id] ? META[shot.agent_id].name : (shot && shot.agent_id) || '';
+    const when = shot && shot.captured_at ? ago(shot.captured_at) : '';
+    meta.textContent = [name, when].filter(Boolean).join(' · ');
+  }
+  const clearBtn = document.getElementById('fail-shot-clear');
+  if (clearBtn) clearBtn.textContent = t('failShotClear');
+  const doneBtn = document.getElementById('fail-shot-done');
+  if (doneBtn) doneBtn.textContent = t('failShotClose');
+  const closeBtn = document.getElementById('fail-shot-close');
+  if (closeBtn) closeBtn.setAttribute('aria-label', t('failShotClose'));
+}
+
+function openFailShot(shot) {
+  if (!shot || !shot.dataUrl) return;
+  cachedFailureShot = shot;
+  fillFailShotOverlay(shot);
+  const overlay = document.getElementById('fail-shot-overlay');
+  if (overlay) overlay.hidden = false;
+}
+
+function closeFailShot() {
+  const overlay = document.getElementById('fail-shot-overlay');
+  if (overlay) overlay.hidden = true;
+}
+
+function clearFailShot() {
+  closeFailShot();
+  cachedFailureShot = null;
+  chrome.runtime.sendMessage({ type: 'clearFailureShot' }, () => void chrome.runtime.lastError);
+  chrome.storage.local.remove('lastFailureShot');
+}
+
 function render() {
-  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck'], (res) => {
+  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
     const map = res.agents || {};
     const hist = res.history || [];
     const en = res.enabledAgents || {};
@@ -1340,6 +1389,7 @@ function render() {
     const byId = {};
     hist.forEach((e) => { (byId[e.id] = byId[e.id] || []).push(e); });
     const rf = res.refresh || {};
+    cachedFailureShot = res.lastFailureShot || null;
     // 兜底：MV3 service worker 可能中途被回收，refresh.running 会永远留在 true。
     // 一轮刷新最长约 125 秒（重页面各 50 秒兜底时限），started 超过 2.5 分钟仍 running 就当它已经死了，别把按钮锁死。
     const STALE_MS = 150000;
@@ -1361,7 +1411,7 @@ function render() {
         const attemptFail = attempt && attempt.status !== 'success' && attempt.attempted_at > ((map[id] && map[id].scraped_at) || 0)
           ? attempt.status
           : false;
-        return card(id, map[id], byId[id], failed(id) || attemptFail, attempt);
+        return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
       }).join('');
     renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, checkUpdates: res.checkUpdates });
     const pct = avgPct(map, shown);
@@ -1464,7 +1514,17 @@ if (settingsBox) {
 const gridEl = document.getElementById('grid');
 if (gridEl && gridEl.addEventListener) {
   // 卡片里的 "打开页面 ↗"：在普通标签页打开该产品的额度页（顺便也就完成了一次抓取）
+  // "查看截图"：打开最近一次失败截图
   gridEl.addEventListener('click', (e) => {
+    let shotBtn = e.target;
+    while (shotBtn && shotBtn !== e.currentTarget && !(shotBtn.dataset && shotBtn.dataset.failShot)) {
+      shotBtn = shotBtn.parentNode;
+    }
+    if (shotBtn && shotBtn.dataset && shotBtn.dataset.failShot) {
+      e.preventDefault();
+      openFailShot(cachedFailureShot);
+      return;
+    }
     let n = e.target;
     while (n && n !== e.currentTarget && !(n.dataset && n.dataset.open)) n = n.parentNode;
     const id = n && n.dataset && n.dataset.open;
@@ -1545,11 +1605,34 @@ const shareX = document.getElementById('share-x');
 if (shareX && shareX.addEventListener) {
   shareX.addEventListener('click', openShareX);
 }
+const failShotOverlay = document.getElementById('fail-shot-overlay');
+if (failShotOverlay && failShotOverlay.addEventListener) {
+  failShotOverlay.addEventListener('click', (e) => {
+    if (e.target === failShotOverlay) closeFailShot();
+  });
+}
+const failShotClose = document.getElementById('fail-shot-close');
+if (failShotClose && failShotClose.addEventListener) {
+  failShotClose.addEventListener('click', closeFailShot);
+}
+const failShotDone = document.getElementById('fail-shot-done');
+if (failShotDone && failShotDone.addEventListener) {
+  failShotDone.addEventListener('click', closeFailShot);
+}
+const failShotClearBtn = document.getElementById('fail-shot-clear');
+if (failShotClearBtn && failShotClearBtn.addEventListener) {
+  failShotClearBtn.addEventListener('click', clearFailShot);
+}
+function failShotOverlayOpen() {
+  const overlay = document.getElementById('fail-shot-overlay');
+  return !!(overlay && !overlay.hidden);
+}
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('keydown', (e) => {
     if (!e || e.key !== 'Escape') return;
     const logs = document.getElementById('logs-view');
     if (logs && !logs.hidden) closeLogs();
+    else if (failShotOverlayOpen()) closeFailShot();
     else if (shareOverlayOpen()) closeShare();
     else if (dispatchBoardOpen()) closeDispatchBoard();
     else if (dispatchFloatOpen()) setDispatchOpen(false);

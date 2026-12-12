@@ -5,12 +5,12 @@
 // once in the Shadow-DOM walk (where they are present). Try every copy.
 function grokUsageSections(T) {
   const out = [];
-  const re = /Weekly SuperGrok Limit|Total Usage/gi;
+  const re = /Weekly\s+SuperGrok\s+Limit|SuperGrok\s+Weekly\s+Limit|Total Usage/gi;
   let m;
   while ((m = re.exec(T))) {
     const rest = T.slice(m.index);
     // Stop before Grok Bot's own bar so its "2% used" is never read as SuperGrok's.
-    const endRel = rest.slice(1).search(/Weekly Grok Bot Limit|Extra Usage Credits|Auto Top-Up/i);
+    const endRel = rest.slice(1).search(/Weekly\s+Grok Bot Limit|Grok Bot\s+Weekly Limit|Extra Usage Credits|Auto Top-Up/i);
     const end = endRel < 0 ? Math.min(rest.length, 3000) : endRel + 1;
     out.push(rest.slice(0, end));
     re.lastIndex = m.index + end;
@@ -51,10 +51,14 @@ function grokReset(T) {
 function grokTotalUsed(section, catSum, catCount) {
   let used = null;
   const total = section.match(/Total Usage[\s\S]{0,200}?(\d+)\s*%/i);
-  if (total) used = parseInt(total[1], 10);
+  if (total && !/^\s*(?:remaining|left)\b/i.test(section.slice(total.index + total[0].length))) used = parseInt(total[1], 10);
   if (used == null) {
     const m = section.match(/(\d+)\s*%\s*used/i);
     if (m) used = parseInt(m[1], 10);
+  }
+  if (used == null) {
+    const left = section.match(/(\d{1,3})\s*%\s*(?:remaining|left)\b/i);
+    if (left && Number(left[1]) <= 100) used = 100 - Number(left[1]);
   }
   // Category slices on this page always add up to the weekly total. Prefer
   // that sum when the first "N% used" is a red herring or a mid-animation frame.
@@ -261,13 +265,14 @@ function claudeResetsText(block) {
 
 const CLAUDE_USAGE_START = /Your usage\b|Fresh week\b|\bAll models\b|\bCurrent session\b|(?<!Fable\s)This week(?!['’]s)/i;
 const CLAUDE_WEEKLY_START = /All models|(?<!Fable\s)This week(?!['’]s)/i;
-const CLAUDE_WEEKLY_END = /Current session|Fable(?:\s+this week)?\b|Usage credits|This week['’]s usage|Limit resets/i;
+const CLAUDE_WEEKLY_END = /Usage we.re covering|Claude Duet credit|Current session|Fable(?:\s+this week)?\b|Usage credits|This week['’]s usage|Limit resets/i;
 const CLAUDE_SESSION_END = /This week(?!['’]s)|All models|Fable(?:\s+this week)?\b|Usage credits|Limit resets/i;
 const CLAUDE_PRODUCT_ROW = /\n\s*(?:Claude Code|Chats|Cowork)\b/i;
 
 function claudeUsageSlice(T) {
   if (!T) return T;
-  const start = T.search(CLAUDE_USAGE_START);
+  const panel = T.search(/\bYour usage\b/i);
+  const start = panel >= 0 ? panel : T.search(CLAUDE_USAGE_START);
   if (start < 0) return T;
   return T.slice(start, start + 5000);
 }
@@ -300,7 +305,11 @@ function parseClaudeUsage(T) {
   const weeklyRow = claudeParentRow(weeklyBlock);
   let weekly = headlineWeekly;
   if (weekly == null) weekly = claudeRowUsed(weeklyRow);
-  if (weekly == null) weekly = claudeRowUsed(weeklyBlock);
+  // A product may render before the total. Never substitute its percentage.
+  if (weekly == null) {
+    const available = T.match(/(\d+)\s*%\s*of\s+your\s+weekly\s+limit\s+is\s+available/i);
+    if (available && Number(available[1]) <= 100) weekly = 100 - Number(available[1]);
+  }
   if (weekly == null) return null;
 
   const sessionBlock = codexBlock(T, /Current session/i, CLAUDE_SESSION_END);
@@ -609,7 +618,7 @@ function readGrokApiMap(map, json) {
 // ---------------------------------------------------------------------------
 function classifyCaptureFailure(host, text) {
   const T = (text || '').replace(/\s+/g, ' ').trim();
-  if (T.length < 40) return 'blank_page';
+  if (T.length < 40 || (host === 'grok.com' && !T.replace(/Skip to main content/gi, '').trim())) return 'blank_page';
   if (/\b(sign in|log in|login|se connecter|登录|登入)\b/i.test(T) && !/\d\s*%/.test(T)) return 'login_required';
   if ((host || '').includes('grok.com')) {
     if (!/SuperGrok|Weekly[^.]{0,20}Limit|Total Usage|Extra Usage Credits/i.test(T)) return 'usage_view_closed';

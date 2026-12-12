@@ -17,14 +17,16 @@ const contentSrc = readFileSync(resolve(root, 'content.js'), 'utf8');
 // storage: 假的 chrome.storage.local 内容（content.js 从这里读 grokApiMap、学会后写回）
 // scrapeInfo: background 对 "scrapeInfo" 的回答（模拟 SPA 改写了地址栏的情况）
 // 返回的 message(data) 模拟 MAIN world 的 grok-rest-tap.js 用 postMessage 转交一条响应
-function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], fetch: fetchImpl, storage = {}, scrapeInfo = null }) {
+function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], bars = [], fetch: fetchImpl, storage = {}, scrapeInfo = null }) {
   const sent = [];
   let body = { innerText: text, childNodes: nodes };
   let observerCb = null;
   let intervalCb = null;
   const listeners = [];
+  const events = {};
   const win = {
-    addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); },
+    navigation: { addEventListener: (type, fn) => { events[type] = fn; } },
+    addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); else events[type] = fn; },
     postMessage: (data) => { sent.push({ type: 'postMessage', data }); },
   };
   win.top = win;
@@ -39,7 +41,7 @@ function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], f
     setInterval: (fn) => { intervalCb = fn; return 1; },
     clearInterval: () => { intervalCb = null; },
     MutationObserver: class { constructor(cb) { observerCb = cb; } observe() {} disconnect() { observerCb = null; } },
-    document: { body, documentElement: {} },
+    document: { body, documentElement: {}, querySelectorAll: (q) => q.startsWith('[role="progressbar"]') ? bars : [] },
     location: { hostname: host, pathname: path, search, hash, href: `https://${host}${path}${search}${hash}` },
     chrome: {
       runtime: {
@@ -64,7 +66,11 @@ function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], f
   return {
     sent,
     storage,
-    setText: (t) => { body.innerText = t; if (observerCb) observerCb(); },
+    navigate: (hash, search = '', event = 'hashchange') => {
+      Object.assign(ctxObj.location, { hash, search, href: 'https://' + host + path + search + hash });
+      if (events[event]) events[event]();
+    },
+    setText: (t) => { body.innerText = t; if (observerCb) observerCb([{ type: 'childList', addedNodes: [{ textContent: t }] }]); },
     tick: () => { if (intervalCb) intervalCb(); },
     flush: async (n = 8) => { for (let i = 0; i < n; i++) await Promise.resolve(); },
     message: (data) => { listeners.forEach((fn) => fn({ source: win, data })); },
@@ -79,6 +85,58 @@ const problems = [];
 const check = (cond, msg) => { if (!cond) problems.push(msg); };
 
 // --- Cursor spending page from the user's screenshot: Cursor + Grok Bot on one page ---
+function bar(label, value, words) {
+  const attrs = { 'aria-label': label, 'aria-valuenow': value, 'aria-valuetext': words };
+  return { getAttribute: (key) => attrs[key], getClientRects: () => [1], closest: () => null };
+}
+{
+  const bars = [bar('Fable', '50', '50% used'), bar('This week', '73', '73% remaining')];
+  const params = { host: 'claude.ai', path: '/new', hash: '#settings/usage', text: 'Your usage', bars };
+  check(runPage(params).agents()[0]?.limits[0].percent_left === 73, 'labelled progressbar fallback');
+  check(!runPage({ ...params, bars: [bar('This week', '9', '')] }).agents().length, 'unknown bar direction fails closed');
+  check(!runPage({ ...params, bars: [...bars, bar('This week', '91', '91% used')] }).agents().length, 'conflicting bars fail closed');
+}
+{
+  const p = runPage({ host: 'grok.com', search: '?_s=usage', text: 'Skip to main content\nSkip to main content' });
+  for (let i = 0; i < 21; i++) p.tick();
+  check(p.failures()[0]?.reason === 'blank_page', 'empty Grok shell is not a missing dialog');
+  p.setText('Weekly SuperGrok Limit\n6% used');
+  await new Promise((r) => setTimeout(r, 1250));
+  p.tick();
+  check(p.agents()[0]?.limits[0].percent_left === 94, 'late panel recovers without reopening');
+}
+const RESET_WEEK = 'Your usage\nMax\nNo usage yet. 100% of your weekly limit is available.\nCurrent session\nStarts with your first message\n0%\nThis week\nResets Dec 19, 5:00 PM\nNow: day 1 of 7\n0%\nFable\nUp to 50% of your weekly limit\n0% of Fable limit';
+{
+  const p = runPage({ host: 'claude.ai', path: '/new', text: 'Private project title '.repeat(4) });
+  p.navigate('#settings/usage');
+  for (let i = 0; i < 22; i++) p.tick();
+  check(p.failures().length === 1 && !p.failures()[0].detail.includes('Private'), 'timeout: no titles in Claude diagnostics');
+  p.navigate('');
+  p.setText(RESET_WEEK);
+  check(!p.agents().length, 'do not read the composer after route exit');
+  p.navigate('#settings/usage', '', 'currententrychange');
+  p.navigate('#settings/usage');
+  check(p.agents().length === 1 && p.agents()[0].limits[0].percent_left === 100, 'same tab recovers once after timeout');
+  p.navigate('');
+  p.setText('This week\nClaude Code\n38%\nFable');
+  p.navigate('#settings/usage');
+  check(p.agents().length === 1, 'wait for total instead of using a product percentage');
+  p.setText('This week\n7%\nClaude Code\n38%\nFable');
+  check(p.agents().length === 2 && p.agents()[1].limits[0].percent_left === 93 && !p.closed(), 'manual reopening after success captures fresh quota');
+}
+{
+  const p = runPage({ host: 'claude.ai', path: '/new', hash: '#settings/usage', text: 'Your usage\nNo usage yet. 100% of your weekly limit is available.\nFable\n50%' });
+  check(p.agents()[0]?.limits[0].percent_left === 100, 'available headline is remaining, not used');
+}
+{
+  const p = runPage({ host: 'grok.com', text: 'Ask Grok' });
+  p.navigate('', '?_s=usage', 'currententrychange');
+  p.setText('SuperGrok Weekly Limit\n93% remaining\nWeekly Grok Bot Limit\n80% used');
+  await new Promise((r) => setTimeout(r, 1250));
+  p.tick();
+  check(p.agents()[0]?.limits[0].percent_left === 93 && !p.closed(), 'Grok SPA captures remaining, excluding Grok Bot');
+}
+
 const SPENDING = `
 CURRENT PLAN
 Pro $20/mo
@@ -517,7 +575,8 @@ function grokFetch(json, status = 200) {
   await p.flush(12);
   const d = p.sent.find((m) => m.type === 'captureDetail');
   check(d && d.agent_id === 'grok-build' && /^learn=fail; dom_used=10/.test(d.detail), `failed learn should send a report, got ${JSON.stringify(d)}`);
-  check(d && /json=\[\/rest\/products\]/.test(d.detail), `report lists JSON candidates, got ${d && d.detail}`);
+  check(d && d.detail.includes('quota_rpc=[/xai.billing.Usage/GetWeekly'), 'quota RPC precedes noisy diagnostics');
+  check(d && !d.detail.includes('/rest/products'), `report drops unrelated products, got ${d && d.detail}`);
   check(d && /\/xai\.billing\.Usage\/GetWeekly \[application\/grpc-web\+proto\]/.test(d.detail) && /api\.x\.ai\/v1\/usage \[application\/json\]/.test(d.detail),
     `report lists non-JSON and other-host requests with their type, got ${d && d.detail}`);
   check(!p.storage.grokApiMap, 'nothing learned from unrelated JSON');
@@ -561,7 +620,7 @@ function grokFetch(json, status = 200) {
   const f = p.failures().find((x) => x.agent_id === 'grok-build');
   check(f && f.reason === 'usage_view_closed', `grok page without the dialog should report usage_view_closed, got ${JSON.stringify(f)}`);
   check(f && f.trigger === 'manual', 'manual refresh failures are reported by the page itself');
-  check(f && /api=http_401/.test(f.detail) && /\/rest\/auth\/get-user/.test(f.detail) && /text="/.test(f.detail),
+  check(f && /api=http_401/.test(f.detail) && !f.detail.includes('/rest/auth/get-user') && /markers=/.test(f.detail) && !f.detail.includes('my project'),
     `diagnostics should carry api status, seen requests and a text sample, got ${f && f.detail}`);
   check(p.closed(), 'auto-opened tab still closes after reporting');
 }

@@ -24,6 +24,10 @@ let booting = Promise.resolve();
 const LIGHT_PAGE_MS = 25000;
 const HEAVY_PAGE_MS = 50000;
 const QUIET_PAGE_MS = 40000;
+// Give the two overlays time to hydrate before the 38 s content watcher expires.
+function quietDeadlineMs(url) {
+  return /^https:\/\/(claude\.ai|grok\.com)\//.test(url) ? HEAVY_PAGE_MS : QUIET_PAGE_MS;
+}
 
 if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -135,7 +139,7 @@ async function runQuietRefresh(alarm) {
     const en = res.enabledAgents || {};
     const list = AGENTS.filter((a) => en[a.id] !== false);
     await sessionSet({ quietBatch: { started, trigger: 'automatic' } });
-    await Promise.all(uniqueUrls(list).map((u) => openAndWait(u, false, QUIET_PAGE_MS, 'automatic')));
+    await Promise.all(uniqueUrls(list).map((u) => openAndWait(u, false, quietDeadlineMs(u), 'automatic')));
     await recordRefreshFailures(list, started, 'automatic');
     await sessionSet({ quietBatch: null });
   } finally {

@@ -46,6 +46,34 @@ function deepText(root) {
   return out;
 }
 
+// Fallback for a labelled weekly bar with no visible percentage. Only accept
+// explicit direction and a percentage scale, never infer either from width.
+function weeklyBarUsed(provider) {
+  if (!document.querySelectorAll || !inTopFrame()) return null;
+  const values = new Set();
+  const weekly = provider === 'claude'
+    ? /^(?:this week|all models|weekly (?:usage|limit))(?:\s+(?:used|remaining|left))?$/i
+    : /^(?:weekly supergrok limit|supergrok weekly limit)(?:\s+(?:used|remaining|left))?$/i;
+  const bars = document.querySelectorAll('[role="progressbar"][aria-valuenow],progress[value]');
+  for (const bar of bars) {
+    if (bar.closest('[hidden],[inert],[aria-hidden="true"]') || !bar.getClientRects().length) continue;
+    const attr = (name) => (bar.getAttribute(name) || '').trim();
+    const label = attr('aria-label');
+    if (!weekly.test(label)) continue;
+    const native = bar.tagName === 'PROGRESS';
+    const raw = native ? attr('value') : attr('aria-valuenow');
+    const max = native ? attr('max') : attr('aria-valuemax') || '100';
+    if (!raw || Number(max) !== 100 || Number(attr('aria-valuemin')) !== 0) continue;
+    const pct = Number(raw);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+    const words = label + ' ' + attr('aria-valuetext');
+    const left = /\b(remaining|left)\b/i.test(words);
+    if (left === /\bused\b/i.test(words)) continue;
+    values.add(Math.round(left ? 100 - pct : pct));
+  }
+  return values.size === 1 ? [...values][0] : null;
+}
+
 function makeAgents() {
   if (!document.body) return { agents: [], waiting: true };
   const T = (document.body.innerText || '') + '\n' + deepText(document.body);
@@ -56,7 +84,11 @@ function makeAgents() {
 
   if (h.includes('claude.ai')) {
     const usageText = claudeUsageText() || T;
-    const parsed = parseClaudeUsage(usageText);
+    let parsed = parseClaudeUsage(usageText);
+    if (!parsed && /settings\/usage/i.test(L().hash || '')) {
+      const weekly = weeklyBarUsed('claude');
+      if (weekly != null) parsed = { weekly, weeklyReset: null };
+    }
     if (parsed) {
       const limits = [{
         label: 'Weekly (All models)',
@@ -94,7 +126,11 @@ function makeAgents() {
   }
 
   if (h.includes('grok.com')) {
-    const parsed = parseGrokUsage(T);
+    let parsed = parseGrokUsage(T);
+    if (!parsed && isGrokUsagePage()) {
+      const used = weeklyBarUsed('grok');
+      if (used != null) parsed = { used, reset: null, breakdown: [] };
+    }
     if (!parsed) return one(null);
     grokLastParsed = parsed;
     return one({ id: 'grok-build', name: 'Grok', color: '#B78CF0', source: 'dom',
@@ -152,7 +188,7 @@ function makeAgents() {
 
 // 抓到的数据发给 background 统一写入。多个抓取标签页可能同时完成，
 // 各自 get→改→set 会互相覆盖，所以由 background 排队串行写。
-const captureStartedAt = Date.now();
+let captureStartedAt = Date.now();
 
 // 刷新时 background 打开的 URL 带有 ?_s=usage&cawrefresh=1&cawtrigger=…。有的 SPA 会在
 // 我们（document_idle）运行之前把地址栏改写掉，那样这里就认不出"这是个抓取页"。
@@ -192,7 +228,7 @@ function pageAgentIds() {
   const h = L().hostname;
   const p = L().pathname || '';
   const q = L().search || '';
-  if (h.includes('claude.ai') && p.startsWith('/new')) return ['claude-code'];
+  if (h.includes('claude.ai') && (p.startsWith('/new') || /settings\/usage/i.test(L().hash || ''))) return ['claude-code'];
   if (h.includes('chatgpt.com') && (p.includes('/settings/usage') || p.includes('/codex/cloud/settings/analytics'))) return ['codex'];
   if (h.includes('grok.com') && /[?&]_s=usage/.test(q)) return ['grok-build'];
   if (h.includes('cursor.com') && p.includes('/dashboard/spending')) return ['cursor', 'grok-bot'];
@@ -212,7 +248,11 @@ function failureDetail(id, text) {
     grokRest.seen.forEach((u) => { if (seen.indexOf(u) < 0 && seen.length < 30) seen.push(u); });
     bits.push('rest=[' + seen.join(', ') + ']');
   }
-  bits.push('text=' + JSON.stringify(captureTextSample(text)));
+  // Log markers, never arbitrary Claude/Grok sidebar text or chat titles.
+  if (id === 'claude-code' || id === 'grok-build') {
+    const markers = text.match(/Your usage|Current session|This week|All models|Fresh week|SuperGrok|Total Usage|Resets|\d{1,3}\s*%/gi) || [];
+    bits.push('markers=' + JSON.stringify(markers.slice(0, 12)));
+  } else bits.push('text=' + JSON.stringify(captureTextSample(text)));
   return bits.join('; ').slice(0, 1500);
 }
 
@@ -345,7 +385,8 @@ function maybeClose() {
   if (!done || inflight > 0 || closing) return;
   // Grok DOM 抓成功、但接口响应还没转交过来：多等一小会儿把接口学会再关页
   if (grokRest.learnPending && !grokRest.learned && grokRest.holdUntil && Date.now() < grokRest.holdUntil) {
-    setTimeout(maybeClose, 250);
+    const attempt = grokRest;
+    setTimeout(() => { if (attempt === grokRest) maybeClose(); }, 250);
     return;
   }
   closing = true;
@@ -366,29 +407,53 @@ function cursorDashboardPath() {
 // 以后每次刷新：页一加载就自己重放这个请求（同源、带 cookie），2 秒内出数，
 // 不等弹窗、不怕后台标签页被冻结。接口形状变了 → 读不出来 → 回到 DOM，再学一次。
 // ---------------------------------------------------------------------------
-const grokRest = {
-  state: 'idle', // idle | pending | done | failed
-  agent: null,
-  detail: '',
-  candidates: [],
-  seen: [],
-  learnPending: null,
-  learned: false,
-  holdUntil: 0,
-};
+function newGrokState() {
+  return {
+    state: 'idle', // idle | pending | done | failed
+    agent: null,
+    detail: '',
+    candidates: [],
+    seen: [],
+    learnPending: null,
+    learned: false,
+    holdUntil: 0,
+  };
+}
+let grokRest = newGrokState();
+let grokListening = false;
+let allowLateRetry = true;
 
 function isGrokUsagePage() {
   return (L().hostname || '').includes('grok.com') && /[?&]_s=usage/.test(L().search || '') && inTopFrame();
 }
 
+// Only accept same-origin usage reads. Never persist arbitrary request bodies.
+function grokUsageRequest(req) {
+  try {
+    const u = new URL(req.url);
+    if (u.origin !== 'https://grok.com' || u.username || u.password || u.search || u.hash) return false;
+    if (!/^\/rest\/(?:[\w-]+\/)*(?:usage|limits|quota|weekly-usage)\/?$/i.test(u.pathname)) return false;
+    if (req.method === 'GET') return !req.body;
+    if (req.method !== 'POST') return false;
+    const body = JSON.parse(req.body || '{}');
+    return body && typeof body === 'object' && !Array.isArray(body) &&
+      Object.keys(body).every((key) => key === 'window' && body[key] === 'WEEKLY');
+  } catch (e) { return false; }
+}
+
 function grokRestListen() {
   if (!isGrokUsagePage() || typeof window === 'undefined' || !window.addEventListener) return;
+  if (grokListening) return;
+  grokListening = true;
   window.addEventListener('message', (ev) => {
+    if (!isGrokUsagePage() || closing) return;
     if (ev.source !== window || !ev.data || ev.data.__tokenPolice !== 'grok-rest') return;
     const c = ev.data;
     let label = '';
     try { const u = new URL(c.url); label = (u.hostname === L().hostname ? '' : u.hostname) + u.pathname; } catch (e) { label = String(c.url || ''); }
+    if (grokRest.seen.length >= 150 || !/usage|quota|limit|consumption|billing/i.test(label)) return;
     if (c.text == null) { grokRest.seen.push(label + ' [' + String(c.contentType || '?').split(';')[0] + ']'); return; }
+    if (!grokUsageRequest(c)) return;
     let json = null;
     try { json = JSON.parse(c.text); } catch (e) { grokRest.seen.push(label + ' [bad-json]'); return; }
     grokRest.seen.push(label);
@@ -404,6 +469,7 @@ function grokLearn() {
   if (!parsed) return false;
   const map = learnGrokApiMap(grokRest.candidates, parsed, Date.now());
   if (!map) return false;
+  map.request.headers = map.request.method === 'POST' ? { 'content-type': 'application/json' } : {};
   grokRest.learned = true;
   grokRest.learnPending = null;
   grokRest.learnedMap = map;
@@ -430,6 +496,9 @@ function grokLearnReport(parsed) {
     json.push(path + (hit ? ' {' + hit.path.join('.') + '=' + hit.value + '}' : ''));
   });
   const uniq = (a) => a.filter((x, i) => a.indexOf(x) === i);
+  // Put quota RPCs first so long lists of unrelated requests cannot truncate them.
+  const rpc = uniq(grokRest.seen.filter((x) => /grpc/i.test(x) && /usage|quota|limit|consumption/i.test(x)));
+  if (rpc.length) bits.push('quota_rpc=[' + rpc.slice(0, 5).join(', ') + ']');
   bits.push('json=[' + uniq(json).join(', ') + ']');
   bits.push('other=[' + uniq(grokRest.seen.filter((x) => / \[/.test(x))).join(', ') + ']');
   return bits.join('; ').slice(0, 1500);
@@ -462,18 +531,22 @@ function grokAgentFromApi(read) {
 function startGrokApi() {
   if (grokRest.state !== 'idle') return;
   if (!isGrokUsagePage() || typeof fetch !== 'function') return;
+  const attempt = grokRest;
   grokRest.state = 'pending';
-  const fail = (why) => { grokRest.state = 'failed'; grokRest.detail = 'api=' + why; tryOnce(); };
+  const fail = (why) => { if (attempt !== grokRest || done) return; grokRest.state = 'failed'; grokRest.detail = 'api=' + why; tryOnce(); };
   storageGet(['grokApiMap']).then((res) => {
+    if (attempt !== grokRest || done) return;
     const map = res && res.grokApiMap;
     if (!map || !map.request || !map.request.url) return fail('no_map');
     const req = map.request;
-    const init = { method: req.method || 'GET', credentials: 'include', redirect: 'manual', headers: req.headers || {} };
+    if (!grokUsageRequest(req)) return fail('unverified_map');
+    const init = { method: req.method || 'GET', credentials: 'include', redirect: 'manual', headers: req.method === 'POST' ? { 'content-type': 'application/json' } : {} };
     if (req.body != null && init.method !== 'GET' && init.method !== 'HEAD') init.body = req.body;
     return fetch(req.url, init).then((r) => {
       if (!r || r.type === 'opaqueredirect' || r.status === 0) return fail('redirect');
       if (!r.ok) return fail('http_' + r.status);
       return r.json().then((json) => {
+        if (attempt !== grokRest || done) return;
         const read = readGrokApiMap(map, json);
         if (!read) return fail('shape_mismatch');
         grokRest.agent = grokAgentFromApi(read);
@@ -590,7 +663,8 @@ function tryOnce() {
       if (!grokLearn()) grokRest.holdUntil = Date.now() + 2500;
     }
     inflight++;
-    save(a, () => { inflight--; maybeClose(); });
+    const attempt = grokRest;
+    save(a, () => { if (attempt === grokRest) { inflight--; maybeClose(); } });
   });
   if (isGrokUsagePage() && grokRest.state === 'pending' && !saved['grok-build']) pending = true;
   const grokResolved = !!saved['grok-bot'] || cursorApi.grokMissing;
@@ -628,6 +702,24 @@ function inTopFrame() {
 // this watcher ran, and every agent failed together at the 25s tab-kill.
 // 最多盯 36 秒：比 background 杀页的时限短，这样失败原因和文字样本能先报回去。
 const USAGE_WATCH_TICKS = 18;
+// After a timeout on a manually opened panel, allow one late render.
+// Stop polling and examine only added nodes until a real quota heading appears.
+function waitForLatePanel() {
+  if (!allowLateRetry || !inTopFrame() || captureTrigger() !== 'page' || !usageRoute()) return;
+  allowLateRetry = false;
+  const late = new MutationObserver((records) => {
+    if (!done || obs !== late || !usageRoute()) return;
+    const marker = /Your usage|Current session|This week|All models|Weekly\s+SuperGrok|SuperGrok\s+Weekly|Total Usage/i;
+    const matches = (node) => node && marker.test((node.textContent || '').slice(0, 4000));
+    if (!records.some((r) => r.type === 'characterData' ? matches(r.target) : Array.from(r.addedNodes).some(matches))) return;
+    late.disconnect();
+    resetOverlayWatch();
+    beginUsageWatch();
+  });
+  obs = late;
+  late.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+}
+
 function beginUsageWatch() {
   ensureClaudeUsageView();
   grokRestListen();
@@ -638,8 +730,16 @@ function beginUsageWatch() {
     let n = 0;
     iv = setInterval(() => {
       n++;
+      // A redirect can clear the hash after document_idle. Retry once, only
+      // on tabs created by the extension, never on a user's chat.
+      if (n === 3 && captureTrigger() !== 'page') ensureClaudeUsageView();
       tryOnce();
-      if (!done && n > USAGE_WATCH_TICKS) { done = true; finish(); maybeClose(); }
+      if (!done && n > USAGE_WATCH_TICKS) {
+        done = true;
+        finish();
+        maybeClose();
+        waitForLatePanel();
+      }
     }, 2000);
   }
 }
@@ -660,6 +760,48 @@ function askScrapeInfo() {
   } catch (e) {}
 }
 
+// SPA transitions do not reinject this script. Track only the usage route,
+// leaving the background-owned refresh tabs and the prompt composer alone.
+function usageRoute() {
+  if (location.hostname === 'claude.ai') return /^#settings\/usage(?:[/?&]|$)/i.test(location.hash || '');
+  return isGrokUsagePage();
+}
+
+function resetOverlayWatch() {
+  grokRest = newGrokState();
+  grokLastParsed = null;
+  grokHold = { sig: '', t: 0 };
+  for (const key of Object.keys(saved)) delete saved[key];
+  inflight = 0;
+  closing = false;
+  captureStartedAt = Date.now();
+  done = false;
+}
+
+function watchUsageNavigation() {
+  let active = usageRoute();
+  function sync() {
+    if (scrapeOverride || captureTrigger() !== 'page') return;
+    const next = usageRoute();
+    if (next === active) return;
+    active = next;
+    finish();
+    done = true;
+    if (!active) { closing = true; return; }
+    allowLateRetry = true;
+    resetOverlayWatch();
+    beginUsageWatch();
+  }
+  window.addEventListener('hashchange', sync);
+  window.addEventListener('popstate', sync);
+  // Includes pushState/replaceState which do not fire popstate.
+  if (window.navigation && window.navigation.addEventListener) window.navigation.addEventListener('currententrychange', sync);
+}
+
+if (inTopFrame() && /^(claude\.ai|grok\.com)$/.test(location.hostname) &&
+    captureTrigger() === 'page' && typeof window !== 'undefined' && window.addEventListener) {
+  watchUsageNavigation();
+}
 if (!isDispatchSurface()) beginUsageWatch();
 else askScrapeInfo();
 

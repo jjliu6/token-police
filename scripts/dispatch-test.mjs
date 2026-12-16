@@ -77,6 +77,16 @@ if (leftoverOf(chatClaude, { 'claude-code': { limits: [{ percent_left: 62 }] } }
   problems.push('Claude chat leftover should reuse Claude Code quota');
 }
 
+// The tightest window decides: weekly 90% with an empty 5-hour window is 0.
+const tight = { 'claude-code': { limits: [{ percent_left: 90 }, { percent_left: 0 }] }, 'codex': { limits: [{ percent_left: 40 }, { percent_left: 55 }] } };
+if (leftoverOf(claude, tight) !== 0) problems.push('leftover should be the tightest window, not the first one');
+const tightPick = pickAutoDispatch('code', tight);
+if (!tightPick || tightPick.id !== 'codex') problems.push(`an agent with an exhausted window must not be recommended, got ${tightPick && tightPick.id}`);
+if (pickReadyDispatch('code', tight).some((a) => a.id === 'claude-code')) problems.push('an agent with an exhausted window is not ready');
+// A separate pool (Cursor's "Other Models") does not block the main one.
+if (leftoverOf({ id: 'cursor' }, { cursor: { limits: [{ percent_left: 70 }, { percent_left: 0, pool: 'alt' }] } }) !== 70) problems.push('a separate pool must not count as the tightest window');
+if (leftoverOf(claude, { 'claude-code': { limits: [{ label: 'x' }, { percent_left: 33 }] } }) !== 33) problems.push('windows without a number are skipped');
+
 const map = {
   'claude-code': { limits: [{ percent_left: 62 }] },
   'codex': { limits: [{ percent_left: 78 }] },

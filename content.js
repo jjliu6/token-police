@@ -522,6 +522,7 @@ function grokAgentFromApi(read) {
       label: 'Weekly (SuperGrok)',
       percent_left: 100 - read.used,
       resets_text: read.resetAt != null ? grokFormatReset(read.resetAt) : null,
+      resets_at: read.resetAt != null ? read.resetAt : null,
     }],
   };
   if (read.breakdown && read.breakdown.length) a.breakdown = read.breakdown;

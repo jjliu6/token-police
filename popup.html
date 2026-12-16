@@ -154,8 +154,16 @@
   .credits a{color:var(--muted);text-decoration:none}
   .share-bar{display:flex;justify-content:center;margin:8px 0 0}
   .footer-actions{display:flex;justify-content:center;flex-wrap:wrap;gap:7px;margin:8px 0 0}
-  .btn.share,.btn.dispatch,.btn.crosscheck{font-size:11px;padding:6px 12px;letter-spacing:.04em;background:var(--accent-fill);color:var(--on-accent);border-color:transparent;font-weight:650}
-  .btn.share:hover,.btn.dispatch:hover,.btn.crosscheck:hover{background:var(--accent-fill-hover)}
+  /* Footer: Analytics is the one filled button. Cross-check and Dispatch stay
+     one click away as outlined tools. Logs and Share sit behind "more". */
+  .btn.tool{font-size:11px;padding:6px 12px;letter-spacing:.04em;background:transparent;border:1px solid var(--line-strong);color:var(--ink);font-weight:600}
+  .btn.tool:hover,.btn.tool[aria-expanded="true"]{background:var(--btn);border-color:var(--accent-line)}
+  .more{position:relative;display:flex}
+  .btn.more-toggle{padding:6px 10px;letter-spacing:.08em;color:var(--ink2)}
+  .more-menu{position:absolute;right:0;bottom:100%;margin-bottom:6px;z-index:60;min-width:168px;padding:4px;display:flex;flex-direction:column;background:var(--card2);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow)}
+  .more-menu[hidden]{display:none}
+  .more-menu .mi{font:inherit;font-size:12px;text-align:left;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:7px 10px;cursor:pointer;white-space:nowrap}
+  .more-menu .mi:hover,.more-menu .mi:focus-visible{background:var(--btn-hover);outline:none}
   #crosscheck-float .body{overflow:auto}
   .dispatch-float{position:fixed;z-index:55;left:12px;right:12px;bottom:52px;max-height:calc(100% - 64px);display:flex;flex-direction:column;background:var(--card2);border:1px solid var(--line-strong);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
   .dispatch-float .dh{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
@@ -195,8 +203,10 @@
   .dispatch-board .tile .host{font-size:10.5px;color:var(--muted);margin-top:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .dispatch-board .tile .pr{font-size:11px;color:var(--ink2);margin-top:8px;line-height:1.4;max-height:4.1em;overflow:hidden}
   .dispatch-board .foot{font-size:11px;color:var(--muted);text-align:center;margin-top:8px}
-  .btn.logs{font-size:11px;padding:6px 12px;letter-spacing:.04em;background:transparent;border:1px solid var(--line-strong);color:var(--ink2)}
-  .btn.logs:hover{background:var(--btn);color:var(--ink)}
+  /* Analytics opens a full tab; the small bar-chart mark sets it apart from the in-panel tools. */
+  .btn.analytics{font-size:11px;padding:6px 13px;letter-spacing:.04em;background:var(--accent-fill);color:var(--on-accent);border-color:transparent;font-weight:650}
+  .btn.analytics:hover{background:var(--accent-fill-hover)}
+  .btn.analytics::before{content:"";display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='0.5' y='6' width='2.6' height='6' rx='1'/%3E%3Crect x='4.7' y='2.5' width='2.6' height='9.5' rx='1'/%3E%3Crect x='8.9' y='0' width='2.6' height='12' rx='1'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='0.5' y='6' width='2.6' height='6' rx='1'/%3E%3Crect x='4.7' y='2.5' width='2.6' height='9.5' rx='1'/%3E%3Crect x='8.9' y='0' width='2.6' height='12' rx='1'/%3E%3C/svg%3E") center/contain no-repeat}
   .share-overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:18px 14px;background:rgba(8,10,14,.68);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
   .share-card{position:relative;width:100%;max-width:300px;background:var(--card2);border:1px solid var(--line-strong);border-radius:var(--radius);padding:10px 12px 14px;box-shadow:var(--shadow);overflow:hidden}
   .share-card .shot{display:block;width:calc(100% + 24px);max-width:none;margin:-10px -12px 10px;height:auto;border:none;border-bottom:1px solid var(--line);background:var(--bg)}
@@ -279,7 +289,7 @@
   <div class="bottom">
     <div class="hint" id="hint"></div>
     <div class="ver" id="ver"></div>
-    <div class="footer-actions"><button class="btn logs" id="logs" type="button">Logs</button><button class="btn dispatch" id="dispatch-toggle" type="button">Dispatch</button><button class="btn crosscheck" id="crosscheck-toggle" type="button">Cross-check</button><button class="btn share" id="share" type="button">Share</button></div>
+    <div class="footer-actions"><button class="btn analytics" id="analytics-open" type="button">Analytics</button><button class="btn tool crosscheck" id="crosscheck-toggle" type="button">Cross-check</button><button class="btn tool dispatch" id="dispatch-toggle" type="button">Dispatch</button><div class="more"><button class="btn tool more-toggle" id="more-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu" title="More"><span aria-hidden="true">···</span></button><div class="more-menu" id="more-menu" role="menu" hidden><button class="mi" id="logs" type="button" role="menuitem">Diagnostic logs</button><button class="mi" id="share" type="button" role="menuitem">Share</button></div></div></div>
     <div class="credits" id="credits"></div>
   </div>
   <div class="share-overlay" id="share-overlay" hidden>

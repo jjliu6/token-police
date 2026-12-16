@@ -256,7 +256,7 @@ if (els.legend.textContent !== 'number = remaining') {
 if (els.refresh.textContent !== 'Refresh') problems.push(`default refresh label should be Refresh, got ${JSON.stringify(els.refresh.textContent)}`);
 problems.push(...assertLangPills(langSwitch, 'en', 'default'));
 if (els.share.textContent !== 'Share') problems.push(`default share label should be Share, got ${JSON.stringify(els.share.textContent)}`);
-if (els.logs.textContent !== 'Logs') problems.push(`default logs label should be Logs, got ${JSON.stringify(els.logs.textContent)}`);
+if (els.logs.textContent !== 'Diagnostic logs') problems.push(`default logs label should be Diagnostic logs, got ${JSON.stringify(els.logs.textContent)}`);
 if (els['crosscheck-toggle'].textContent !== 'Cross-check') {
   problems.push(`default Cross-check label, got ${JSON.stringify(els['crosscheck-toggle'].textContent)}`);
 }
@@ -1457,7 +1457,7 @@ if (htmlZh.includes('>left<')) zhProblems.push('Chinese card should not say left
 if (els.refresh.textContent !== '刷新') zhProblems.push(`Chinese refresh label should be 刷新, got ${JSON.stringify(els.refresh.textContent)}`);
 zhProblems.push(...assertLangPills(langSwitch, 'zh', 'zh'));
 if (els.share.textContent !== '分享') zhProblems.push(`Chinese share label should be 分享, got ${JSON.stringify(els.share.textContent)}`);
-if (els.logs.textContent !== '日志') zhProblems.push(`Chinese logs label should be 日志, got ${JSON.stringify(els.logs.textContent)}`);
+if (els.logs.textContent !== '诊断日志') zhProblems.push(`Chinese logs label should be 诊断日志, got ${JSON.stringify(els.logs.textContent)}`);
 if (els['share-title'].textContent !== '推荐 Token Police') {
   zhProblems.push(`Chinese share title, got ${JSON.stringify(els['share-title'].textContent)}`);
 }
@@ -1503,7 +1503,7 @@ if (htmlFr.includes('>left<') || htmlFr.includes('>剩余<')) frProblems.push('F
 if (els.refresh.textContent !== 'Actualiser') frProblems.push(`French refresh, got ${JSON.stringify(els.refresh.textContent)}`);
 frProblems.push(...assertLangPills(langSwitch, 'fr', 'fr'));
 if (els.share.textContent !== 'Partager') frProblems.push(`French share, got ${JSON.stringify(els.share.textContent)}`);
-if (els.logs.textContent !== 'Journaux') frProblems.push(`French logs, got ${JSON.stringify(els.logs.textContent)}`);
+if (els.logs.textContent !== 'Journaux de diagnostic') frProblems.push(`French logs, got ${JSON.stringify(els.logs.textContent)}`);
 if (popupCtx.document.documentElement.lang !== 'fr') {
   frProblems.push(`<html lang> should be fr after toggle, got ${popupCtx.document.documentElement.lang}`);
 }
@@ -1682,5 +1682,49 @@ if (windowsCreated !== 0) {
   process.exit(1);
 }
 console.log('ok  Refresh scrapes only and does not stack windows');
+
+// --- Analytics entry: opens analytics.html once, then focuses the open tab ---
+{
+  const problems = [];
+  const chromeStub = vm.runInContext('chrome', ctx);
+  const before = tabsCreated.length;
+  const updates = [];
+  const focused = [];
+  let open = [];
+  chromeStub.tabs.query = (q, cb) => cb(q.url === 'analytics.html*' ? open : []);
+  chromeStub.tabs.update = (id, props, cb) => { updates.push([id, props]); if (cb) cb(); };
+  chromeStub.windows = { update: (id, props, cb) => { focused.push([id, props]); if (cb) cb(); } };
+  if (typeof ctx.openAnalytics !== 'function') problems.push('popup.js should define openAnalytics');
+  else {
+    ctx.openAnalytics();
+    if (tabsCreated.length !== before + 1 || tabsCreated[before].url !== 'analytics.html') problems.push('first click should open analytics.html in a tab');
+    open = [{ id: 42, windowId: 7 }];
+    ctx.openAnalytics();
+    if (tabsCreated.length !== before + 1) problems.push('second click must not open a second analytics tab');
+    if (JSON.stringify(updates) !== JSON.stringify([[42, { active: true }]])) problems.push('second click should activate the existing tab');
+    if (JSON.stringify(focused) !== JSON.stringify([[7, { focused: true }]])) problems.push('second click should focus its window');
+  }
+  delete chromeStub.tabs.query;
+  delete chromeStub.tabs.update;
+  delete chromeStub.windows;
+  const html = readFileSync(resolve(root, 'popup.html'), 'utf8');
+  if (!/id="analytics-open"/.test(html)) problems.push('popup.html should have the Analytics entry button');
+  // Footer order and weight (case 44): Analytics first and the only filled
+  // button; Cross-check and Dispatch directly reachable; logs and sharing
+  // inside the "more" menu, which starts closed.
+  const footer = (html.match(/<div class="footer-actions">([\s\S]*?)<div class="credits"/) || [])[1] || '';
+  const order = ['id="analytics-open"', 'id="crosscheck-toggle"', 'id="dispatch-toggle"', 'id="more-toggle"', 'id="logs"', 'id="share"'].map((x) => footer.indexOf(x));
+  if (order.some((i) => i < 0) || order.join() !== order.slice().sort((x, y) => x - y).join()) problems.push(`footer order should be Analytics, Cross-check, Dispatch, More(logs, share): ${order.join()}`);
+  const menu = (footer.match(/<div class="more-menu"[^>]*>([\s\S]*?)<\/div>/) || [])[0] || '';
+  if (!/hidden/.test(menu) || !/id="logs"/.test(menu) || !/id="share"/.test(menu)) problems.push('logs and share should sit inside the closed More menu');
+  if (/id="(crosscheck|dispatch)-toggle"/.test(menu)) problems.push('Cross-check and Dispatch must stay outside the More menu');
+  if (!/\.btn\.analytics\{[^}]*background:var\(--accent-fill\)/.test(html)) problems.push('Analytics should be the filled (primary) footer button');
+  if (/\.btn\.(share|dispatch|crosscheck)[^{]*\{[^}]*background:var\(--accent-fill\)/.test(html)) problems.push('only Analytics should be filled in the footer');
+  if (problems.length) {
+    console.error(problems.join('\n'));
+    process.exit(1);
+  }
+  console.log('ok  Analytics entry opens one tab and re-focuses it; it never triggers a refresh');
+}
 
 console.log('\nPopup card test passed.');

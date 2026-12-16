@@ -59,6 +59,11 @@ const analyticsValidPct = g('analyticsValidPct');
 const analyticsExportCsv = g('analyticsExportCsv');
 const analyticsExportJson = g('analyticsExportJson');
 const analyticsCompare = g('analyticsCompare');
+const analyticsGapLimit = g('analyticsGapLimit');
+const analyticsClipData = g('analyticsClipData');
+const analyticsDefinitions = g('analyticsDefinitions');
+const ANALYTICS_AI_PROMPT = g('ANALYTICS_AI_PROMPT');
+const analyticsExportParts = g('analyticsExportParts');
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -85,14 +90,16 @@ function newStore() {
 
 // rows: [time, percentLeft, resetsText?]. Each row is scraped and stored the
 // way the extension does it.
-async function feed(store, agentId, limitKey, rows, ctl) {
-  for (const [time, pct, reset] of rows) {
+// opts: { iv } the auto-check interval in force (minutes), { trig } how it was read.
+async function feed(store, agentId, limitKey, rows, ctl, opts) {
+  for (const [time, pct, reset, exact] of rows) {
     const t = typeof time === 'number' ? time : T(time);
-    const agent = { id: agentId, scraped_at: t, limits: [{ label: LABELS[agentId][limitKey] || limitKey, percent_left: pct, resets_text: reset == null ? null : reset }] };
-    const got = analyticsObservations(agent, { now: t });
+    const agent = { id: agentId, scraped_at: t, capture_trigger: (opts && opts.trig) || 'automatic', limits: [{ label: LABELS[agentId][limitKey] || limitKey, percent_left: pct, resets_text: reset == null ? null : reset, resets_at: exact }] };
+    const got = analyticsObservations(agent, { now: t, intervalMin: opts && opts.iv != null ? opts.iv : 60 });
     await store.write(got.obs, ctl);
   }
 }
+const heatOf = (a, hours) => analyticsHeatGrid([a.summary.heat], undefined, hours);
 
 async function analyse(store, agentId, limitKey, nowStr, rangeDays = 7) {
   const now = typeof nowStr === 'number' ? nowStr : T(nowStr);
@@ -106,6 +113,7 @@ async function analyse(store, agentId, limitKey, nowStr, rangeDays = 7) {
 }
 const dayOf = (summary, s) => summary.daily.find((d) => d.t === T(s + ' 00:00'));
 const kinds = (analysis) => analysis.intervals.filter((iv) => !iv.flat).map((iv) => iv.kind);
+const flats = (analysis) => analysis.intervals.filter((iv) => iv.flat).map((iv) => iv.kind);
 
 // ===========================================================================
 // 13.1 Accuracy
@@ -205,7 +213,7 @@ section = '08';
   eq('two valid observations', a.runs.length, 2);
   eq('a nine-hour hole is a gap, not a comparison', kinds(a.analysis), ['gap']);
   eq('no confirmed daily consumption', dayOf(a.summary, '2026-12-10').confirmed, 0);
-  eq('no hour is credited', Object.keys(a.summary.hourCells).length, 0);
+  eq('no time of day is credited', [a.summary.heat.steps.length, a.summary.heat.cover.size], [0, 0]);
   eq('the net drop is only reported as unconfirmed', dayOf(a.summary, '2026-12-10').unconfirmed, 60);
 }
 
@@ -215,8 +223,8 @@ section = '09';
   await feed(store, 'codex', 'weekly', [['2026-12-10 09:55', 80], ['2026-12-10 10:05', 60]]);
   const a = await analyse(store, 'codex', 'weekly', '2026-12-10 11:00');
   eq('20 pp counted for the day', dayOf(a.summary, '2026-12-10').confirmed, 20);
-  const cells = Object.values(a.summary.hourCells).map((c) => [c.hour, c.active, c.amb, c.pp, c.ppAmb]);
-  eq('neither 09h nor 10h is given the decrease outright', cells, [[9, false, true, 0, 20], [10, false, true, 0, 20]]);
+  const row = heatOf(a, 1).grid[3]; // Thursday, hourly blocks
+  eq('neither 09h nor 10h counts as active; both are only "possible"', [9, 10].map((h) => [h, row[h].activeDays, row[h].possibleDays, row[h].pp, row[h].ppPossible]), [[9, 0, 1, 0, 20], [10, 0, 1, 0, 20]]);
 }
 
 section = '10';
@@ -352,7 +360,9 @@ section = '14';
   await feed(store, 'codex', 'weekly', busy);
   await feed(store, 'codex', 'weekly', [['2026-12-14 14:10', 40], ['2026-12-14 14:40', 40]]);
   const a = await analyse(store, 'codex', 'weekly', '2026-12-14 18:00', 30);
-  const cell = analyticsHeatGrid([a.summary.hourCells]).grid[0][14];
+  const heat = heatOf(a);
+  eq('readings 3 minutes apart support hourly blocks', heat.hours, 1);
+  const cell = heat.grid[0][14];
   eq('Monday 14h: active on 1 of 2 observed days', [cell.activeDays, cell.coveredDays, cell.ratio], [1, 2, 0.5]);
   ok('the busy day is not weighted by its 20 refreshes', cell.activeDays === 1);
   eq('two observed days is flagged as a low sample', cell.lowSample, true);
@@ -371,7 +381,7 @@ section = '15';
   eq('a timestamp from the future is refused', analyticsObservations({ id: 'codex', scraped_at: base.scraped_at + HOUR, limits: [{ label: 'Weekly', percent_left: 5 }] }, { now: base.scraped_at }).rejected, [{ why: 'bad_time' }]);
   eq('an unknown agent is refused', analyticsObservations({ id: 'evil', scraped_at: base.scraped_at, limits: [{ label: 'Weekly', percent_left: 5 }] }, { now: base.scraped_at }).obs, []);
   const stored = analyticsObservations({ id: 'codex', scraped_at: base.scraped_at, name: 'Codex', plan: 'Pro', credits: '12', capture_source_url: 'https://chatgpt.com/private', limits: [{ label: 'Weekly', percent_left: 5, resets_text: 'in 2 days' }] }, { now: base.scraped_at }).obs[0];
-  eq('only whitelisted fields are kept', Object.keys(stored).sort(), ['agentId', 'limitKey', 'pct', 'resetAt', 'resetPrec', 'resetQuality', 'src', 't', 'v']);
+  eq('only whitelisted fields are kept', Object.keys(stored).sort(), ['agentId', 'iv', 'limitKey', 'pct', 'resetAt', 'resetPrec', 'resetQuality', 'rev', 'src', 't', 'trig', 'tz', 'v']);
 }
 
 section = '16';
@@ -568,13 +578,15 @@ section = '21';
     const z = await analyse(store, 'gemini', 'weekly', now, 7);
     const days = z.summary.daily;
     const stepDec = z.analysis.intervals.filter((iv) => iv.kind === 'ok').reduce((s, iv) => s + iv.dec, 0);
-    const hourTotal = Object.values(z.summary.hourCells).reduce((s, c) => s + c.pp, 0);
-    const ambTotal = z.analysis.intervals.filter((iv) => iv.kind === 'ok' && iv.dec > 0
-      && new Date(iv.a).getHours() !== new Date(iv.b - 1).getHours()).reduce((s, iv) => s + iv.dec, 0);
+    const stepTotal = z.summary.heat.steps.reduce((s, st) => s + st.dec, 0);
+    const grid = analyticsHeatGrid([z.summary.heat], undefined, 1).grid;
+    const pinned = grid.reduce((s, row) => s + row.reduce((k, c) => k + c.pp, 0), 0);
+    const crossing = z.summary.heat.steps.filter((st) => new Date(st.a).getHours() !== new Date(st.b - 1).getHours()).reduce((s, st) => s + st.dec, 0);
     totals[zone] = z.summary.totals.confirmedPp + z.summary.straddle.confirmed;
     eq(`${zone}: seven distinct local days`, new Set(days.map((d) => d.t)).size, 7);
     near(`${zone}: days + midnight-crossing = every step`, totals[zone], stepDec);
-    near(`${zone}: hour cells + cross-hour steps = every step`, hourTotal + ambTotal, stepDec);
+    near(`${zone}: heat-map steps = every step`, stepTotal, stepDec);
+    near(`${zone}: pinned to an hour + crossing an hour = every step`, pinned + crossing, stepDec);
     if (zone === 'America/New_York') {
       const nov1 = days.find((d) => new Date(d.t).getDate() === 1);
       eq('New York: the 25-hour day is fully covered', nov1.coverMs, 25 * HOUR);
@@ -735,22 +747,17 @@ section = 'compare+insights';
 section = 'export';
 {
   const { store } = newStore();
-  await feed(store, 'codex', 'weekly', [['2026-12-10 09:00', 80, 'in 2 days'], ['2026-12-10 09:30', 70, 'in 2 days']]);
+  await feed(store, 'codex', 'weekly', [['2026-12-10 09:00', 80, 'in 2 days'], ['2026-12-10 09:30', 70, 'in 2 days'], ['2026-12-10 10:00', 70, 'in 2 days']]);
   // A hostile page label must not become a spreadsheet formula.
-  const t = T('2026-12-10 09:40');
+  const t = T('2026-12-10 10:10');
   await store.write(analyticsObservations({ id: 'codex', scraped_at: t, limits: [{ label: '=HYPERLINK("http://evil","x")', percent_left: 5 }] }, { now: t }).obs);
-  await store.event('codex', T('2026-12-10 09:45'), 'fail', '=cmd|calc');
+  await store.event('codex', T('2026-12-10 10:15'), 'fail', '=cmd|calc');
   const data = await store.query(0, T('2026-12-10 12:00'));
-  const csv = analyticsExportCsv(data);
-  const lines = csv.split('\r\n');
-  eq('csv header', lines[0], '"agent_id","limit_key","first_observed_at","last_observed_at","samples","remaining_pct","reset_at","reset_quality","reset_precision_ms","tracking_period","resumed_here","source"');
-  eq('csv has one row per run', lines.length, 4);
-  ok('no cell starts with a formula character', lines.slice(1).every((l) => l.split(',').every((c) => !/^"[=+\-@]/.test(c))), csv);
-  ok('the hostile label was reduced to a slug', csv.includes('"x_hyperlink_http_evil_x"'), csv);
-  const json = JSON.parse(analyticsExportJson(data, { now: T('2026-12-10 12:00'), version: '1.9.0', timeZone: 'Asia/Singapore' }));
-  eq('json envelope', [json.format, json.schema_version, json.time_zone, json.observations.length, json.capture_failures.length], ['token-police-analytics', 1, 'Asia/Singapore', 3, 1]);
-  const text = JSON.stringify(json);
-  ok('export carries no url, plan, credits, label text or account fields', !/https?:|plan|credit|email|cookie|token/i.test(text.replace(/token-police-analytics/g, '')), text.slice(0, 400));
+  const lines = analyticsExportCsv(data).split('\r\n');
+  eq('csv header', lines[0], '"observed_at","agent_id","limit_key","remaining_pct","reset_at","reset_quality","reset_precision_ms","source","trigger","expected_interval_min","utc_offset_min","tracking_period","definition_rev","resumed_here"');
+  eq('csv has one row per reading', lines.length, 1 + 4);
+  ok('no cell starts with a formula character', lines.slice(1).every((l) => l.split(',').every((c) => !/^"[=+\-@]/.test(c))), lines.join('|'));
+  ok('the hostile label was reduced to a slug', lines.join('').includes('"x_hyperlink_http_evil_x"'));
 }
 
 section = 'scale';
@@ -792,5 +799,283 @@ section = 'scale';
   ok('…in one or two records', idb.rawStore('token-police-analytics', 'chunks').size <= 2);
 }
 done('Cycles and utilisation, period comparison, insights, export safety, scale');
+
+// ===========================================================================
+// Second-round cases 24–43 (review of PR #89). 44–45 are UI cases: they run in
+// the side-panel test and in the real-browser checks described in the PR.
+// ===========================================================================
+const taRunTimes = g('taRunTimes');
+const sec = (s) => { const m = s.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/); return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); };
+
+section = '24';
+{
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-10 09:00', 80], [sec('2026-12-10 10:00:06'), 60]], null, { iv: 60 });
+  const a = await analyse(store, 'codex', 'weekly', '2026-12-10 12:00');
+  eq('hourly check that fires 6 s late is still compared', [kinds(a.analysis), a.summary.totals], [['ok'], { confirmedPp: 20, unconfirmedPp: 0 }]);
+}
+
+section = '25';
+{
+  eq('how far apart two readings may be, by auto-check interval (minutes)',
+    [15, 30, 60, 120, 240, 0, null].map((iv) => analyticsGapLimit(iv) / MIN), [75, 75, 80, 155, 305, 75, 75]);
+  for (const [late, kind, totals] of [[15, 'ok', { confirmedPp: 20, unconfirmedPp: 0 }], [25, 'gap', { confirmedPp: 0, unconfirmedPp: 20 }]]) {
+    const { store } = newStore();
+    await feed(store, 'codex', 'weekly', [['2026-12-10 09:00', 80], [T('2026-12-10 10:00') + late * MIN, 60]], null, { iv: 60 });
+    const a = await analyse(store, 'codex', 'weekly', '2026-12-10 12:00');
+    eq(`hourly check ${late} min late → ${kind}`, [kinds(a.analysis), a.summary.totals], [[kind], totals]);
+  }
+  // Manual refreshes have no schedule: the base limit applies.
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-10 09:00', 80], ['2026-12-10 10:10', 70], ['2026-12-10 11:30', 60]], null, { iv: 0, trig: 'manual' });
+  const a = await analyse(store, 'codex', 'weekly', '2026-12-10 12:00');
+  eq('manual refreshes 70 and 80 minutes apart', [kinds(a.analysis), a.runs.map((r) => r.trig)], [['ok', 'gap'], ['manual', 'manual', 'manual']]);
+}
+
+section = '26';
+{
+  const { store } = newStore();
+  // Two-hour auto-check: 09:00 → 11:02 falls inside 06–12, 11:02 → 13:03 crosses noon.
+  await feed(store, 'codex', 'weekly', [['2026-12-10 09:00', 80], ['2026-12-10 11:02', 60], ['2026-12-10 13:03', 50]], null, { iv: 120 });
+  const a = await analyse(store, 'codex', 'weekly', '2026-12-10 14:00');
+  eq('day level: both steps are confirmed', [kinds(a.analysis), dayOf(a.summary, '2026-12-10').confirmed], [['ok', 'ok'], 30]);
+  const heat = heatOf(a);
+  eq('time-of-day level: two-hour steps only support 6-hour blocks', [heat.hours, heat.blocks], [6, 4]);
+  eq('06–12 is confirmed (20 pp); 12–18 is only possible', heat.grid[3].map((c) => [c.hourFrom, c.activeDays, c.possibleDays, c.pp]), [[0, 0, 0, 0], [6, 1, 0, 20], [12, 0, 1, 0], [18, 0, 0, 0]]);
+  const hourly = heatOf(a, 1).grid[3];
+  eq('forced to single hours, nothing would be confirmed', hourly.reduce((n, c) => n + c.activeDays, 0), 0);
+}
+
+section = '27';
+{
+  const { store } = newStore();
+  // The same ten-minute step across 10:00 on six days.
+  for (let d = 4; d <= 9; d++) await feed(store, 'codex', 'weekly', [[`2026-12-0${d} 09:55`, 80 - d], [`2026-12-0${d} 10:05`, 60 - d]], null, { iv: 15 });
+  const now = T('2026-12-10 12:00');
+  const model = analyticsBuildModel(await store.query(0, now), { now, rangeDays: 7, agents: AGENTS });
+  const heat = analyticsHeatGrid([model.series[0].summary.heat]);
+  const cells = heat.grid.flat().filter((c) => c.coveredDays);
+  eq('no hour is counted as active on the strength of a crossing step', [heat.hours, cells.reduce((n, c) => n + c.activeDays, 0), cells.reduce((n, c) => n + c.possibleDays, 0)], [1, 0, 12]);
+  ok('and no "busiest time" finding is built on it', !model.insights.some((i) => i.kind === 'peak'), model.insights.map((i) => i.kind).join());
+}
+
+section = '28';
+{
+  let { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-10 09:55', 80, null, T('2026-12-10 10:00')], ['2026-12-10 10:01', 40]]);
+  let a = await analyse(store, 'codex', 'weekly', '2026-12-10 12:00');
+  eq('a reading after an exact reset is never compared with one before it', [kinds(a.analysis), a.summary.totals], [['reset'], { confirmedPp: 0, unconfirmedPp: 0 }]);
+  eq('…and belongs to a new, unidentified cycle', a.analysis.cycles.map((c) => c.identified), [true, false]);
+  // A countdown is only certain once its precision has passed.
+  ({ store } = newStore());
+  await feed(store, 'claude-code', 'session_5h', [['2026-12-10 09:55', 80, 'in 5 min'], [sec('2026-12-10 10:00:30'), 78], ['2026-12-10 10:02', 40]]);
+  a = await analyse(store, 'claude-code', 'session_5h', '2026-12-10 12:00');
+  eq('estimated reset: within its precision still the same cycle, after it a new one', [kinds(a.analysis), a.summary.totals.confirmedPp], [['ok', 'reset'], 2]);
+}
+
+section = '29';
+{
+  for (const [minsBefore, expectInsight] of [[55, false], [10, true]]) {
+    const { store } = newStore();
+    const rows = [];
+    for (const d of ['2026-11-23', '2026-11-30', '2026-12-07']) {
+      const reset = T(d + ' 15:00');
+      for (let k = 2; k >= 0; k--) rows.push([reset - minsBefore * MIN - k * 50 * MIN, 90, null, reset]);
+    }
+    await feed(store, 'gemini', 'weekly', rows);
+    const now = T('2026-12-08 12:00');
+    const model = analyticsBuildModel(await store.query(0, now), { now, rangeDays: 30, agents: AGENTS });
+    const u = model.series[0].summary.util;
+    eq(`last seen ${minsBefore} min before reset: 10% is ${expectInsight ? 'about' : 'a lower bound'}`, [u.cycles, u.avgUsed, u.tight], [3, 10, expectInsight ? 3 : 0]);
+    eq(`…so the "left unused" finding is ${expectInsight ? 'made' : 'withheld'}`, model.insights.some((i) => i.kind === 'underused'), expectInsight);
+  }
+}
+
+section = '30';
+{
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-10 10:00', 80]]);
+  await store.event('codex', T('2026-12-10 10:10'), 'fail', 'tab_timeout');
+  await feed(store, 'codex', 'weekly', [['2026-12-10 10:20', 80], ['2026-12-10 10:40', 80]]);
+  const a = await analyse(store, 'codex', 'weekly', '2026-12-10 12:00');
+  eq('three equal readings are one run', a.runs.map((r) => [r.pct, r.n]), [[80, 3]]);
+  eq('the failed read inside it is still a gap', flats(a.analysis), ['failure', 'ok']);
+  eq('coverage counts only the watched 20 minutes', dayOf(a.summary, '2026-12-10').coverMs, 20 * MIN);
+}
+
+section = '31';
+{
+  const { store } = newStore();
+  const first = T('2026-09-20 10:00');
+  for (let d = 0; d < 85; d++) await feed(store, 'codex', 'weekly', [[first + d * DAY, 90 - (d % 7) * 5], [first + d * DAY + 30 * MIN, 88 - (d % 7) * 5]]);
+  const now = first + 84 * DAY + 2 * HOUR;
+  const seen = [];
+  for (const days of [7, 30, 90]) {
+    const range = analyticsRange(days, now);
+    const model = analyticsBuildModel(await store.query(range.from - 8 * DAY, now), { now, rangeDays: days, agents: AGENTS });
+    seen.push(model.overview.firstT);
+  }
+  eq('"Recording since" is the first reading ever, whatever period is shown', seen, [first, first, first]);
+  const o = await store.overview();
+  eq('overview: first ever, oldest held, newest, count, days', [o.firstEverT, o.earliestT, o.latestT, o.readings, o.daysWithData], [first, first, first + 84 * DAY + 30 * MIN, 170, 85]);
+}
+
+section = '32';
+{
+  const { store } = newStore();
+  const times = ['2026-12-10 09:00', '2026-12-10 09:07', '2026-12-10 09:31', '2026-12-10 10:44', '2026-12-10 13:02'].map(T);
+  await feed(store, 'codex', 'weekly', times.map((t) => [t, 80, 'December 14, 2026 at 3:00 PM']).concat([[T('2026-12-10 13:30'), 65, 'December 14, 2026 at 3:00 PM']]));
+  const data = await store.query(0, T('2026-12-10 14:00'));
+  const runs = data.series['codex|weekly'].runs;
+  eq('five equal readings: one run', runs.map((r) => [r.pct, r.n]), [[80, 5], [65, 1]]);
+  eq('…from which every reading time is recovered exactly', taRunTimes(runs[0]), times);
+  const json = JSON.parse(analyticsExportJson(data, { now: T('2026-12-10 14:00'), timeZone: 'Asia/Singapore' }));
+  eq('…and exported, one timestamp per reading', json.observations[0].observed_at, times.map((t) => new Date(t).toISOString()));
+  eq('CSV has one row per reading', analyticsExportCsv(data).split('\r\n').length - 1, 6);
+  eq('how each reading was taken is kept with it', [runs[0].trig, runs[0].iv, runs[0].tz, runs[0].rev], ['automatic', 60, 480, 1]);
+  // A change in how it was read is not hidden by an unchanged value.
+  await feed(store, 'codex', 'weekly', [['2026-12-10 13:40', 65, 'December 14, 2026 at 3:00 PM']], null, { trig: 'manual', iv: 60 });
+  await feed(store, 'codex', 'weekly', [['2026-12-10 13:50', 65, 'December 14, 2026 at 3:00 PM']], null, { trig: 'manual', iv: 15 });
+  const after = (await store.query(0, T('2026-12-10 14:00'))).series['codex|weekly'].runs;
+  eq('same value, different trigger / interval → separate runs', after.map((r) => [r.pct, r.n, r.trig, r.iv]), [[80, 5, 'automatic', 60], [65, 1, 'automatic', 60], [65, 1, 'manual', 60], [65, 1, 'manual', 15]]);
+}
+
+section = '33–35';
+{
+  const { store } = newStore();
+  const day0 = T('2026-01-10 10:00');
+  let ctl = { retentionDays: 90 };
+  for (let d = 0; d < 100; d++) await feed(store, 'codex', 'weekly', [[day0 + d * DAY, 80 - (d % 7)]], ctl);
+  const before = await store.overview();
+  eq('at 90 days, 93 daily readings are held', [before.readings, before.daysWithData, Math.round((before.latestT - before.earliestT) / DAY)], [93, 93, 92]);
+  // 33: lengthen to 365 days — nothing lost, nothing invented.
+  ctl = { retentionDays: 365 };
+  for (let d = 100; d < 130; d++) await feed(store, 'codex', 'weekly', [[day0 + d * DAY, 80 - (d % 7)]], ctl);
+  const longer = await store.overview();
+  eq('90 → 365: everything held stays, new days are added, deleted days do not return', [longer.earliestT, longer.readings, longer.firstEverT], [before.earliestT, 123, day0]);
+  // 34 / 35: shortening to 30 days is previewed first; cancelling changes nothing.
+  const now = day0 + 129 * DAY + HOUR;
+  const preview = await store.wouldPrune(now, 30);
+  eq('365 → 30 preview: what would go', [preview.readings, preview.days, preview.fromT, preview.toT], [90, 90, before.earliestT, before.earliestT + 89 * DAY]);
+  eq('cancel: nothing changed', (await store.overview()).readings, 123);
+  await store.prune(now, 30);
+  const shorter = await store.overview();
+  eq('confirm: exactly the previewed readings are gone', [shorter.readings, shorter.daysWithData, shorter.firstEverT], [33, 33, day0]);
+  await feed(store, 'codex', 'weekly', [[day0 + 130 * DAY, 70]], { retentionDays: 30 });
+  eq('and the shorter window keeps applying', (await store.overview()).readings, 33);
+}
+
+section = '36';
+{
+  // A year at the fastest auto-check (15 min), twelve windows, every reading
+  // different: the most the extension can record. 420,480 readings.
+  const now = T('2026-12-15 12:00');
+  const start = now - 365 * DAY;
+  const series = {};
+  let total = 0;
+  [['claude-code', 'weekly'], ['claude-code', 'session_5h'], ['codex', 'weekly'], ['codex', 'five_hour'], ['grok-build', 'weekly'], ['grok-build', 'x_two'],
+    ['cursor', 'cursor_models'], ['cursor', 'other_models'], ['grok-bot', 'weekly'], ['grok-bot', 'x_two'], ['gemini', 'weekly'], ['gemini', 'current']].forEach(([agentId, limitKey], k) => {
+    const runs = [];
+    for (let i = 0; i < 96 * 365; i++) {
+      const t = start + i * 15 * MIN;
+      runs.push({ t0: t, t1: t, n: 1, pct: (1000 - ((i * (k + 3)) % 1000)) / 10, resetAt: start + (Math.floor(i / 672) + 1) * 7 * DAY, prec: MIN, quality: 'confirmed', seg: 0, src: 'dom', brk: false, trig: 'automatic', iv: 15, tz: 480, rev: 1, ts: null, base: 0, legacy: false });
+    }
+    total += runs.length;
+    series[agentId + '|' + limitKey] = { agentId, limitKey, runs };
+  });
+  const data = { series, events: {}, info: { firstT: start }, sampleCount: total };
+  let t0 = performance.now();
+  const model = analyticsBuildModel(data, { now, rangeDays: 90, agents: AGENTS });
+  const modelMs = performance.now() - t0;
+  t0 = performance.now();
+  const parts = analyticsExportParts(data, { now, timeZone: 'Asia/Singapore' });
+  const exportMs = performance.now() - t0;
+  const bytes = parts.reduce((n, p) => n + p.length, 0);
+  ok('a year of history: dashboard model builds', model.series.length === 12 && modelMs < 6000, `${modelMs.toFixed(0)} ms`);
+  ok('a year of history: export is produced in pieces, never as one string', parts.length > 100 && parts.every((p) => p.length < 2000000) && exportMs < 20000, `${parts.length} parts, ${exportMs.toFixed(0)} ms`);
+  console.log(`    ${total.toLocaleString('en-US')} readings (365 days) → model ${modelMs.toFixed(0)} ms, JSON export ${exportMs.toFixed(0)} ms in ${parts.length} parts, ${(bytes / 1048576).toFixed(0)} MB`);
+}
+
+section = '37–39';
+{
+  // 37: the name on the page may change; the stored identity does not.
+  const { store } = newStore();
+  const at = T('2026-12-10 09:00');
+  await store.write(analyticsObservations({ id: 'codex', scraped_at: at, limits: [{ label: 'Weekly', percent_left: 80 }] }, { now: at }).obs);
+  await store.write(analyticsObservations({ id: 'codex', scraped_at: at + 20 * MIN, limits: [{ label: 'Weekly 额度', percent_left: 75 }] }, { now: at + 20 * MIN }).obs);
+  eq('two spellings of one window are one history', Object.keys((await store.query(0, at + HOUR)).series), ['codex|weekly']);
+  const defs = analyticsDefinitions();
+  ok('every window has provider, product, pool, unit and revision', defs.length === 10 && defs.every((d) => d.provider_id && d.product_id && d.quota_pool_id && d.measurement_unit === 'percent_remaining' && d.definition_rev === 1));
+  // 38: a window whose meaning changed (new unit, new rules) gets a new
+  // revision, and readings are never compared across revisions.
+  const before = analyticsObservations({ id: 'codex', scraped_at: at + 40 * MIN, limits: [{ label: 'Weekly', percent_left: 70 }] }, { now: at + 40 * MIN }).obs[0];
+  const changed = Object.assign({}, analyticsObservations({ id: 'codex', scraped_at: at + 60 * MIN, limits: [{ label: 'Weekly', percent_left: 30 }] }, { now: at + 60 * MIN }).obs[0], { rev: 2 });
+  await store.write([before]);
+  await store.write([changed]);
+  const a = await analyse(store, 'codex', 'weekly', at + 2 * HOUR);
+  eq('a definition change breaks the chain: 80 → 75 → 70 counts, 70 → 30 does not', [kinds(a.analysis), a.summary.totals.confirmedPp], [['ok', 'ok', 'definition'], 10]);
+  // 39: no two tracked windows share a quota pool today, and nothing in the
+  // model adds one product's percentage to another's (case 22). Shared pools
+  // are a definition-table entry away, not a feature that exists yet.
+  eq('quota pools are all distinct today', new Set(defs.map((d) => d.quota_pool_id)).size, defs.length);
+}
+
+section = '40–42';
+{
+  const { store } = newStore();
+  await feed(store, 'claude-code', 'weekly', [['2026-12-08 09:00', 60, 'Saturday 5:00 PM'], ['2026-12-08 10:00', 52, 'Saturday 5:00 PM'], ['2026-12-09 09:00', 40, 'Saturday 5:00 PM'], ['2026-12-10 09:00', 31, 'Saturday 5:00 PM'], ['2026-12-10 09:40', 25, 'Saturday 5:00 PM']]);
+  await store.event('claude-code', T('2026-12-09 11:00'), 'fail', 'login_required');
+  await store.event('_', T('2026-12-09 12:00'), 'pause', '');
+  await store.event('_', T('2026-12-10 08:00'), 'resume', '');
+  const now = T('2026-12-10 12:00');
+  const data = await store.query(0, now);
+  // 40: the full export explains itself.
+  const json = JSON.parse(analyticsExportJson(data, { now, version: '1.9.0', timeZone: 'Asia/Singapore' }));
+  eq('envelope', [json.format, json.schema_version, json.time_zone, json.extension_version, json.period.selection], ['token-police-analytics', 2, 'Asia/Singapore', '1.9.0', 'all retained history']);
+  ok('carries limitations, dictionary, rules, definitions and what is absent', json.read_this_first.length >= 6 && json.data_dictionary.time_semantics.inferred_interval && json.rules.max_gap_min_by_interval['60'] === 80
+    && json.product_definitions.length === 10 && json.available_data.conversation_content === false);
+  ok('every field of an observation is explained', Object.keys(json.observations[0]).every((k) => k in json.data_dictionary.observations), Object.keys(json.observations[0]).join());
+  eq('daily summary can be recomputed from the readings', json.summary[0].daily, [
+    { date: '2026-12-08', confirmed_pp: 8, unconfirmed_pp: 0, hours_observed: 1, readings: 2 },
+    { date: '2026-12-09', confirmed_pp: 0, unconfirmed_pp: 0, hours_observed: 0, readings: 1 },
+    { date: '2026-12-10', confirmed_pp: 6, unconfirmed_pp: 0, hours_observed: 0.7, readings: 2 },
+  ]);
+  eq('events keep their own time and scope', json.capture_events.map((e) => [e.scope, e.type, e.detail]), [['claude-code', 'fail', 'login_required'], ['all', 'pause', ''], ['all', 'resume', '']]);
+  // 41: a chosen period contains nothing from outside it.
+  const from = T('2026-12-09 00:00');
+  const to = T('2026-12-09 23:59');
+  const clipped = JSON.parse(analyticsExportJson(analyticsClipData(data, from, to), { now, from, to, rangeLabel: 'custom' }));
+  const stamps = clipped.observations.flatMap((o) => o.observed_at).concat(clipped.capture_events.map((e) => e.at)).map((x) => Date.parse(x));
+  eq('one day selected: one reading, two events, all inside the day', [clipped.observations.length, clipped.capture_events.length, stamps.every((t) => t >= from && t <= to)], [1, 2, true]);
+  ok('the period is stated', clipped.period.from === new Date(from).toISOString() && clipped.period.selection === 'custom');
+  // 42: only whitelisted fields; nothing that identifies an account or a page.
+  const allowed = ['agent_id', 'limit_key', 'remaining_pct', 'observed_at', 'reset_at', 'reset_quality', 'reset_precision_ms', 'source', 'trigger', 'expected_interval_min', 'utc_offset_min', 'tracking_period', 'definition_rev', 'resumed_here', 'untimed_readings_between'];
+  ok('observation fields are a fixed whitelist', json.observations.every((o) => Object.keys(o).every((k) => allowed.includes(k))));
+  const facts = JSON.stringify([json.observations, json.capture_events, json.summary]);
+  ok('no URL, e-mail, cookie, key, plan or page text in the recorded facts', !/https?:|@|cookie|api[_-]?key|session|plan|credit/i.test(facts), facts.slice(0, 300));
+  ok('the analysis prompt sends the reader to the dictionary and forbids adding percentages', /data_dictionary/.test(ANALYTICS_AI_PROMPT) && /Never add quota percentages/.test(ANALYTICS_AI_PROMPT));
+}
+
+section = 'migration';
+{
+  // A database from the first test build: runs without per-reading times.
+  const { idb, store } = newStore();
+  await store.query(0, 1); // creates the database
+  const day = Math.floor(T('2026-12-09 10:00') / DAY);
+  const v1 = new Float64Array([T('2026-12-09 10:00'), T('2026-12-09 12:00'), 5, 80, NaN, NaN, 0, 0, 0, 0, T('2026-12-09 12:30'), T('2026-12-09 12:30'), 1, 70, NaN, NaN, 0, 0, 0, 0]);
+  idb.rawStore('token-police-analytics', 'chunks').set(JSON.stringify([day, 'codex', 'weekly']), { key: [day, 'codex', 'weekly'], value: { day, agentId: 'codex', limitKey: 'weekly', v: 1, runs: v1 } });
+  idb.rawStore('token-police-analytics', 'heads').set('"codex|weekly"', { key: 'codex|weekly', value: { id: 'codex|weekly', agentId: 'codex', limitKey: 'weekly', t: T('2026-12-09 12:30'), pct: 70, resetAt: null, prec: null, seg: 0, day } });
+  let runs = (await store.query(0, T('2026-12-09 13:00'))).series['codex|weekly'].runs;
+  eq('old records are still read: values, first/last time and count', runs.map((r) => [r.pct, r.n, r.legacy, taRunTimes(r).length, r.trig, r.iv]), [[80, 5, true, 2, 'unknown', null], [70, 1, false, 1, 'unknown', null]]);
+  eq('…and counted', (await store.overview()).readings, 6);
+  await feed(store, 'codex', 'weekly', [['2026-12-09 12:50', 70], ['2026-12-09 13:10', 64]]);
+  runs = (await store.query(0, T('2026-12-09 14:00'))).series['codex|weekly'].runs;
+  eq('new readings continue the same history in the new shape', runs.map((r) => [r.pct, r.n, r.trig]), [[80, 5, 'unknown'], [70, 1, 'unknown'], [70, 1, 'automatic'], [64, 1, 'automatic']]);
+  const a = await analyse(store, 'codex', 'weekly', '2026-12-09 14:00');
+  eq('statistics run across old and new records', a.summary.totals.confirmedPp, 16);
+  const exported = JSON.parse(analyticsExportJson(await store.query(0, T('2026-12-09 14:00')), {}));
+  eq('the export says which readings have no time', exported.observations[0].untimed_readings_between, 3);
+}
+done('Second-round cases 24–43: check-interval tolerance, heat-map certainty, reset boundaries, lower bounds, hidden gaps, recording start, lossless times, retention, a year of data, definitions, self-describing export, old records');
 
 console.log('\nAnalytics test passed.');

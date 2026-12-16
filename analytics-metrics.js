@@ -5,10 +5,14 @@
 // Days and hours are bucketed in the viewer's local time zone.
 //
 // Vocabulary
-//   run       a stretch of samples that all read the same remaining %
-//             ({ t0, t1, n, pct, resetAt, prec, quality, seg, brk })
-//   interval  the step between two neighbouring samples. Only a *comparable*
-//             interval (kind 'ok') contributes to confirmed statistics.
+//   run       a stretch of readings that agree in every respect
+//             ({ t0, t1, n, pct, resetAt, prec, quality, seg, brk, iv, ts… });
+//             ts holds the time of every reading in it
+//   interval  the step between two neighbouring readings. Only a *comparable*
+//             interval (kind 'ok') contributes to confirmed statistics. How
+//             far apart two readings may be depends on the auto-check interval
+//             that was configured when the later one was taken
+//             (analyticsGapLimit).
 //   cycle     one quota period, recognised by its reset time. A stretch with
 //             no reset information is an *unidentified* cycle: it can show
 //             that 0% was seen, but is never counted as "a cycle".
@@ -114,6 +118,8 @@ function analyticsAnalyze(runs, opts) {
       zeroAt: r.pct === 0 ? r.t0 : null,
       anomaly: false,
       samples: r.n,
+      rev: r.rev,
+      lastIv: r.iv,
     };
     cycles.push(cur);
   }
@@ -130,6 +136,8 @@ function analyticsAnalyze(runs, opts) {
     }
     cur.lastT = r.t1;
     cur.lastPct = r.pct;
+    cur.lastIv = r.iv;
+    if (r.rev != null) cur.rev = r.rev;
     if (r.pct < cur.minPct) cur.minPct = r.pct;
     if (r.pct === 0 && cur.zeroAt == null) cur.zeroAt = r.t0;
     cur.samples += r.n;
@@ -141,9 +149,17 @@ function analyticsAnalyze(runs, opts) {
     let why = 'first';
     if (cur) {
       if (r.seg !== cur.seg) why = 'segment';
+      // The window kept its key but its meaning changed (unit, pool, rules).
+      else if (r.rev != null && cur.rev != null && r.rev !== cur.rev) why = 'definition';
       else {
         const rise = r.pct > cur.lastPct + cfg.riseTolPp;
-        if (r.resetAt != null && cur.resetAt != null) {
+        // A reset the page announced lies between the last reading and this
+        // one. An exact time is a hard boundary; a countdown estimate is only
+        // certain once its whole precision has passed.
+        const boundary = cur.resetAt == null ? null
+          : (cur.quality === 'confirmed' ? cur.resetAt : cur.resetAt + (cur.prec || 0));
+        if (boundary != null && cur.lastT < boundary && r.t0 >= boundary) why = 'reset';
+        else if (r.resetAt != null && cur.resetAt != null) {
           same = analyticsSameReset(cur.resetAt, cur.prec, r.resetAt, r.prec, cfg);
           why = 'reset';
           // Same announced reset, yet the quota went up: something we cannot
@@ -159,11 +175,9 @@ function analyticsAnalyze(runs, opts) {
           same = !rise && periodOk;
           why = rise ? 'rise' : 'adopt';
         } else if (cur.resetAt != null) {
-          // Reset text disappeared. After the announced reset it is a new
-          // period; before it, a rise is unexplained.
-          const afterEarliest = r.t0 >= cur.resetAt - slack;
-          const afterLatest = r.t0 >= cur.resetAt + (cur.prec || 0) + slack;
-          if (afterLatest || (afterEarliest && rise)) why = 'reset';
+          // Reset text disappeared before the announced reset. A rise close to
+          // an estimated reset is that reset; any other rise is unexplained.
+          if (rise && r.t0 >= cur.resetAt - slack) why = 'reset';
           else if (rise) { why = 'rise'; cur.anomaly = true; } else same = true;
         } else {
           same = !rise;
@@ -181,8 +195,19 @@ function analyticsAnalyze(runs, opts) {
   const intervals = [];
   // links[i]: the step that arrives at run i (null for the first run).
   const links = new Array(runs.length).fill(null);
+  // Readings from before the interval was recorded: assume the hourly default.
+  const limits = {};
+  const limitOf = (r) => {
+    const iv = r.iv == null ? 60 : r.iv;
+    return limits[iv] || (limits[iv] = analyticsGapLimit(iv, cfg));
+  };
   let chainMin = null;
   let fp = 0;
+  // Was there a failed read strictly between two times? (Called in time order.)
+  const failedBetween = (a, b) => {
+    while (fp < fails.length && fails[fp] <= a) fp++;
+    return fp < fails.length && fails[fp] < b;
+  };
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i];
     if (i === 0) chainMin = r.pct;
@@ -190,15 +215,13 @@ function analyticsAnalyze(runs, opts) {
       const p = runs[i - 1];
       let kind = 'ok';
       const sameCycle = cycleOf[i] === cycleOf[i - 1];
+      const startedBy = cycles[cycleOf[i]].startedBy;
       if (r.seg !== p.seg) kind = 'segment';
       else if (r.brk) kind = 'pause';
-      else if (!sameCycle && cycles[cycleOf[i]].startedBy !== 'adopt') kind = cycles[cycleOf[i]].startedBy === 'rise' ? 'rise' : 'reset';
+      else if (!sameCycle && startedBy !== 'adopt') kind = startedBy === 'rise' ? 'rise' : startedBy === 'definition' ? 'definition' : 'reset';
       else if (r.pct > p.pct + cfg.riseTolPp) kind = 'rise';
-      else if (r.t0 - p.t1 > cfg.maxGapMs) kind = 'gap';
-      else {
-        while (fp < fails.length && fails[fp] <= p.t1) fp++;
-        if (fp < fails.length && fails[fp] < r.t0) kind = 'failure';
-      }
+      else if (r.t0 - p.t1 > limitOf(r)) kind = 'gap';
+      else if (failedBetween(p.t1, r.t0)) kind = 'failure';
       const iv = { a: p.t1, b: r.t0, from: p.pct, to: r.pct, kind, dec: 0, unconfirmed: 0, cycle: cycleOf[i] };
       if (kind === 'ok') {
         iv.dec = Math.max(0, chainMin - r.pct);
@@ -212,7 +235,26 @@ function analyticsAnalyze(runs, opts) {
       intervals.push(iv);
       links[i] = iv;
     }
-    if (r.t1 > r.t0) intervals.push({ a: r.t0, b: r.t1, from: r.pct, to: r.pct, kind: 'ok', dec: 0, unconfirmed: 0, cycle: cycleOf[i], flat: true });
+    if (r.t1 <= r.t0) continue;
+    // Inside a run the value never changed, but the readings may still be too
+    // far apart, or have a failed read between them: that stretch was not
+    // watched, and must not count as coverage.
+    const flat = (a, b, kind) => intervals.push({ a, b, from: r.pct, to: r.pct, kind, dec: 0, unconfirmed: 0, cycle: cycleOf[i], flat: true });
+    if (!r.ts || r.legacy) { flat(r.t0, r.t1, 'ok'); continue; }
+    const lim = limitOf(r);
+    let start = r.t0;
+    let prev = r.t0;
+    for (let k = 1; k < r.ts.length; k++) {
+      const tk = r.base + r.ts[k];
+      const far = tk - prev > lim;
+      if (far || failedBetween(prev, tk)) {
+        if (prev > start) flat(start, prev, 'ok');
+        flat(prev, tk, far ? 'gap' : 'failure');
+        start = tk;
+      }
+      prev = tk;
+    }
+    if (prev > start) flat(start, prev, 'ok');
   }
   return { runs, cycles, cycleOf, intervals, links, def };
 }
@@ -226,7 +268,9 @@ function taCycleUtil(c, def, now, cfg) {
   if (!def || !def.fullReset) return { eligible: false, why: 'window_unknown' };
   if (c.anomaly) return { eligible: false, why: 'unexplained_rise' };
   const gap = resetEnd - c.lastT;
-  if (c.lastPct !== 0 && gap > cfg.endGapMs) return { eligible: false, why: 'not_seen_near_reset', gapMs: gap };
+  // "Near" is one comparable step at the check interval in force at the time.
+  const limit = analyticsGapLimit(c.lastIv == null ? 60 : c.lastIv, cfg);
+  if (c.lastPct !== 0 && gap > limit) return { eligible: false, why: 'not_seen_near_reset', gapMs: gap, limitMs: limit };
   return {
     eligible: true,
     usedPct: 100 - c.lastPct,
@@ -257,11 +301,20 @@ function analyticsSummarize(analysis, range, now, cfgOverride) {
     return i == null ? null : daily[i];
   };
   const straddle = { confirmed: 0, unconfirmed: 0, count: 0 };
-  // Keyed by the hour's start time; every cell knows its local day and hour.
-  const hourCells = {};
-  const cell = (hourStart) => hourCells[hourStart] || (hourCells[hourStart] = {
-    day: clock.day(hourStart), hour: clock.hourOfDay(hourStart), coverMs: 0, active: false, amb: false, pp: 0, ppAmb: 0,
-  });
+  // For the heat map: how long each clock hour was watched (keyed by the
+  // hour's start time), and every comparable step that showed a decrease.
+  // Which block a step belongs to is decided later, once the block width is
+  // known (analyticsHeatGrid).
+  const hourCover = new Map();
+  const steps = [];
+  let coverHour = -1;
+  let coverMs = 0;
+  const addCover = (h, ms) => {
+    if (h === coverHour) { coverMs += ms; return; }
+    if (coverHour >= 0) hourCover.set(coverHour, (hourCover.get(coverHour) || 0) + coverMs);
+    coverHour = h;
+    coverMs = ms;
+  };
 
   // Intervals are in time order and at most one day long (a run never spans a
   // UTC day), so everything relevant starts within a day and a bit of `from`.
@@ -289,29 +342,15 @@ function analyticsSummarize(analysis, range, now, cfgOverride) {
       }
       if (iv.dec > 0 && iv.a >= from) { straddle.confirmed += iv.dec; straddle.count += 1; }
     }
-    // Hour cells. A step inside one clock hour belongs to it. A step across
-    // hours touches each hour it meaningfully overlaps; a decrease there is
-    // "ambiguous" — seen, but not pinned to one hour.
     if (iv.b <= iv.a) continue;
+    if (iv.dec > 0 && iv.b > from && iv.a < to) steps.push(iv);
     const lastHour = clock.hour(iv.b - 1);
-    const firstHour = clock.hour(iv.a);
-    if (firstHour === lastHour) {
-      if (firstHour >= from && firstHour <= to) {
-        const c = cell(firstHour);
-        c.coverMs += iv.b - iv.a;
-        if (iv.dec > 0) { c.active = true; c.pp += iv.dec; }
-      }
-    } else {
-      const minOverlap = Math.min(cfg.heatMinOverlapMs, (iv.b - iv.a) / 2);
-      for (let h = firstHour; h <= lastHour; h += TA_HOUR) {
-        const overlap = Math.min(iv.b, h + TA_HOUR) - Math.max(iv.a, h);
-        if (overlap < minOverlap || h < from || h > to) continue;
-        const c = cell(h);
-        c.coverMs += overlap;
-        if (iv.dec > 0) { c.amb = true; c.ppAmb += iv.dec; }
-      }
+    for (let h = clock.hour(iv.a); h <= lastHour; h += TA_HOUR) {
+      if (h < from || h > to) continue;
+      addCover(h, Math.min(iv.b, h + TA_HOUR) - Math.max(iv.a, h));
     }
   }
+  addCover(-1, 0);
   for (let i = taLowerBound(runs, 't0', from - 2 * TA_DAY); i < runs.length; i++) {
     const r = runs[i];
     if (r.t0 > to) break;
@@ -382,7 +421,7 @@ function analyticsSummarize(analysis, range, now, cfgOverride) {
     range,
     daily,
     straddle,
-    hourCells,
+    heat: { cover: hourCover, steps },
     cycles: cyclesInRange,
     zero: { cycles: zeroCycles, identified: identifiedCycles, unidentifiedSeen: zeroUnidentified, lastAt: lastZeroAt },
     util,
@@ -394,52 +433,106 @@ function analyticsSummarize(analysis, range, now, cfgOverride) {
   };
 }
 
-// Weekday × hour grid from per-day hour cells. Each calendar day contributes
-// at most one yes/no per hour, so a day that was refreshed twenty times weighs
-// exactly as much as a day that was refreshed twice.
-function analyticsHeatGrid(hourCellsList, cfgOverride) {
+// How wide a heat-map block has to be for the data to support it: the typical
+// (median) distance between the two readings around a decrease decides.
+// Readings 5 minutes apart can place use within an hour; readings an hour
+// apart cannot, so the map switches to 3-hour blocks; and so on.
+function analyticsHeatBucket(steps, cfgOverride) {
   const cfg = cfgOverride || ANALYTICS_CFG;
-  const merged = {};
-  hourCellsList.forEach((cells) => {
-    Object.keys(cells).forEach((k) => {
-      const c = cells[k];
-      const m = merged[k] || (merged[k] = { day: c.day, hour: c.hour, covered: false, active: false, amb: false, pp: 0, ppAmb: 0 });
-      if (c.coverMs > 0 || c.active || c.amb) m.covered = true;
-      if (c.active) m.active = true;
-      if (c.amb) m.amb = true;
-      m.pp += c.pp;
-      m.ppAmb += c.ppAmb;
-    });
-  });
+  if (!steps.length) return { hours: 1, typicalMs: null };
+  // A sample of the steps is plenty to find the typical distance.
+  const stride = Math.max(1, Math.floor(steps.length / 5000));
+  const d = [];
+  for (let i = 0; i < steps.length; i += stride) d.push(steps[i].b - steps[i].a);
+  d.sort((x, y) => x - y);
+  const typical = d[Math.floor(d.length / 2)];
+  for (let i = 0; i < cfg.heatBuckets.length; i++) {
+    if (typical <= cfg.heatBuckets[i][0]) return { hours: cfg.heatBuckets[i][1], typicalMs: typical };
+  }
+  return { hours: cfg.heatBucketMax, typicalMs: typical };
+}
+
+// Weekday × time-of-day grid. heats: one { cover, steps } per quota (several =
+// "any of these quotas"). For every calendar day and block there is one
+// verdict, so a day refreshed twenty times weighs as much as a day refreshed
+// twice:
+//   confirmed  a decrease was seen between two readings that both fall inside
+//              the block
+//   possible   a decrease was seen in a step that crosses into the block — it
+//              happened in this block or a neighbouring one
+//   none       the block was watched and nothing fell
+//   (no data)  the block was not watched
+// Only "confirmed" counts as activity; "possible" is reported beside it.
+function analyticsHeatGrid(heats, cfgOverride, forceHours) {
+  const cfg = cfgOverride || ANALYTICS_CFG;
+  const multi = heats.length > 1;
+  const allSteps = multi ? [].concat.apply([], heats.map((x) => x.steps)) : (heats.length ? heats[0].steps : []);
+  const pick = analyticsHeatBucket(allSteps, cfg);
+  const hours = forceHours || pick.hours;
+  const blocks = 24 / hours;
+  const clock = taMakeClock();
+  const cells = [];
+  const byDayBlock = new Map();
+  const byHour = new Map();
+  // The cell (one local day × one block) that a clock hour belongs to.
+  const cellOfHour = (hourStart) => {
+    let c = byHour.get(hourStart);
+    if (c) return c;
+    const day = clock.day(hourStart);
+    const block = Math.floor(clock.hourOfDay(hourStart) / hours);
+    const key = day + block; // days are ≥ 23 h apart in ms, blocks are < 24
+    c = byDayBlock.get(key);
+    if (!c) { c = { day, block, coverMs: 0, confirmed: false, possible: false, pp: 0, ppPossible: 0 }; byDayBlock.set(key, c); cells.push(c); }
+    byHour.set(hourStart, c);
+    return c;
+  };
+  // Watched time: per clock hour, the best-covered quota counts once.
+  const cover = multi ? new Map() : (heats.length ? heats[0].cover : new Map());
+  if (multi) heats.forEach((x) => x.cover.forEach((ms, h) => { if (!(cover.get(h) >= ms)) cover.set(h, ms); }));
+  cover.forEach((ms, h) => { cellOfHour(h).coverMs += ms; });
+  for (let i = 0; i < allSteps.length; i++) {
+    const st = allSteps[i];
+    const firstHour = clock.hour(st.a);
+    const lastHour = clock.hour(st.b - 1);
+    const first = cellOfHour(firstHour);
+    if (firstHour === lastHour || first === cellOfHour(lastHour)) { first.confirmed = true; first.pp += st.dec; continue; }
+    const minOverlap = Math.min(cfg.heatMinOverlapMs, (st.b - st.a) / 2);
+    const overlap = new Map();
+    for (let h = firstHour; h <= lastHour; h += TA_HOUR) {
+      const c = cellOfHour(h);
+      overlap.set(c, (overlap.get(c) || 0) + Math.min(st.b, h + TA_HOUR) - Math.max(st.a, h));
+    }
+    overlap.forEach((ms, c) => { if (ms >= minOverlap) { c.possible = true; c.ppPossible += st.dec; } });
+  }
   const grid = [];
   for (let w = 0; w < 7; w++) {
     const row = [];
-    for (let h = 0; h < 24; h++) row.push({ weekday: w, hour: h, coveredDays: 0, activeDays: 0, ambOnlyDays: 0, pp: 0, ppAmb: 0, ratio: null, lowSample: false });
+    for (let b = 0; b < blocks; b++) {
+      row.push({ weekday: w, block: b, hourFrom: b * hours, hourTo: (b + 1) * hours, coveredDays: 0, activeDays: 0, possibleDays: 0, pp: 0, ppPossible: 0, ratio: null, possibleRatio: null, lowSample: false });
+    }
     grid.push(row);
   }
-  let maxRatio = 0;
-  Object.keys(merged).forEach((k) => {
-    const m = merged[k];
-    if (!m.covered) return;
-    const g = grid[taWeekday(m.day)][m.hour];
+  const minCover = cfg.heatMinCoverShare * hours * TA_HOUR;
+  cells.forEach((c) => {
+    if (!(c.coverMs >= minCover || c.confirmed || c.possible)) return;
+    const g = grid[taWeekday(c.day)][c.block];
     g.coveredDays += 1;
-    if (m.active || m.amb) g.activeDays += 1;
-    if (m.amb && !m.active) g.ambOnlyDays += 1;
-    g.pp += m.pp;
-    g.ppAmb += m.ppAmb;
+    if (c.confirmed) g.activeDays += 1;
+    else if (c.possible) g.possibleDays += 1;
+    g.pp += c.pp;
+    g.ppPossible += c.ppPossible;
   });
   let coveredCells = 0;
-  for (let w = 0; w < 7; w++) {
-    for (let h = 0; h < 24; h++) {
-      const g = grid[w][h];
-      if (!g.coveredDays) continue;
-      coveredCells += 1;
-      g.ratio = g.activeDays / g.coveredDays;
-      g.lowSample = g.coveredDays < cfg.lowSampleDays;
-      if (g.ratio > maxRatio) maxRatio = g.ratio;
-    }
-  }
-  return { grid, coveredCells, maxRatio, multi: hourCellsList.length > 1 };
+  grid.forEach((row) => row.forEach((g) => {
+    if (!g.coveredDays) return;
+    coveredCells += 1;
+    g.ratio = g.activeDays / g.coveredDays;
+    g.possibleRatio = g.possibleDays / g.coveredDays;
+    g.lowSample = g.coveredDays < cfg.lowSampleDays;
+    // Percentage points of different products are never added together.
+    if (multi) { g.pp = null; g.ppPossible = null; }
+  }));
+  return { grid, hours, blocks, typicalStepMs: pick.typicalMs, coveredCells, multi };
 }
 
 // Last N complete local days versus the N before. Today is excluded because a
@@ -464,7 +557,11 @@ function analyticsCompare(analysis, now, cfgOverride) {
     changePct: null,
   };
   const segs = {};
-  analysis.runs.forEach((r) => { if (r.t1 >= wide.from && r.t0 < wide.todayStart) segs[r.seg] = true; });
+  for (let i = taLowerBound(analysis.runs, 't0', wide.from - TA_DAY); i < analysis.runs.length; i++) {
+    const r = analysis.runs[i];
+    if (r.t0 >= wide.todayStart) break;
+    if (r.t1 >= wide.from) segs[r.seg] = true;
+  }
   if (Object.keys(segs).length > 1) out.why = 'tracking_period_changed';
   else if (out.recentCovered < cfg.compareMinCoveredDays || out.prevCovered < cfg.compareMinCoveredDays) out.why = 'not_enough_days';
   else if (out.prevPp < cfg.compareMinBasePp) out.why = 'baseline_too_small';
@@ -526,7 +623,10 @@ function analyticsBuildModel(data, opts) {
   const model = {
     now, range, series, failures,
     overview: {
-      firstT, lastT, coveredDays: coveredAny, rangeDays: range.days,
+      // firstT: the first reading ever recorded, when the store knows it;
+      // otherwise the oldest reading in what was loaded for this view.
+      firstT: data.info && data.info.firstT != null ? data.info.firstT : firstT,
+      lastT, coveredDays: coveredAny, rangeDays: range.days,
       stale: lastT != null && now - lastT > cfg.staleMs,
       samples: data.sampleCount || 0,
     },
@@ -570,7 +670,7 @@ function analyticsInsights(model, cfgOverride) {
   zeroTimes.forEach((z) => {
     known.forEach((o) => {
       if (!o.primary || o.agentId === z.s.agentId) return;
-      const near = taNearestRun(o.analysis.runs, z.t, cfg.maxGapMs);
+      const near = taNearestRun(o.analysis.runs, z.t, cfg.gapBaseMs);
       if (!near || near.pct < cfg.spareMinPct) return;
       const k = z.s.id + '>' + o.id;
       const e = spare[k] || (spare[k] = { a: z.s, b: o, times: 0, minPct: 100 });
@@ -597,35 +697,37 @@ function analyticsInsights(model, cfgOverride) {
     });
 
   // 4. Left unused: several finished cycles that all ended with most of the
-  //    quota still there. Needs cycles seen close to their reset, or long
-  //    windows where the last hour cannot change the picture much.
+  //    quota still there. "Used by reset" is a lower bound unless the cycle
+  //    was seen right before its reset (or at 0%), so only cycles seen that
+  //    closely may support this claim — and all of them must be.
   known.forEach((s) => {
     const u = s.summary.util;
-    const longWindow = s.def && s.def.periodMs && s.def.periodMs >= TA_DAY;
-    const trusted = longWindow ? u.cycles : u.tight;
-    if (trusted < cfg.underuseMinCycles || u.avgUsed == null || u.avgUsed > cfg.underuseMaxPct) return;
-    if (!longWindow && u.tight < u.cycles) return;
+    if (u.cycles < cfg.underuseMinCycles || u.tight < u.cycles) return;
+    if (u.avgUsed == null || u.avgUsed > cfg.underuseMaxPct) return;
     out.push({
       kind: 'underused', tone: 'info', series: s.id, weight: 60 + Math.round((cfg.underuseMaxPct - u.avgUsed) / 5),
       vars: { cycles: u.cycles, avgUsed: Math.round(u.avgUsed), avgUnused: Math.round(u.avgUnused) },
     });
   });
 
-  // 5. When usage tends to show up (needs enough observed days per slot).
-  const grid = analyticsHeatGrid(known.filter((s) => s.primary).map((s) => s.summary.hourCells), cfg);
+  // 5. When use tends to show up. Only confirmed activity counts, at the
+  //    block width the readings support, with enough observed days behind it.
+  const heat = analyticsHeatGrid(known.filter((s) => s.primary).map((s) => s.summary.heat), cfg);
   let best = null;
-  for (let h = 0; h < 24; h++) {
+  for (let b = 0; b < heat.blocks; b++) {
     let covered = 0;
     let active = 0;
-    for (let w = 0; w < 7; w++) { covered += grid.grid[w][h].coveredDays; active += grid.grid[w][h].activeDays; }
+    for (let w = 0; w < 7; w++) { covered += heat.grid[w][b].coveredDays; active += heat.grid[w][b].activeDays; }
     if (covered < Math.max(cfg.lowSampleDays, 4)) continue;
     const ratio = active / covered;
-    if (ratio >= 0.5 && (!best || ratio > best.ratio || (ratio === best.ratio && covered > best.covered))) best = { hour: h, ratio, covered, active };
+    if (ratio >= 0.5 && (!best || ratio > best.ratio || (ratio === best.ratio && covered > best.covered))) {
+      best = { hourFrom: b * heat.hours, hourTo: (b + 1) * heat.hours, ratio, covered, active };
+    }
   }
   if (best) {
     out.push({
       kind: 'peak', tone: 'info', series: null, weight: 40,
-      vars: { hour: best.hour, active: best.active, covered: best.covered },
+      vars: { hourFrom: best.hourFrom, hourTo: best.hourTo, active: best.active, covered: best.covered },
     });
   }
 
@@ -670,64 +772,238 @@ function taNearestRun(runs, t, maxGap) {
 }
 
 // ---- Export ---------------------------------------------------------------
+//
+// The export is meant to be read by someone (or some AI) who has never seen
+// this code: it carries its own data dictionary, the rules the statistics
+// follow, the product definitions, and what is not in it. Only whitelisted
+// fields are written — ids, timestamps, percentages, reset info, how a reading
+// was taken. No page text, URLs, account details or diagnostics.
 
-// Whitelisted fields only: ids, timestamps, percentages, reset info. No page
-// text, URLs, account details or diagnostics ever enter this file.
-function analyticsExportRows(data) {
-  const rows = [];
-  Object.keys(data.series || {}).sort().forEach((id) => {
-    const s = data.series[id];
-    s.runs.forEach((r) => {
-      rows.push({
-        agent_id: s.agentId,
-        limit_key: s.limitKey,
-        first_observed_at: new Date(r.t0).toISOString(),
-        last_observed_at: new Date(r.t1).toISOString(),
-        samples: r.n,
-        remaining_pct: r.pct,
-        reset_at: r.resetAt == null ? '' : new Date(r.resetAt).toISOString(),
-        reset_quality: r.quality,
-        reset_precision_ms: r.prec == null ? '' : r.prec,
-        tracking_period: r.seg,
-        resumed_here: r.brk ? 1 : 0,
-        source: r.src,
-      });
-    });
-  });
-  return rows;
+// The time of every reading in a run.
+function taRunTimes(r) {
+  if (r.ts) { const out = new Array(r.ts.length); for (let k = 0; k < r.ts.length; k++) out[k] = r.base + r.ts[k]; return out; }
+  return r.t1 > r.t0 ? [r.t0, r.t1] : [r.t0];
 }
 
-const ANALYTICS_EXPORT_COLUMNS = [
-  'agent_id', 'limit_key', 'first_observed_at', 'last_observed_at', 'samples', 'remaining_pct',
-  'reset_at', 'reset_quality', 'reset_precision_ms', 'tracking_period', 'resumed_here', 'source',
+// The same data, limited to readings and events inside [from, to].
+function analyticsClipData(data, from, to) {
+  const series = {};
+  let sampleCount = 0;
+  let runCount = 0;
+  Object.keys(data.series || {}).forEach((id) => {
+    const src = data.series[id];
+    const runs = [];
+    src.runs.forEach((r) => {
+      if (r.t1 < from || r.t0 > to) return;
+      if (r.t0 >= from && r.t1 <= to) { runs.push(r); sampleCount += r.n; return; }
+      const times = taRunTimes(r).filter((t) => t >= from && t <= to);
+      if (!times.length) return;
+      const base = Math.floor(times[0] / TA_DAY) * TA_DAY;
+      runs.push(Object.assign({}, r, {
+        t0: times[0], t1: times[times.length - 1], n: times.length, base,
+        ts: times.length > 1 ? times.map((t) => t - base) : null, legacy: false,
+      }));
+      sampleCount += times.length;
+    });
+    if (runs.length) { series[id] = { agentId: src.agentId, limitKey: src.limitKey, runs }; runCount += runs.length; }
+  });
+  const events = {};
+  Object.keys(data.events || {}).forEach((agentId) => {
+    const list = data.events[agentId].filter((e) => e.t >= from && e.t <= to);
+    if (list.length) events[agentId] = list;
+  });
+  return { series, events, info: data.info || null, skipped: 0, runCount, sampleCount };
+}
+
+const taIso = (t) => new Date(t).toISOString();
+function taLocalDate(t) {
+  const d = new Date(t);
+  const p = (n) => (n < 10 ? '0' : '') + n;
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+const ANALYTICS_DICTIONARY = {
+  time_semantics: {
+    observation_time: 'observed_at: the moment the extension read a number off a product\'s usage page. Exact.',
+    event_time: 'capture_events[].at: the moment something happened inside the extension (a read failed, recording was paused…). Exact.',
+    inferred_interval: 'Anything derived from two readings (a decrease, a day total, a heat-map block) happened somewhere BETWEEN those two readings. The exact moment is not known.',
+    all_timestamps: 'ISO 8601 in UTC. utc_offset_min gives the local clock at the time of the reading; dates in summary.*.daily are local calendar days in time_zone.',
+  },
+  observations: {
+    agent_id: 'Stable id of the tracked product card (see product_definitions).',
+    limit_key: 'Stable id of the quota window within that product. Keys starting with x_ are windows the extension saw but has no definition for.',
+    remaining_pct: 'Percent of that quota window still available when read (0-100). The only measured quantity.',
+    observed_at: 'One timestamp per reading. Several timestamps in one row mean the same value was read again at each of those times.',
+    reset_at: 'When the page said this window resets next, or null if it did not say.',
+    reset_quality: 'confirmed = the page gave an exact time; estimated = computed from a countdown such as "in 6d 4h"; unknown.',
+    reset_precision_ms: 'How far off reset_at may be.',
+    source: 'dom = read from the page text; api = read from the data the page itself loads.',
+    trigger: 'automatic = background auto-check; manual = the Refresh button; page = the user had the usage page open; unknown = not recorded.',
+    expected_interval_min: 'The auto-check interval configured at that moment (0 = off, null = not recorded). It decides how far apart two readings may be and still be compared.',
+    utc_offset_min: 'Minutes east of UTC on the device at that moment.',
+    tracking_period: 'Increases when the user starts a new tracking period (new account or plan). Never compare across different values.',
+    definition_rev: 'Revision of the window definition in force. Never compare across different values.',
+    resumed_here: 'true on the first reading after recording was paused. Never bridge it to the reading before.',
+    untimed_readings_between: 'Only on rows from early test builds: readings known to exist between the first and last observed_at whose times were not kept.',
+  },
+  summary: {
+    'daily.confirmed_pp': 'Percentage points of this quota seen to fall between pairs of comparable readings on that local day. Comparable = same cycle, no failed read between, no further apart than rules.max_gap_min_by_interval allows.',
+    'daily.unconfirmed_pp': 'A fall seen across a longer gap or a failed read: the net change is real, when it happened is not known.',
+    'daily.hours_observed': 'Hours of that day covered by comparable readings. 0 means "not watched", not "not used".',
+    'cycles.used_by_reset_pct': '100 minus the last reading before the reset. A LOWER BOUND unless used_is_lower_bound is false.',
+    'cycles.note': 'Why a cycle has no used_by_reset_pct, when it has none.',
+  },
+  capture_events: {
+    fail: 'A read of that product failed (detail = reason). A gap, never a zero.',
+    missing: 'The product section does not exist on the page for this account.',
+    pause: 'The user paused recording. Nothing is recorded until resume.',
+    resume: 'Recording resumed.',
+    period: 'The user started a new tracking period (detail = which products).',
+    retention: 'The user changed how long history is kept (detail = days).',
+  },
+};
+
+const ANALYTICS_LIMITATIONS = [
+  'A percentage belongs to one product\'s own quota. Percentages of different products are not comparable and must never be added together.',
+  'Percentage points are not tokens, requests, hours worked, productivity or value.',
+  'A fall in quota can come from agents running in the background. It is not evidence of when the person was at the keyboard.',
+  'No readings does not mean no use. Days and hours without readings are unknown.',
+  'Products, models, plans and quota rules change over time. A change in the numbers is not necessarily a change in behaviour.',
+  'History starts at the first reading in this file and only exists while the browser was running.',
+  'This file contains no conversation content, prompts, token counts, model names, account details or URLs.',
 ];
 
-function analyticsExportJson(data, meta) {
-  const m = meta || {};
-  const failures = [];
-  Object.keys(data.events || {}).sort().forEach((agentId) => {
-    data.events[agentId].forEach((e) => failures.push({ agent_id: agentId, at: new Date(e.t).toISOString(), type: e.type, reason: e.code }));
+function analyticsExportSummary(data, from, to, now, cfgOverride) {
+  const cfg = cfgOverride || ANALYTICS_CFG;
+  const days = Math.max(1, Math.round((taLocalDayStart(to) - taLocalDayStart(from)) / TA_DAY) + 1);
+  const range = analyticsRange(days, to);
+  const out = [];
+  Object.keys(data.series || {}).sort().forEach((id) => {
+    const sr = data.series[id];
+    const def = analyticsWindowDef(sr.agentId, sr.limitKey);
+    const fails = ((data.events && data.events[sr.agentId]) || []).filter((e) => e.type === 'fail' || e.type === 'missing').map((e) => e.t);
+    const analysis = analyticsAnalyze(sr.runs, { def, fails, cfg });
+    const sm = analyticsSummarize(analysis, range, now, cfg);
+    out.push({
+      agent_id: sr.agentId,
+      limit_key: sr.limitKey,
+      readings: sr.runs.reduce((n, r) => n + r.n, 0),
+      first_observed_at: taIso(sr.runs[0].t0),
+      last_observed_at: taIso(sr.runs[sr.runs.length - 1].t1),
+      days_with_comparable_readings: sm.coverage.coveredDays,
+      days_with_a_confirmed_decrease: sm.coverage.activeDays,
+      cycles_identified: sm.zero.identified,
+      cycles_that_reached_zero: sm.zero.cycles,
+      daily: sm.daily.filter((d) => d.samples > 0 || d.coverMs > 0 || d.unconfirmed > 0).map((d) => ({
+        date: taLocalDate(d.t),
+        confirmed_pp: Math.round(d.confirmed * 10) / 10,
+        unconfirmed_pp: Math.round(d.unconfirmed * 10) / 10,
+        hours_observed: Math.round(d.coverMs / TA_HOUR * 10) / 10,
+        readings: d.samples,
+      })),
+      decrease_across_midnight_pp: Math.round(sm.straddle.confirmed * 10) / 10,
+      cycles: sm.cycles.filter((c) => c.cycle.identified).map((c) => ({
+        reset_at: taIso(c.cycle.resetAt),
+        reset_quality: c.cycle.quality,
+        first_observed_at: taIso(c.cycle.firstT),
+        last_observed_at: taIso(c.cycle.lastT),
+        lowest_remaining_pct: c.cycle.minPct,
+        reached_zero: c.cycle.zeroAt != null,
+        used_by_reset_pct: c.util.eligible ? c.util.usedPct : null,
+        used_is_lower_bound: c.util.eligible ? !(c.util.exact || c.util.tight) : null,
+        note: c.util.eligible ? '' : c.util.why,
+      })),
+    });
   });
-  return JSON.stringify({
+  return out;
+}
+
+function taExportRun(sr, r) {
+  const row = {
+    agent_id: sr.agentId,
+    limit_key: sr.limitKey,
+    remaining_pct: r.pct,
+    observed_at: taRunTimes(r).map(taIso),
+    reset_at: r.resetAt == null ? null : taIso(r.resetAt),
+    reset_quality: r.quality,
+    reset_precision_ms: r.prec,
+    source: r.src,
+    trigger: r.trig || 'unknown',
+    expected_interval_min: r.iv == null ? null : r.iv,
+    utc_offset_min: r.tz == null ? null : r.tz,
+    tracking_period: r.seg,
+    definition_rev: r.rev == null ? null : r.rev,
+    resumed_here: !!r.brk,
+  };
+  if (r.legacy && r.n > 2) row.untimed_readings_between = r.n - 2;
+  return row;
+}
+
+// The JSON export as a list of string parts (so a year of history never has
+// to exist as one giant string; a Blob takes the parts as they are).
+//   meta = { now, from, to, version, timeZone, demo, rangeLabel }
+function analyticsExportParts(data, meta) {
+  const m = meta || {};
+  const now = m.now == null ? Date.now() : m.now;
+  let first = null;
+  let last = null;
+  Object.keys(data.series || {}).forEach((id) => {
+    const runs = data.series[id].runs;
+    if (!runs.length) return;
+    if (first == null || runs[0].t0 < first) first = runs[0].t0;
+    if (last == null || runs[runs.length - 1].t1 > last) last = runs[runs.length - 1].t1;
+  });
+  const from = m.from != null ? m.from : first;
+  const to = m.to != null ? m.to : (last == null ? now : Math.max(last, now));
+  const events = [];
+  Object.keys(data.events || {}).sort().forEach((agentId) => {
+    data.events[agentId].forEach((e) => events.push({ at: taIso(e.t), scope: agentId === '_' ? 'all' : agentId, type: e.type, detail: e.code }));
+  });
+  events.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+  const limits = {};
+  [0, 15, 30, 60, 120, 240].forEach((iv) => { limits[iv === 0 ? 'off_or_manual' : String(iv)] = Math.round(analyticsGapLimit(iv) / TA_MIN); });
+  const head = {
     format: 'token-police-analytics',
     schema_version: ANALYTICS_SCHEMA,
-    exported_at: new Date(m.now == null ? Date.now() : m.now).toISOString(),
+    exported_at: taIso(now),
     extension_version: m.version || '',
     time_zone: m.timeZone || '',
     demo_data: !!m.demo,
-    units: {
-      remaining_pct: 'percent of the quota window still available (0-100)',
-      timestamps: 'ISO 8601, UTC',
-      reset_precision_ms: 'how far off reset_at may be, in milliseconds',
+    period: { from: from == null ? null : taIso(from), to: taIso(to), selection: m.rangeLabel || 'all retained history' },
+    read_this_first: ANALYTICS_LIMITATIONS,
+    available_data: {
+      quota_readings: true, capture_failures: true, recording_events: true,
+      token_counts: false, model_names: false, conversation_content: false, subscription_cost: false, extension_usage_events: false,
     },
-    notes: [
-      'Each row is a run: consecutive samples that read the same remaining_pct, from first_observed_at to last_observed_at.',
-      'A run is only extended while samples arrive within ' + Math.round(ANALYTICS_CFG.maxGapMs / TA_MIN) + ' minutes of each other.',
-      'Quota percentages of different products are not comparable and must not be added together.',
-    ],
-    observations: analyticsExportRows(data),
-    capture_failures: failures,
-  }, null, 2);
+    rules: {
+      max_gap_min_by_interval: limits,
+      rise_tolerance_pp: ANALYTICS_CFG.riseTolPp,
+      about_vs_at_least_min: Math.round(ANALYTICS_CFG.tightEndGapMs / TA_MIN),
+    },
+    data_dictionary: ANALYTICS_DICTIONARY,
+    product_definitions: analyticsDefinitions(),
+    summary: from == null ? [] : analyticsExportSummary(data, from, to, now),
+    capture_events: events,
+  };
+  const text = JSON.stringify(head, null, 1);
+  const parts = [text.slice(0, text.lastIndexOf('}')).replace(/\s+$/, '') + ',\n "observations": ['];
+  let any = false;
+  Object.keys(data.series || {}).sort().forEach((id) => {
+    const sr = data.series[id];
+    let buf = '';
+    sr.runs.forEach((r) => {
+      buf += (any ? ',\n  ' : '\n  ') + JSON.stringify(taExportRun(sr, r));
+      any = true;
+      if (buf.length > 262144) { parts.push(buf); buf = ''; }
+    });
+    if (buf) parts.push(buf);
+  });
+  parts.push('\n ]\n}\n');
+  return parts;
+}
+
+function analyticsExportJson(data, meta) {
+  return analyticsExportParts(data, meta).join('');
 }
 
 // Spreadsheets run cells that start with = + - @ as formulas. Every value is
@@ -738,9 +1014,58 @@ function taCsvCell(value) {
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
-function analyticsExportCsv(data) {
-  const rows = analyticsExportRows(data);
-  const lines = [ANALYTICS_EXPORT_COLUMNS.map(taCsvCell).join(',')];
-  rows.forEach((r) => lines.push(ANALYTICS_EXPORT_COLUMNS.map((c) => taCsvCell(r[c])).join(',')));
-  return lines.join('\r\n');
+const ANALYTICS_EXPORT_COLUMNS = [
+  'observed_at', 'agent_id', 'limit_key', 'remaining_pct', 'reset_at', 'reset_quality', 'reset_precision_ms',
+  'source', 'trigger', 'expected_interval_min', 'utc_offset_min', 'tracking_period', 'definition_rev', 'resumed_here',
+];
+
+// CSV: one row per reading, oldest first within each quota. Returned as parts.
+function analyticsExportCsvParts(data) {
+  const parts = [ANALYTICS_EXPORT_COLUMNS.map(taCsvCell).join(',')];
+  Object.keys(data.series || {}).sort().forEach((id) => {
+    const sr = data.series[id];
+    let buf = '';
+    sr.runs.forEach((r) => {
+      const row = taExportRun(sr, r);
+      const rest = ANALYTICS_EXPORT_COLUMNS.slice(1).map((c) => taCsvCell(typeof row[c] === 'boolean' ? (row[c] ? 1 : 0) : row[c])).join(',');
+      row.observed_at.forEach((at, k) => {
+        // resumed_here belongs to the first reading of the run only.
+        const line = '\r\n' + taCsvCell(at) + ',' + (k === 0 || !row.resumed_here ? rest : rest.replace(/"1"$/, '"0"'));
+        buf += line;
+      });
+      if (buf.length > 262144) { parts.push(buf); buf = ''; }
+    });
+    if (buf) parts.push(buf);
+  });
+  return parts;
 }
+
+function analyticsExportCsv(data) {
+  return analyticsExportCsvParts(data).join('');
+}
+
+// A prompt to paste into any assistant together with the JSON export.
+const ANALYTICS_AI_PROMPT = [
+  'Please analyze my attached Token Police data export and help me understand how I use AI.',
+  '',
+  'Before anything else, read "read_this_first", "data_dictionary", "rules" and "product_definitions" in the file, and tell me in two or three sentences what this data can and cannot show.',
+  '',
+  'Then cover:',
+  '1. Overview: which quotas I use, over what period, and how well that period is covered by readings.',
+  '2. Rhythm: daily and weekly patterns, from summary[].daily and the observation timestamps.',
+  '3. Pressure: which quotas reach 0% and how often; which finish their cycle mostly unused.',
+  '4. Change over time: how the mix between products shifts across the period.',
+  '5. Five non-obvious findings, each with the observations that support it.',
+  '6. Three small experiments I could try next month, and what in this data would tell me whether they worked.',
+  '',
+  'Rules:',
+  '- Never add quota percentages of different products together.',
+  '- Do not equate quota use with hours worked, productivity or value.',
+  '- Missing readings are unknown, not zero.',
+  '- "used_by_reset_pct" is a lower bound whenever "used_is_lower_bound" is true.',
+  '- Treat "unconfirmed_pp" separately from "confirmed_pp".',
+  '- A change in the numbers may come from a product, model, plan or measurement change rather than from me.',
+  '- Label every statement as observed, estimated or hypothesis. Do not invent what the file does not contain.',
+  '',
+  'Reply in the language I write to you in.',
+].join('\n');

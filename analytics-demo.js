@@ -17,23 +17,38 @@ function taDemoRng(seed) {
   };
 }
 
-// Samples → runs, by the same rule the store applies when it writes.
+// Samples → runs, by the same rule the store applies when it writes: a run
+// continues while nothing about the reading changes, within one UTC day, and
+// keeps the time of every reading.
 function taRunsFromSamples(samples, cfg) {
   const runs = [];
   let last = null;
+  let times = null;
+  const close = () => {
+    if (!last) return;
+    last.ts = times.length > 1 ? Uint32Array.from(times) : null;
+  };
   samples.forEach((o) => {
-    const sameDay = last && Math.floor(last.t1 / TA_DAY) === Math.floor(o.t / TA_DAY);
+    const day = Math.floor(o.t / TA_DAY);
     const bothNull = last && last.resetAt == null && o.resetAt == null;
     const sameCycle = last && last.resetAt != null && o.resetAt != null
       && analyticsSameReset(last.resetAt, last.prec, o.resetAt, o.prec, cfg);
-    if (last && sameDay && last.pct === o.pct && o.t - last.t1 <= cfg.maxGapMs && (bothNull || sameCycle)) {
+    if (last && last.base === day * TA_DAY && last.pct === o.pct && last.src === (o.src || 'dom') && (bothNull || sameCycle)) {
       last.t1 = o.t;
       last.n += 1;
+      times.push(o.t - last.base);
+      if (sameCycle && (o.prec < last.prec || (o.prec === last.prec && o.resetAt > last.resetAt))) { last.resetAt = o.resetAt; last.prec = o.prec; last.quality = o.quality; }
       return;
     }
-    last = { t0: o.t, t1: o.t, n: 1, pct: o.pct, resetAt: o.resetAt, prec: o.prec, quality: o.quality, seg: 0, src: o.src || 'dom', brk: false };
+    close();
+    last = {
+      t0: o.t, t1: o.t, n: 1, pct: o.pct, resetAt: o.resetAt, prec: o.prec, quality: o.quality, seg: 0, src: o.src || 'dom', brk: false,
+      trig: 'automatic', iv: 30, tz: -new Date(o.t).getTimezoneOffset(), rev: 1, ts: null, base: day * TA_DAY, legacy: false,
+    };
+    times = [o.t - last.base];
     runs.push(last);
   });
+  close();
   return runs;
 }
 
@@ -87,10 +102,10 @@ function analyticsDemoData(now, kind) {
   };
 
   const defs = [
-    { agentId: 'claude-code', limitKey: 'weekly', burn: 1.3, next: (t) => taDemoNextWeekly(t, 6, 17, 0), quality: 'confirmed' },
-    { agentId: 'claude-code', limitKey: 'session_5h', burn: 13, rolling: 5 * TA_HOUR, quality: 'estimated' },
-    { agentId: 'codex', limitKey: 'weekly', burn: 1.15, next: (t) => taDemoNextWeekly(t, 3, 9, 0), quality: 'estimated', dayShare: 0.85 },
-    { agentId: 'codex', limitKey: 'five_hour', burn: 9, rolling: 5 * TA_HOUR, quality: 'estimated', dayShare: 0.85 },
+    { agentId: 'claude-code', limitKey: 'weekly', burn: 1.3, shift: [0.45, 1.1], next: (t) => taDemoNextWeekly(t, 6, 17, 0), quality: 'confirmed' },
+    { agentId: 'claude-code', limitKey: 'session_5h', burn: 13, shift: [0.45, 1.1], rolling: 5 * TA_HOUR, quality: 'estimated' },
+    { agentId: 'codex', limitKey: 'weekly', burn: 1.15, shift: [1.5, 0.7], next: (t) => taDemoNextWeekly(t, 3, 9, 0), quality: 'estimated', dayShare: 0.85 },
+    { agentId: 'codex', limitKey: 'five_hour', burn: 9, shift: [1.5, 0.7], rolling: 5 * TA_HOUR, quality: 'estimated', dayShare: 0.85 },
     { agentId: 'grok-build', limitKey: 'weekly', burn: 0.75, next: (t) => taDemoNextWeekly(t, 1, 15, 0), quality: 'confirmed', dayShare: 0.55, src: 'api', failRate: 0.04 },
     { agentId: 'cursor', limitKey: 'cursor_models', burn: 0.13, next: (t) => taDemoNextMonthly(t, 5), quality: 'confirmed', dayShare: 0.7, failRate: 0.05 },
     { agentId: 'cursor', limitKey: 'other_models', burn: 0.05, next: (t) => taDemoNextMonthly(t, 5), quality: 'confirmed', dayShare: 0.7, failRate: 0.05 },
@@ -101,6 +116,12 @@ function analyticsDemoData(now, kind) {
   const state = defs.map((d) => ({ def: d, left: 100, resetAt: d.next ? d.next(start) : null, samples: [], dayOn: {} }));
   const events = {};
   let sampleCount = 0;
+
+  // A slow change of habit across the three months, so the 90-day view has
+  // something to show: Codex carries most of the work at first, Claude Code
+  // takes over. `shift` is the multiplier at the start and at the end.
+  const span = Math.max(1, now - start);
+  const lean = (def, t) => (def.shift ? def.shift[0] + (def.shift[1] - def.shift[0]) * (t - start) / span : 1);
 
   // A long weekend away: no browser, so no readings at all.
   const awayFrom = taLocalDayStart(now) - 12 * TA_DAY;
@@ -124,7 +145,7 @@ function analyticsDemoData(now, kind) {
       const active = s.dayOn[day] && !away ? use : 0;
       if (active > 0.05 && s.left > 0) {
         if (def.rolling && s.resetAt == null) s.resetAt = t + def.rolling;
-        s.left = Math.max(0, s.left - def.burn * active * (0.6 + rnd() * 0.8));
+        s.left = Math.max(0, s.left - def.burn * lean(def, t) * active * (0.6 + rnd() * 0.8));
       }
       if (asleep || away) return;
       if (failed[def.agentId] == null) failed[def.agentId] = rnd() < (def.failRate || 0);

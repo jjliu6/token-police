@@ -73,6 +73,8 @@ const I18N = {
     shareTweet: 'Token Police: remaining Claude, Codex, Cursor, Grok & Gemini quota in one Chrome side panel. {url}',
     shareShotAlt: 'Token Police dashboard preview',
     logs: 'Logs',
+    analytics: 'Analytics',
+    analyticsOpen: 'Open usage analytics in a tab: trends, busy hours and cycles from your local history',
     logsClose: 'Close',
     logsAll: 'All',
     logsSuccess: 'Success',
@@ -266,6 +268,8 @@ const I18N = {
     shareTweet: 'Token Police : le quota restant de Claude, Codex, Cursor, Grok et Gemini dans un panneau Chrome. {url}',
     shareShotAlt: 'Aperçu du panneau Token Police',
     logs: 'Journaux',
+    analytics: 'Analyses',
+    analyticsOpen: 'Ouvrir les analyses d’usage dans un onglet : tendances, heures chargées et cycles à partir de votre historique local',
     logsClose: 'Fermer',
     logsAll: 'Tous',
     logsSuccess: 'OK',
@@ -459,6 +463,8 @@ const I18N = {
     shareTweet: 'Token Police：一个 Chrome 侧边栏看清 Claude、Codex、Cursor、Grok、Gemini 还剩多少额度。{url}',
     shareShotAlt: 'Token Police 面板预览',
     logs: '日志',
+    analytics: '用量分析',
+    analyticsOpen: '在标签页中打开用量分析：基于本地历史的趋势、活跃时段和周期',
     logsClose: '关闭',
     logsAll: '全部',
     logsSuccess: '成功',
@@ -632,6 +638,11 @@ function applyI18n() {
   if (logsBtn) {
     logsBtn.textContent = t('logs');
     logsBtn.title = t('logs');
+  }
+  const analyticsBtn = document.getElementById('analytics-open');
+  if (analyticsBtn) {
+    analyticsBtn.textContent = t('analytics');
+    analyticsBtn.title = t('analyticsOpen');
   }
   const dispatchBtn = document.getElementById('dispatch-toggle');
   if (dispatchBtn) {

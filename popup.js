@@ -1561,6 +1561,27 @@ const shareBtn = document.getElementById('share');
 if (shareBtn && shareBtn.addEventListener) {
   shareBtn.addEventListener('click', openShare);
 }
+// Analytics lives in its own tab (analytics.html): the side panel stays a quick
+// glance. Clicking again brings the existing tab forward instead of piling up
+// copies. Opening it never scrapes anything — it only reads local history.
+function openAnalytics() {
+  const url = chrome.runtime && chrome.runtime.getURL ? chrome.runtime.getURL('analytics.html') : 'analytics.html';
+  const create = () => chrome.tabs.create({ url });
+  if (!chrome.tabs.query) { create(); return; }
+  chrome.tabs.query({ url: url + '*' }, (tabs) => {
+    void chrome.runtime.lastError;
+    const tab = tabs && tabs[0];
+    if (!tab || tab.id == null) { create(); return; }
+    chrome.tabs.update(tab.id, { active: true }, () => {
+      void chrome.runtime.lastError;
+      if (tab.windowId != null && chrome.windows && chrome.windows.update) {
+        chrome.windows.update(tab.windowId, { focused: true }, () => void chrome.runtime.lastError);
+      }
+    });
+  });
+}
+const analyticsBtn = document.getElementById('analytics-open');
+if (analyticsBtn && analyticsBtn.addEventListener) analyticsBtn.addEventListener('click', openAnalytics);
 const logsBtn = document.getElementById('logs');
 if (logsBtn && logsBtn.addEventListener) logsBtn.addEventListener('click', openLogs);
 const logsClose = document.getElementById('logs-close');

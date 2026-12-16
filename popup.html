@@ -197,6 +197,10 @@
   .dispatch-board .foot{font-size:11px;color:var(--muted);text-align:center;margin-top:8px}
   .btn.logs{font-size:11px;padding:6px 12px;letter-spacing:.04em;background:transparent;border:1px solid var(--line-strong);color:var(--ink2)}
   .btn.logs:hover{background:var(--btn);color:var(--ink)}
+  /* Analytics opens a full tab; the small bar-chart mark sets it apart from the in-panel tools. */
+  .btn.analytics{border-color:var(--accent-line);color:var(--accent)}
+  .btn.analytics:hover{background:var(--accent-soft);color:var(--accent)}
+  .btn.analytics::before{content:"";display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='0.5' y='6' width='2.6' height='6' rx='1'/%3E%3Crect x='4.7' y='2.5' width='2.6' height='9.5' rx='1'/%3E%3Crect x='8.9' y='0' width='2.6' height='12' rx='1'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='0.5' y='6' width='2.6' height='6' rx='1'/%3E%3Crect x='4.7' y='2.5' width='2.6' height='9.5' rx='1'/%3E%3Crect x='8.9' y='0' width='2.6' height='12' rx='1'/%3E%3C/svg%3E") center/contain no-repeat}
   .share-overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:18px 14px;background:rgba(8,10,14,.68);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
   .share-card{position:relative;width:100%;max-width:300px;background:var(--card2);border:1px solid var(--line-strong);border-radius:var(--radius);padding:10px 12px 14px;box-shadow:var(--shadow);overflow:hidden}
   .share-card .shot{display:block;width:calc(100% + 24px);max-width:none;margin:-10px -12px 10px;height:auto;border:none;border-bottom:1px solid var(--line);background:var(--bg)}
@@ -279,7 +283,7 @@
   <div class="bottom">
     <div class="hint" id="hint"></div>
     <div class="ver" id="ver"></div>
-    <div class="footer-actions"><button class="btn logs" id="logs" type="button">Logs</button><button class="btn dispatch" id="dispatch-toggle" type="button">Dispatch</button><button class="btn crosscheck" id="crosscheck-toggle" type="button">Cross-check</button><button class="btn share" id="share" type="button">Share</button></div>
+    <div class="footer-actions"><button class="btn logs analytics" id="analytics-open" type="button">Analytics</button><button class="btn logs" id="logs" type="button">Logs</button><button class="btn dispatch" id="dispatch-toggle" type="button">Dispatch</button><button class="btn crosscheck" id="crosscheck-toggle" type="button">Cross-check</button><button class="btn share" id="share" type="button">Share</button></div>
     <div class="credits" id="credits"></div>
   </div>
   <div class="share-overlay" id="share-overlay" hidden>

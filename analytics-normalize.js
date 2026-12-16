@@ -4,7 +4,15 @@
 // and the Node tests. Turns one freshly scraped agent payload into a list of
 // small, whitelisted "observations":
 //
-//   { agentId, limitKey, t, pct, resetAt, resetPrec, resetQuality, src }
+//   { agentId, limitKey, t, pct, resetAt, resetPrec, resetQuality, src,
+//     trig, iv, tz, rev }
+//
+// Each observation is a fact with a time: what one quota window read at the
+// moment it was read, how it was read (page or API, automatic or manual),
+// what the auto-check interval was then, and the clock's UTC offset then.
+// Product names, units and quota pools are definitions, kept apart from the
+// facts (ANALYTICS_PRODUCTS / ANALYTICS_WINDOWS) so they can change later
+// without rewriting history.
 //
 // Rules that matter for honest statistics:
 // - Only the payload that was just scraped is read. background.js merges a
@@ -17,7 +25,7 @@
 //   was scraped, and carries a precision so that rounding drift between two
 //   scrapes is not mistaken for a new cycle.
 
-const ANALYTICS_SCHEMA = 1;
+const ANALYTICS_SCHEMA = 2;
 
 const TA_MIN = 60000;
 const TA_HOUR = 60 * TA_MIN;
@@ -26,25 +34,40 @@ const TA_DAY = 24 * TA_HOUR;
 // Every statistical threshold lives here, not in the UI.
 const ANALYTICS_CFG = {
   // Keep this many local calendar days of history (plus slack for time zones).
+  // The user can choose another value from retentionChoices.
   retentionDays: 90,
+  retentionChoices: [30, 90, 180, 365],
   retentionSlackDays: 2,
-  // Two observations further apart than this are not compared: too much can
-  // happen unseen. Matches the default hourly auto-check.
-  maxGapMs: 60 * TA_MIN,
+  // How far apart two readings may be and still be compared (analyticsGapLimit).
+  // The limit follows the auto-check interval that was configured when the
+  // later reading was taken: 1.25 × interval + 5 min, so a check that fires a
+  // few seconds or minutes late still counts. Never below gapBaseMs (manual
+  // refreshes, short intervals), never above gapCapMs.
+  gapBaseMs: 75 * TA_MIN,
+  gapFactor: 1.25,
+  gapPadMs: 5 * TA_MIN,
+  gapCapMs: 305 * TA_MIN,
   // A rise of up to this many points is rounding noise (API vs DOM); a larger
   // rise breaks the comparable chain (reset, plan change, account switch…).
   riseTolPp: 1,
   // Slack added when deciding whether two reset times name the same cycle.
   resetSlackMs: 2 * TA_MIN,
-  // A finished cycle counts toward utilisation only if it was last seen this
-  // close to its reset (or was seen at 0%). The figure is then a lower bound.
-  endGapMs: 60 * TA_MIN,
-  // …and is called "about" instead of "at least" when it was seen this close.
+  // A finished cycle counts toward utilisation only if it was last seen within
+  // one comparable step of its reset (analyticsGapLimit), or was seen at 0%.
+  // The figure is then a lower bound ("at least")…
+  // …and is called "about" only when it was seen this close to the reset.
   tightEndGapMs: 15 * TA_MIN,
-  // Heat map: a step that crosses clock hours counts toward each hour it
-  // overlaps by at least this much (or half its own length, if shorter); a
-  // cell with fewer observed days than lowSampleDays is "low sample".
+  // Heat map. Blocks are 1, 2, 3 or 6 hours wide, chosen from how far apart
+  // the readings around a decrease typically were (heatBucketFor): a block
+  // must be wide enough that most steps fall inside one block. A step that
+  // still crosses a block edge is only "possible" activity for each block it
+  // overlaps by at least heatMinOverlapMs (or half its own length). A block
+  // counts as observed on a day once readings cover heatMinCoverShare of it;
+  // fewer observed days than lowSampleDays is "low sample".
+  heatBuckets: [[20 * TA_MIN, 1], [40 * TA_MIN, 2], [80 * TA_MIN, 3]],
+  heatBucketMax: 6,
   heatMinOverlapMs: 5 * TA_MIN,
+  heatMinCoverShare: 0.25,
   lowSampleDays: 3,
   // Data older than this is flagged stale on the dashboard.
   staleMs: 24 * TA_HOUR,
@@ -59,7 +82,35 @@ const ANALYTICS_CFG = {
   spareMinPct: 50,
 };
 
+// The longest gap across which two readings are still compared, given the
+// auto-check interval (minutes) configured when the later one was taken.
+// 15 or 30 min → 75 min · 60 → 80 · 120 → 155 · 240 → 305 · off/manual → 75.
+function analyticsGapLimit(intervalMin, cfg) {
+  const c = cfg || ANALYTICS_CFG;
+  const iv = Number(intervalMin);
+  if (!(iv > 0)) return c.gapBaseMs;
+  return Math.max(c.gapBaseMs, Math.min(c.gapCapMs, iv * TA_MIN * c.gapFactor + c.gapPadMs));
+}
+
+// Who makes each tracked product, as far as the extension can tell from where
+// it reads the numbers. `kind` in agents.js (chat / code) describes where a
+// prompt is sent, not what the quota was spent on — nothing here says what a
+// person used a product for.
+const ANALYTICS_PRODUCTS = {
+  'claude-code': { provider: 'anthropic', product: 'claude', surface: 'claude.ai usage settings' },
+  codex: { provider: 'openai', product: 'codex', surface: 'chatgpt.com usage settings' },
+  'grok-build': { provider: 'xai', product: 'supergrok', surface: 'grok.com usage dialog' },
+  cursor: { provider: 'cursor', product: 'cursor', surface: 'cursor.com spending dashboard' },
+  'grok-bot': { provider: 'cursor', product: 'grok-bot', surface: 'cursor.com spending dashboard' },
+  gemini: { provider: 'google', product: 'gemini', surface: 'gemini.google.com usage page' },
+};
+
 // Quota windows per agent. `key` is the permanent id stored in history.
+// `unit` is what the number means; `rev` is bumped when a window keeps its key
+// but its meaning changes (different unit, different pool, different rules) —
+// readings with different revs are never compared. `pool` names the quota the
+// window draws on: two windows share a pool only when that is known for
+// certain, and then they are never counted twice.
 // `labels` are every label the scrapers have ever emitted for that window
 // (including older localised ones). `periodMs` is the nominal length when it
 // is known; `fullReset` says the window is believed to return to 100% at a
@@ -67,27 +118,27 @@ const ANALYTICS_CFG = {
 // vouch for (Gemini "Current usage", anything unknown) are snapshot-only.
 const ANALYTICS_WINDOWS = {
   'claude-code': [
-    { key: 'weekly', labels: ['Weekly (All models)', 'Weekly 额度 (All models)'], i18n: 'weeklyAll', periodMs: 7 * TA_DAY, fullReset: true, primary: true },
-    { key: 'session_5h', labels: ['Session (5h)', '当前会话 (5h)'], i18n: 'session5h', periodMs: 5 * TA_HOUR, fullReset: true },
+    { key: 'weekly', labels: ['Weekly (All models)', 'Weekly 额度 (All models)'], i18n: 'weeklyAll', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'anthropic:claude:weekly' },
+    { key: 'session_5h', labels: ['Session (5h)', '当前会话 (5h)'], i18n: 'session5h', periodMs: 5 * TA_HOUR, fullReset: true, unit: 'percent_remaining', rev: 1, pool: 'anthropic:claude:session_5h' },
   ],
   codex: [
-    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true },
-    { key: 'five_hour', labels: ['5-hour limit', '5 小时额度'], i18n: 'fiveHour', periodMs: 5 * TA_HOUR, fullReset: true },
+    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'openai:codex:weekly' },
+    { key: 'five_hour', labels: ['5-hour limit', '5 小时额度'], i18n: 'fiveHour', periodMs: 5 * TA_HOUR, fullReset: true, unit: 'percent_remaining', rev: 1, pool: 'openai:codex:five_hour' },
   ],
   'grok-build': [
-    { key: 'weekly', labels: ['Weekly (SuperGrok)', 'Weekly 额度 (SuperGrok)'], i18n: 'weeklyGrok', periodMs: 7 * TA_DAY, fullReset: true, primary: true },
+    { key: 'weekly', labels: ['Weekly (SuperGrok)', 'Weekly 额度 (SuperGrok)'], i18n: 'weeklyGrok', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'xai:supergrok:weekly' },
   ],
   cursor: [
-    { key: 'cursor_models', labels: ['Cursor Models'], i18n: 'cursorModels', periodMs: null, fullReset: true, primary: true },
-    { key: 'other_models', labels: ['Other Models'], i18n: 'otherModels', periodMs: null, fullReset: true },
+    { key: 'cursor_models', labels: ['Cursor Models'], i18n: 'cursorModels', periodMs: null, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'cursor:plan:cursor_models' },
+    { key: 'other_models', labels: ['Other Models'], i18n: 'otherModels', periodMs: null, fullReset: true, unit: 'percent_remaining', rev: 1, pool: 'cursor:plan:other_models' },
   ],
   'grok-bot': [
-    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true },
+    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'cursor:grok-bot:weekly' },
   ],
   gemini: [
-    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true },
+    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'google:gemini:weekly' },
     // The page does not say how long this window is. Do not guess.
-    { key: 'current', labels: ['Current usage', '当前用量'], i18n: 'currentUsage', periodMs: null, fullReset: false },
+    { key: 'current', labels: ['Current usage', '当前用量'], i18n: 'currentUsage', periodMs: null, fullReset: false, unit: 'percent_remaining', rev: 1, pool: 'google:gemini:current' },
   ],
 };
 
@@ -99,6 +150,33 @@ function analyticsWindowDef(agentId, limitKey) {
   const defs = analyticsWindowDefs(agentId) || [];
   for (let i = 0; i < defs.length; i++) { if (defs[i].key === limitKey) return defs[i]; }
   return null;
+}
+
+// Everything a later reader needs to interpret the stored keys: one entry per
+// known window, in side-panel order. Exported with the data.
+function analyticsDefinitions() {
+  const out = [];
+  Object.keys(ANALYTICS_WINDOWS).forEach((agentId) => {
+    const prod = ANALYTICS_PRODUCTS[agentId] || {};
+    ANALYTICS_WINDOWS[agentId].forEach((w) => {
+      out.push({
+        agent_id: agentId,
+        limit_key: w.key,
+        provider_id: prod.provider || null,
+        product_id: prod.product || null,
+        surface: prod.surface || null,
+        quota_pool_id: w.pool,
+        observed_labels: w.labels.slice(),
+        measurement_unit: w.unit,
+        definition_rev: w.rev,
+        nominal_period_ms: w.periodMs,
+        resets_to_full: !!w.fullReset,
+        valid_from: null,
+        valid_to: null,
+      });
+    });
+  });
+  return out;
 }
 
 // Unknown windows still get a stable, harmless key derived from their label
@@ -275,9 +353,12 @@ function analyticsSameReset(atA, precA, atB, precB, cfg) {
   return Math.abs(atA - atB) <= (precA || 0) + (precB || 0) + slack;
 }
 
+const TA_TRIGGERS = ['page', 'manual', 'automatic'];
+
 // One freshly scraped agent payload → observations.
 //   agent — exactly what content.js sent (NOT the merged card object)
 //   opts.now — current time, to refuse timestamps from the future
+//   opts.intervalMin — the auto-check interval configured right now (0 = off)
 // Returns { obs, rejected } where rejected lists why a limit was refused.
 function analyticsObservations(agent, opts) {
   const out = { obs: [], rejected: [] };
@@ -294,6 +375,11 @@ function analyticsObservations(agent, opts) {
   const limits = Array.isArray(agent.limits) ? agent.limits : [];
   const seen = {};
   const src = agent.source === 'api' ? 'api' : 'dom';
+  const trig = TA_TRIGGERS.indexOf(agent.capture_trigger) >= 0 ? agent.capture_trigger : 'page';
+  const ivRaw = opts && opts.intervalMin != null ? Number(opts.intervalMin) : null;
+  const iv = ivRaw != null && Number.isFinite(ivRaw) && ivRaw >= 0 ? ivRaw : null;
+  // Minutes east of UTC on this machine at the moment of the reading.
+  const tz = -new Date(t).getTimezoneOffset();
   for (let i = 0; i < limits.length; i++) {
     const lim = limits[i];
     if (!lim || typeof lim !== 'object') continue;
@@ -321,6 +407,10 @@ function analyticsObservations(agent, opts) {
       resetPrec: reset ? reset.prec : null,
       resetQuality: reset ? reset.quality : 'unknown',
       src,
+      trig,
+      iv,
+      tz,
+      rev: (analyticsWindowDef(agent.id, limitKey) || {}).rev || 0,
     });
   }
   return out;

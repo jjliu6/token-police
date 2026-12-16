@@ -187,6 +187,13 @@ export function createFakeIndexedDB() {
               return rows.map((row) => structuredClone(row.value));
             });
           },
+          getAllKeys(range) {
+            return request('getAllKeys', () => {
+              const rows = Array.from(store.rows.values()).filter((row) => !range || range.includes(row.key));
+              rows.sort((a, b) => cmpKeys(a.key, b.key));
+              return rows.map((row) => structuredClone(row.key));
+            });
+          },
           count() { return request('count', () => store.rows.size); },
         };
       },

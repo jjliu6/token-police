@@ -291,8 +291,8 @@ function maybeMoveNudge(a, hist) {
 // write queue as the cards but is fenced off from them: a missing, full, hung or
 // broken database is noted in `analyticsHealth` and otherwise ignored, so the
 // live quota cards, burn rate and alerts keep working exactly as before.
-// analyticsCtl = { paused, resumedAt, seg: { agentId: n } } is owned by the
-// Analytics page; nothing is recorded while paused.
+// analyticsCtl = { paused, resumedAt, seg: { agentId: n }, retentionDays } is
+// owned by the Analytics page; nothing is recorded while paused.
 const analyticsStore = analyticsCreateStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
 const ANALYTICS_WRITE_TIMEOUT_MS = 4000;
 
@@ -307,10 +307,13 @@ function noteAnalyticsHealth(prev, code) {
 
 // `a` must be the payload content.js just sent — never the merged card object,
 // which can carry limits from an earlier scrape.
-async function recordAnalytics(a, ctl, health) {
+// intervalMin is the auto-check interval configured right now: it is stored
+// with the reading, because it decides how far apart two readings may be and
+// still be compared.
+async function recordAnalytics(a, ctl, health, intervalMin) {
   if (!analyticsStore.available || (ctl && ctl.paused)) return;
   try {
-    const got = analyticsObservations(a, { now: Date.now() });
+    const got = analyticsObservations(a, { now: Date.now(), intervalMin });
     if (!got.obs.length) return;
     await analyticsWithTimeout(analyticsStore.write(got.obs, ctl), ANALYTICS_WRITE_TIMEOUT_MS);
     await noteAnalyticsHealth(health, null);
@@ -332,7 +335,7 @@ async function recordAnalyticsFailure(agentId, t, type, reason, ctl, health) {
 
 function saveAgent(a) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth'], (res) => {
+    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth', 'autoRefresh', 'autoRefreshInterval'], (res) => {
       const map = res.agents || {};
       const prev = map[a.id];
       const oldPct = prev && prev.limits && prev.limits[0] ? prev.limits[0].percent_left : null;
@@ -388,7 +391,7 @@ function saveAgent(a) {
       });
       chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, () => {
         // Cards are saved; analytics follows and can only ever resolve.
-        recordAnalytics(a, res.analyticsCtl, res.analyticsHealth).then(resolve, resolve);
+        recordAnalytics(a, res.analyticsCtl, res.analyticsHealth, resolveAutoRefreshMinutes(res)).then(resolve, resolve);
       });
     });
   });

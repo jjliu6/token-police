@@ -212,7 +212,7 @@
     anWeekdays: 'Mon,Tue,Wed,Thu,Fri,Sat,Sun',
 
     anWhyDefinition: 'the meaning of this quota changed',
-    anHeatTipPossible: 'Possible on {n} more: a fall was seen, but its two readings were in different blocks',
+    anHeatTipPossible: 'Possible on {n} of them: a fall was seen, but its two readings were in different blocks',
     anHeatPossible: 'Possible, not confirmed',
     anHeatRes1: 'Shown per hour: readings in this period are typically {m} minutes apart.',
     anHeatResN: 'Shown in {h}-hour blocks: readings in this period are typically {m} minutes apart, so a narrower block could not say when the use happened. A shorter auto-check interval gives finer blocks from then on.',
@@ -466,7 +466,7 @@
     anWeekdays: 'lun.,mar.,mer.,jeu.,ven.,sam.,dim.',
 
     anWhyDefinition: 'la définition de ce quota a changé',
-    anHeatTipPossible: 'Possible sur {n} de plus : une baisse a été vue, mais ses deux relevés étaient sur des créneaux différents',
+    anHeatTipPossible: 'Possible sur {n} d’entre eux : une baisse a été vue, mais ses deux relevés étaient sur des créneaux différents',
     anHeatPossible: 'Possible, non confirmé',
     anHeatRes1: 'Affiché heure par heure : les relevés de cette période sont en général espacés de {m} minutes.',
     anHeatResN: 'Affiché par créneaux de {h} heures : les relevés de cette période sont en général espacés de {m} minutes, un créneau plus étroit ne pourrait donc pas dire quand la consommation a eu lieu. Un intervalle de vérification plus court donnera des créneaux plus fins à partir de ce moment-là.',
@@ -720,7 +720,7 @@
     anWeekdays: '周一,周二,周三,周四,周五,周六,周日',
 
     anWhyDefinition: '这项额度的定义发生了变化',
-    anHeatTipPossible: '另有 {n} 天“可能”：看到了下降，但前后两次读数落在不同时段',
+    anHeatTipPossible: '其中 {n} 天“可能有”：看到了下降，但前后两次读数落在不同时段',
     anHeatPossible: '可能有，未确认',
     anHeatRes1: '按小时显示：这段时间里的读数通常相隔 {m} 分钟。',
     anHeatResN: '按 {h} 小时一格显示：这段时间里的读数通常相隔 {m} 分钟，格子再细就说不清消耗发生在什么时候了。把自动检查间隔调短，之后的格子会更细。',

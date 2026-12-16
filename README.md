@@ -1,6 +1,6 @@
 # Token Police
 
-Chrome extension for remaining **Claude Code, Codex, Cursor, Grok and Gemini quota** — reset times, burn rate and low-quota alerts in one side panel. No API keys, nothing leaves the browser.
+Chrome extension for remaining **Claude Code, Codex, Cursor, Grok and Gemini quota** — reset times, burn rate and low-quota alerts in one side panel, plus local usage analytics that show how you actually use them. Your quota history and analytics stay on your device, and no API keys are needed. A conversation or prompt reaches another AI service only when you send it there yourself with Cross-check or Dispatch.
 
 This is the product, not a prompt-shortening guide. Canonical page: <https://token-police.philosophie.ai/en/en/> · 中文 <https://token-police.philosophie.ai/en/zh/> · français <https://token-police.philosophie.ai/en/fr/>.
 
@@ -54,7 +54,7 @@ it installs the same way, just with a few extra development files in the folder.
   link to the [landing page](https://token-police.philosophie.ai/en/). That check is the only network request
   the extension makes — it carries no account or usage data — and you can turn it off in ⚙.
 - No API and no account linking — it reads the numbers straight off each tool's own usage page that you're already logged into.
-- Everything stays local in your browser (`chrome.storage.local`, plus an IndexedDB database for the analytics history). Your usage data is never sent to any server.
+- Quota readings and the analytics history stay local in your browser (`chrome.storage.local`, plus an IndexedDB database for the analytics history). Your usage data is never sent to any server. Cross-check and Dispatch are the deliberate exception for *conversations*: they put the transcript or prompt you chose into the AI service you picked, in a tab of your own browser, and only when you press the button.
 - **Analytics** (footer): opens a full-tab dashboard built from your own local history — see [Usage analytics](#usage-analytics) below.
 - **Dispatch** (footer): type a prompt, pick Chat vs Code, tick one or more destinations, and open them as real Chrome tabs with the prompt pre-filled. **Chat** opens Claude (`claude.ai/new`), ChatGPT (`chatgpt.com/`), Grok, and Gemini. **Code** opens Claude Code (`claude.ai/code`), Codex Cloud (`chatgpt.com/codex`), Cursor Agents, and Grok Build (`grok.com` in Build mode). Grok Bot stays quota-only (grayed out). Claude Code is the only official query-param prefill; the rest script-fill. By default the prompt is only pre-filled, **not sent** — an optional per-panel **Auto-send** toggle (off by default, Chat targets only for now) will actually submit and use quota. Auto-dispatch skips anyone under 15% remaining. An optional **Tile windows side by side** toggle (off by default) opens each destination as its own window laid out to fill the screen — 2 as columns, 3 as one big window plus two stacked, 4 as a 2×2 grid — so you can watch every AI answer at once instead of flipping between tabs.
 - **Cross-check** (footer): from the **current tab** (ChatGPT, Claude, Grok, Gemini, Codex, Cursor Agents), hand the transcript to a second AI of the **same kind** — chat sources only offer chat reviewers, coding sources only offer coding reviewers. Two explicit reviewer modes: **System recommend** (default — the matching-kind reviewer with the most remaining quota) and **Pick myself**. Chat and coding each have their own default review instruction. **Prefill by default** — an optional **Auto-send** toggle (off by default, Chat targets only, same `canAutoSend()` gate as Dispatch) will actually submit and use quota. Coding reviewers stay prefill-only. Long sessions download `conversation.md` instead of stuffing the composer. It does not call a model API or render the reviewer's findings.
@@ -62,7 +62,7 @@ it installs the same way, just with a few extra development files in the folder.
 ## Usage analytics
 
 The side panel answers "how much quota do I have left?". The **Analytics** page (footer button, opens in a tab)
-answers "how do I actually use it?" — from history that never leaves your browser.
+answers "how do I actually use it?" — from history that stays on your device.
 
 ![The Analytics page: findings, a table of every quota with a trend line, and the detail view of one quota](docs/previews/analytics/dashboard-en.webp)
 
@@ -75,18 +75,31 @@ answers "how do I actually use it?" — from history that never leaves your brow
   model pools…) on its own row: what is left now, a trend line for the period, days with use, how often it hit
   0%, how much was used by the time it reset, and how well the period is covered by readings.
 - **Quota detail** — remaining quota over real time (the line breaks at resets, gaps and failed reads instead
-  of drawing through them), observed decrease per day, a weekday × hour heat map, and a row per cycle.
+  of drawing through them), observed decrease per day, a weekday × time-of-day heat map, and a row per cycle.
+  The heat map is only as fine as the readings allow: hourly blocks when quotas are checked every 15 minutes,
+  wider blocks (2, 3 or 6 hours) when they are checked less often. A fall is placed in a block when both
+  readings around it lie inside it; otherwise the block is marked *possible*, not confirmed.
 - **7 / 30 / 90 days**, English / français / 中文, light and dark.
-- **Your data** — pause and resume recording, start a new tracking period after changing account or plan,
-  export JSON or CSV, delete the history. Deleting it does not touch the side panel.
+- **My data** — how many readings are kept, since when, and how much space the extension uses; how long to
+  keep history (30, 90, 180 or 365 days — shortening shows exactly what would be deleted and offers an export
+  first); export of a chosen range as JSON or CSV; pause and resume; a new tracking period after changing
+  account or plan; delete the history. Deleting it does not touch the side panel. Diagnostic logs are a
+  separate thing and live in the side panel under **··· → Diagnostic logs**.
+- **Analyse with your own AI** — download the JSON export and copy a ready-made analysis prompt, then upload
+  both yourself to whichever assistant you choose. The extension never calls an AI, never uploads the file and
+  needs no API key. The export explains itself: every field has an entry in its data dictionary, along with
+  what the data cannot show.
 
 What it will and will not claim:
 
 - Use is measured in **percentage points of that quota** (80% → 60% is 20 pp). That is not tokens, requests,
   time worked or value produced, and percentages of different products are never added together.
-- Two readings are compared only when they are at most 60 minutes apart, in the same cycle, with no failed read
-  between them. A drop across a longer gap is shown separately as *unconfirmed*; a day or hour with no readings
-  is shown as *no data*, never as zero use.
+- Two readings are compared only when they are in the same cycle, have no failed read between them, and are no
+  further apart than the auto-check interval allows (75 minutes with checks every 15–30 minutes or manual
+  refresh, 80 with hourly checks, 155 with 2-hourly, 305 with 4-hourly). A drop across a longer gap is shown
+  separately as *unconfirmed*; a day or hour with no readings is shown as *no data*, never as zero use.
+- Every successful reading keeps its own timestamp, even when the value did not change, together with how it
+  was taken (automatic, manual or page), the check interval in force and the UTC offset.
 - "Used by reset" is what had been used at the last reading before a reset — a lower bound ("at least"), unless
   that reading came within 15 minutes of the reset or the quota was seen at 0%.
 - The heat map shows quota activity, which can include agents working in the background. It is not a record of
@@ -96,7 +109,8 @@ What it will and will not claim:
 
 Recording uses no new permission and makes no network request. It stores quota percentages, timestamps and reset
 times only — no chats, prompts, account details, URLs or page text. Opening the page or changing the period never
-triggers a refresh; it only reads what is already stored. History is kept for 90 days.
+triggers a refresh; it only reads what is already stored, and only the period you are looking at. History is
+kept for 90 days unless you choose 30, 180 or 365 under **My data**.
 
 ## Install
 

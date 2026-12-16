@@ -64,7 +64,7 @@ const I18N = {
     disclaimer: 'Unofficial. Not affiliated with Anthropic, OpenAI, xAI, Cursor or Google. It only reads usage numbers already shown on each product\'s own page.',
     share: 'Share',
     shareTitle: 'Share Token Police',
-    sharePitch: 'Remaining Claude Code, Codex, Cursor, Grok & Gemini quota in one Chrome side panel. Free, open source — nothing leaves your browser.',
+    sharePitch: 'Remaining Claude Code, Codex, Cursor, Grok & Gemini quota in one Chrome side panel. Free, open source — your quota data stays in your browser.',
     sharePrivacy: 'Only the product link is shared. Your quota, logs, and account data are never included.',
     shareCopy: 'Copy link',
     shareCopied: 'Copied',
@@ -72,7 +72,8 @@ const I18N = {
     shareClose: 'Close',
     shareTweet: 'Token Police: remaining Claude, Codex, Cursor, Grok & Gemini quota in one Chrome side panel. {url}',
     shareShotAlt: 'Token Police dashboard preview',
-    logs: 'Logs',
+    logs: 'Diagnostic logs',
+    more: 'More: diagnostic logs, share',
     analytics: 'Analytics',
     analyticsOpen: 'Open usage analytics in a tab: trends, busy hours and cycles from your local history',
     logsClose: 'Close',
@@ -259,7 +260,7 @@ const I18N = {
     disclaimer: 'Non officiel. Aucun lien avec Anthropic, OpenAI, xAI, Cursor ou Google. L’extension ne lit que les chiffres déjà affichés sur la page d’usage de chaque produit.',
     share: 'Partager',
     shareTitle: 'Partager Token Police',
-    sharePitch: 'Le quota restant de Claude Code, Codex, Cursor, Grok et Gemini, dans un seul panneau Chrome. Gratuit, open source — rien ne quitte ton navigateur.',
+    sharePitch: 'Le quota restant de Claude Code, Codex, Cursor, Grok et Gemini, dans un seul panneau Chrome. Gratuit, open source — tes chiffres de quota restent dans ton navigateur.',
     sharePrivacy: 'Seul le lien du produit est partagé. Ton quota, tes logs et tes comptes restent ici.',
     shareCopy: 'Copier le lien',
     shareCopied: 'Copié',
@@ -267,7 +268,8 @@ const I18N = {
     shareClose: 'Fermer',
     shareTweet: 'Token Police : le quota restant de Claude, Codex, Cursor, Grok et Gemini dans un panneau Chrome. {url}',
     shareShotAlt: 'Aperçu du panneau Token Police',
-    logs: 'Journaux',
+    logs: 'Journaux de diagnostic',
+    more: 'Plus : journaux de diagnostic, partager',
     analytics: 'Analyses',
     analyticsOpen: 'Ouvrir les analyses d’usage dans un onglet : tendances, heures chargées et cycles à partir de votre historique local',
     logsClose: 'Fermer',
@@ -454,7 +456,7 @@ const I18N = {
     disclaimer: '非官方项目，与 Anthropic、OpenAI、xAI、Cursor、Google 均无关联。它只读取各产品页面上已经展示的用量数字。',
     share: '分享',
     shareTitle: '推荐 Token Police',
-    sharePitch: '一个 Chrome 侧边栏看清 Claude Code、Codex、Cursor、Grok、Gemini 还剩多少额度。免费开源，数据不出浏览器。',
+    sharePitch: '一个 Chrome 侧边栏看清 Claude Code、Codex、Cursor、Grok、Gemini 还剩多少额度。免费开源，额度数据只留在你的浏览器里。',
     sharePrivacy: '仅分享产品介绍和链接，不会包含你的额度、日志或账户数据。',
     shareCopy: '复制链接',
     shareCopied: '已复制',
@@ -462,7 +464,8 @@ const I18N = {
     shareClose: '关闭',
     shareTweet: 'Token Police：一个 Chrome 侧边栏看清 Claude、Codex、Cursor、Grok、Gemini 还剩多少额度。{url}',
     shareShotAlt: 'Token Police 面板预览',
-    logs: '日志',
+    logs: '诊断日志',
+    more: '更多：诊断日志、分享',
     analytics: '用量分析',
     analyticsOpen: '在标签页中打开用量分析：基于本地历史的趋势、活跃时段和周期',
     logsClose: '关闭',
@@ -635,9 +638,11 @@ function applyI18n() {
     shareBtn.title = t('shareTitle');
   }
   const logsBtn = document.getElementById('logs');
-  if (logsBtn) {
-    logsBtn.textContent = t('logs');
-    logsBtn.title = t('logs');
+  if (logsBtn) logsBtn.textContent = t('logs');
+  const moreBtn = document.getElementById('more-toggle');
+  if (moreBtn) {
+    moreBtn.title = t('more');
+    moreBtn.setAttribute('aria-label', t('more'));
   }
   const analyticsBtn = document.getElementById('analytics-open');
   if (analyticsBtn) {

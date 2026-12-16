@@ -118,11 +118,20 @@ function canAutoSend(agent) {
   return !!agent && agentKind(agent) === 'chat';
 }
 
+// What an agent really has left for the next prompt: the tightest of its
+// quota windows. A weekly quota at 90% is no use while the 5-hour window is
+// at 0%. A window marked `pool: 'alt'` is a separate pool that does not block
+// the main one (Cursor's "Other Models"), so it is left out.
 function leftoverOf(agent, map) {
   const id = agent && (agent.quotaId || agent.id);
   const row = map && id && map[id];
-  const p = row && row.limits && row.limits[0] && row.limits[0].percent_left;
-  return typeof p === 'number' ? p : null;
+  const limits = row && Array.isArray(row.limits) ? row.limits : [];
+  let left = null;
+  limits.forEach((l) => {
+    if (!l || l.pool === 'alt' || typeof l.percent_left !== 'number') return;
+    if (left == null || l.percent_left < left) left = l.percent_left;
+  });
+  return left;
 }
 
 function isDispatchReady(agent, map) {

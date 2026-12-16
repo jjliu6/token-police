@@ -175,7 +175,7 @@ function parseCursorDashboard(usage, plan, sand, now) {
     const rt = cursorDaysLeftText(endMs, t0);
     // resets_at: the exact cycle end, for analytics (the text is rounded to days).
     const limits = [{ label: 'Cursor Models', percent_left: 100 - auto, resets_text: rt, resets_at: endMs }];
-    if (api != null) limits.push({ label: 'Other Models', percent_left: 100 - api, resets_text: rt, resets_at: endMs });
+    if (api != null) limits.push({ label: 'Other Models', percent_left: 100 - api, resets_text: rt, resets_at: endMs, pool: 'alt' });
     cursor = { limits, plan: cursorPlanLabel(plan) };
   }
 

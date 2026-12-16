@@ -1582,6 +1582,30 @@ function openAnalytics() {
 }
 const analyticsBtn = document.getElementById('analytics-open');
 if (analyticsBtn && analyticsBtn.addEventListener) analyticsBtn.addEventListener('click', openAnalytics);
+// "More" holds what is needed now and then: diagnostic logs and sharing.
+const moreToggle = document.getElementById('more-toggle');
+const moreMenu = document.getElementById('more-menu');
+function setMoreOpen(open) {
+  if (!moreToggle || !moreMenu) return;
+  moreMenu.hidden = !open;
+  moreToggle.setAttribute('aria-expanded', String(!!open));
+}
+if (moreToggle && moreMenu && moreToggle.addEventListener) {
+  moreToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = moreMenu.hidden;
+    setMoreOpen(open);
+    if (open) { const first = moreMenu.querySelector && moreMenu.querySelector('.mi'); if (first && first.focus) first.focus(); }
+  });
+  // Choosing an item, clicking elsewhere or Escape closes it.
+  moreMenu.addEventListener('click', () => setMoreOpen(false));
+  document.addEventListener('click', (e) => { if (!moreMenu.hidden && !moreMenu.contains(e.target)) setMoreOpen(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || moreMenu.hidden) return;
+    setMoreOpen(false);
+    if (moreToggle.focus) moreToggle.focus();
+  });
+}
 const logsBtn = document.getElementById('logs');
 if (logsBtn && logsBtn.addEventListener) logsBtn.addEventListener('click', openLogs);
 const logsClose = document.getElementById('logs-close');

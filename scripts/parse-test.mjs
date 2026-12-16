@@ -299,6 +299,10 @@ if (typeof parseCursorDashboard !== 'function') {
   check('cursor dashboard: grok bot remaining', p && p.grokBot && p.grokBot.limits[0].percent_left, 99);
   check('cursor dashboard: grok bot reset', p && p.grokBot && p.grokBot.limits[0].resets_text, '7 days left');
   check('cursor dashboard: grok not missing', p && p.grokMissing, false);
+  // Exact cycle ends ride along for analytics; the rounded text is unchanged.
+  check('cursor dashboard: exact reset timestamp', p && p.cursor && p.cursor.limits[0].resets_at, now + 16 * 86400000);
+  check('cursor dashboard: other models share it', p && p.cursor && p.cursor.limits[1].resets_at, now + 16 * 86400000);
+  check('cursor dashboard: grok bot exact reset', p && p.grokBot && p.grokBot.limits[0].resets_at, now + 7 * 86400000);
 }
 
 {

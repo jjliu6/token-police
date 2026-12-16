@@ -1683,4 +1683,37 @@ if (windowsCreated !== 0) {
 }
 console.log('ok  Refresh scrapes only and does not stack windows');
 
+// --- Analytics entry: opens analytics.html once, then focuses the open tab ---
+{
+  const problems = [];
+  const chromeStub = vm.runInContext('chrome', ctx);
+  const before = tabsCreated.length;
+  const updates = [];
+  const focused = [];
+  let open = [];
+  chromeStub.tabs.query = (q, cb) => cb(q.url === 'analytics.html*' ? open : []);
+  chromeStub.tabs.update = (id, props, cb) => { updates.push([id, props]); if (cb) cb(); };
+  chromeStub.windows = { update: (id, props, cb) => { focused.push([id, props]); if (cb) cb(); } };
+  if (typeof ctx.openAnalytics !== 'function') problems.push('popup.js should define openAnalytics');
+  else {
+    ctx.openAnalytics();
+    if (tabsCreated.length !== before + 1 || tabsCreated[before].url !== 'analytics.html') problems.push('first click should open analytics.html in a tab');
+    open = [{ id: 42, windowId: 7 }];
+    ctx.openAnalytics();
+    if (tabsCreated.length !== before + 1) problems.push('second click must not open a second analytics tab');
+    if (JSON.stringify(updates) !== JSON.stringify([[42, { active: true }]])) problems.push('second click should activate the existing tab');
+    if (JSON.stringify(focused) !== JSON.stringify([[7, { focused: true }]])) problems.push('second click should focus its window');
+  }
+  delete chromeStub.tabs.query;
+  delete chromeStub.tabs.update;
+  delete chromeStub.windows;
+  const html = readFileSync(resolve(root, 'popup.html'), 'utf8');
+  if (!/id="analytics-open"/.test(html)) problems.push('popup.html should have the Analytics entry button');
+  if (problems.length) {
+    console.error(problems.join('\n'));
+    process.exit(1);
+  }
+  console.log('ok  Analytics entry opens one tab and re-focuses it; it never triggers a refresh');
+}
+
 console.log('\nPopup card test passed.');

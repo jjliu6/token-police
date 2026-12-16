@@ -32,6 +32,9 @@
     moreInsights: false,
     allCycles: false,
     disk: null,
+    overview: null, // whole-store facts: first reading ever, oldest kept, count
+    expanded: {}, // products whose secondary windows are shown in the table
+    exportRange: 'period',
   };
 
   // In sample mode a fixed "now" keeps the page reproducible (?now=<ms>).
@@ -91,6 +94,7 @@
     return fmtCache[key] || (fmtCache[key] = new Intl.DateTimeFormat(loc(), opts));
   }
   const fDate = (t0) => dtf('d', { month: 'short', day: 'numeric' }).format(t0);
+  const fDateY = (t0) => dtf('dy', { year: 'numeric', month: 'short', day: 'numeric' }).format(t0);
   const fDay = (t0) => dtf('wd', { weekday: 'short', day: 'numeric' }).format(t0);
   const fDateLong = (t0) => dtf('dl', { weekday: 'short', month: 'short', day: 'numeric' }).format(t0);
   const fTime = (t0) => dtf('t', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t0);
@@ -211,12 +215,16 @@
     const t0 = performance.now();
     const range = analyticsRange(state.rangeDays, now);
     let data;
-    if (state.demo) data = analyticsDemoData(now, state.demo);
-    else {
+    let overview = null;
+    if (state.demo) {
+      data = analyticsDemoData(now, state.demo);
+      overview = overviewOf(data);
+    } else {
       try {
-        // Eight extra days so a weekly cycle that began before the period and
-        // the previous-week comparison both have what they need.
-        data = await analyticsWithTimeout(store.query(range.from - 8 * TA_DAY, now), 8000);
+        // Only the chosen period is read, plus eight days so a weekly cycle
+        // that began before it and the previous-week comparison have what
+        // they need. The whole-store facts come from a few small records.
+        [data, overview] = await analyticsWithTimeout(Promise.all([store.query(range.from - 8 * TA_DAY, now), store.overview()]), 8000);
         state.error = null;
       } catch (e) {
         state.error = taErrorCode(e);
@@ -224,6 +232,7 @@
       }
     }
     if (seq !== loadSeq) return;
+    state.overview = overview;
     const t1 = performance.now();
     state.data = data;
     state.model = analyticsBuildModel(data, { now, rangeDays: state.rangeDays, agents: AGENTS });
@@ -244,9 +253,24 @@
       navigator.storage.estimate().then((est) => {
         state.disk = est && est.usage ? est.usage : null;
         const el = $('disk');
-        if (el && state.disk) el.textContent = t('anDataDisk', { size: fBytes(state.disk) });
+        if (el && state.disk) el.textContent = fBytes(state.disk);
       }, () => {});
     }
+  }
+
+  // The same facts store.overview() gives, for sample data held in memory.
+  function overviewOf(data) {
+    let earliestT = null;
+    let latestT = null;
+    let readings = 0;
+    const days = {};
+    Object.keys(data.series || {}).forEach((id) => data.series[id].runs.forEach((r) => {
+      if (earliestT == null || r.t0 < earliestT) earliestT = r.t0;
+      if (latestT == null || r.t1 > latestT) latestT = r.t1;
+      readings += r.n;
+      days[Math.floor(r.t0 / TA_DAY)] = true;
+    }));
+    return { firstEverT: data.info && data.info.firstT != null ? data.info.firstT : earliestT, earliestT, latestT, readings, daysWithData: Object.keys(days).length };
   }
 
   function defaultSelection() {
@@ -317,7 +341,9 @@
       h('span', { class: 'state' + (paused ? ' paused' : '') }, h('i'), paused ? t('anPaused') : t('anRecording')),
       h('span', null, h('strong', { text: t('anRangeLine', { from: fDate(m.range.from), to: fDate(m.range.to) }) })),
     ];
-    if (m.overview.firstT != null) bits.push(h('span', { text: t('anSince', { date: fDate(m.overview.firstT) }) }));
+    // Since the first reading ever, not the first one inside the chosen period.
+    const first = state.overview && state.overview.firstEverT != null ? state.overview.firstEverT : m.overview.firstT;
+    if (first != null) bits.push(h('span', { text: t('anSince', { date: fDateY(first) }) }));
     if (m.overview.lastT != null) bits.push(h('span', { text: t('anLastReading', { ago: fAgo(m.overview.lastT, m.now) }) }));
     return h('div', { class: 'lede' }, bits);
   }
@@ -374,7 +400,7 @@
       case 'trend_up': return [t('anInTrendUp', { name, pct: v.pct }), t('anInTrendEv', { recent: fNum(v.recent), prev: fNum(v.prev), days: v.days })];
       case 'trend_down': return [t('anInTrendDown', { name, pct: v.pct }), t('anInTrendEv', { recent: fNum(v.recent), prev: fNum(v.prev), days: v.days })];
       case 'underused': return [t('anInUnderused', { name, used: v.avgUsed, cycles: v.cycles }), t('anInUnderusedEv', { unused: v.avgUnused })];
-      case 'peak': return [t('anInPeak', { hour: pad2(v.hour) + ':00–' + pad2((v.hour + 1) % 24) + ':00' }), t('anInPeakEv', { active: v.active, covered: v.covered })];
+      case 'peak': return [t('anInPeak', { hour: pad2(v.hourFrom) + ':00–' + pad2(v.hourTo) + ':00' }), t('anInPeakEv', { active: v.active, covered: v.covered })];
       case 'stale': return [t('anInStale', { when: fDateTime(v.lastAt) }), t('anInStaleEv')];
       case 'coverage': return [t('anInCoverage', { covered: v.covered, days: v.days }), t('anInCoverageEv')];
       default: return ['', ''];
@@ -506,12 +532,25 @@
       const who = h('div', { class: 'who' }, h('span', { class: 'dot', style: '--c:' + colorOf(agentId) }), agentName(agentId));
       if (fail && fail.last.t > latest) who.appendChild(h('span', { class: 'fail', text: t('anFailedRead', { ago: fAgo(fail.last.t, m.now), reason: reasonText(fail.last.code) }) }));
       else if (fail && fail.count >= 3) who.appendChild(h('span', { class: 'fail', style: 'color:var(--muted)', text: t('anFailedCount', { n: fail.count }) }));
+      // One row per product by default: its main window, plus any window that
+      // needs attention (selected, ran out, or low right now). The rest fold.
+      const needs = (x) => x.primary || (sel && sel.id === x.id) || x.summary.zero.cycles > 0 || x.summary.zero.unidentifiedSeen
+        || (x.summary.latest && !x.summary.latest.stale && x.summary.latest.pct < 20);
+      const open = !!state.expanded[agentId];
+      const folded = rows.filter((x) => !needs(x));
+      if (folded.length) {
+        who.appendChild(h('button', {
+          class: 'btn link fold', type: 'button', 'aria-expanded': String(open),
+          text: open ? t('anFoldHide') : t(folded.length === 1 ? 'anFoldShow1' : 'anFoldShow', { n: folded.length }),
+          onclick: (e) => { e.stopPropagation(); state.expanded[agentId] = !open; renderTable(); },
+        }));
+      }
       body.appendChild(h('tr', { class: 'agent' }, h('td', { colspan: 7 }, who)));
       if (!rows.length) {
         body.appendChild(h('tr', null, h('td', { colspan: 7, class: 'muted', style: 'padding-left:29px', text: t('anNoReadings') })));
         return;
       }
-      rows.forEach((sr) => {
+      rows.filter((x) => open || needs(x)).forEach((sr) => {
         const sm = sr.summary;
         const on = sel && sel.id === sr.id;
         const pick = () => select({ agentId: sr.agentId, limitKey: sr.limitKey }, false);
@@ -588,7 +627,7 @@
     if (!sr) {
       const heat = panel('anHeatTitle', 'anHeatSubAll', 'heat');
       grid.appendChild(heat.el);
-      drawHeat(heat.chart, heat.el, m.series.filter((x) => x.known).map((x) => x.summary.hourCells), true);
+      drawHeat(heat.chart, heat.el, m.series.filter((x) => x.known).map((x) => x.summary.heat), true);
       grid.appendChild(h('p', { class: 'note', style: 'grid-column:span 12', text: t('anAllHint') }));
       return;
     }
@@ -599,7 +638,7 @@
     [trend, daily, heat, cycles].forEach((p) => grid.appendChild(p.el));
     drawTrend(trend.chart, trend.el, sr);
     drawDaily(daily.chart, daily.el, sr);
-    drawHeat(heat.chart, heat.el, [sr.summary.hourCells], false);
+    drawHeat(heat.chart, heat.el, [sr.summary.heat], false);
     drawCycles(cycles.el, sr);
   }
 
@@ -851,82 +890,96 @@
       days.slice().reverse().map((d) => [fDateLong(d.t), fPp(d.confirmed), fPp(d.unconfirmed), fNum(d.coverMs / TA_HOUR, 1), fNum(d.samples)])));
   }
 
-  // Weekday × hour: on what share of observed days did the quota fall?
-  function drawHeat(host, panelEl, cellsList, multi) {
+  // Weekday × time of day: on what share of observed days did the quota fall?
+  // Blocks are as narrow as the readings allow (1, 2, 3 or 6 hours): a fall
+  // seen between two readings is only placed in a block when both readings
+  // lie inside it. A fall that crosses a block edge is drawn as "possible".
+  function drawHeat(host, panelEl, heats, multi) {
     const m = state.model;
-    const heat = analyticsHeatGrid(cellsList);
+    const heat = analyticsHeatGrid(heats);
+    const B = heat.blocks;
     const names = t('anWeekdays').split(',');
     const W = Math.max(280, host.clientWidth || 440);
     const lw = 40;
     const gap = 2;
-    const cell = Math.max(6, Math.min(30, (W - lw) / 24 - gap));
+    const cw = Math.max(6, (W - lw) / B - gap);
+    const ch = Math.max(14, Math.min(30, heat.hours === 1 ? cw : 26));
     const top = 18;
-    const H = top + 7 * (cell + gap) + 4;
+    const H = top + 7 * (ch + gap) + 4;
     const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': t('anHeatTitle') + '. ' + t('anChartKeys') });
-    for (let hr = 0; hr < 24; hr += 3) svg.appendChild(s('text', { x: lw + hr * (cell + gap), y: 11, text: pad2(hr) }));
-    const level = (g) => (g.ratio == null ? 'cn' : g.ratio === 0 ? 'c0' : g.ratio <= 0.34 ? 'c1' : g.ratio <= 0.67 ? 'c2' : 'c3');
-    const pos = (w, hr) => [lw + hr * (cell + gap), top + w * (cell + gap)];
+    const labelEvery = heat.hours === 1 ? 3 : heat.hours === 2 ? 2 : 1;
+    for (let b = 0; b < B; b += labelEvery) svg.appendChild(s('text', { x: lw + b * (cw + gap), y: 11, text: pad2(b * heat.hours) }));
+    const level = (g) => (g.ratio == null ? 'cn' : g.ratio > 0.67 ? 'c3' : g.ratio > 0.34 ? 'c2' : g.ratio > 0 ? 'c1' : g.possibleDays > 0 ? 'cp' : 'c0');
+    const pos = (w, b) => [lw + b * (cw + gap), top + w * (ch + gap)];
     for (let w = 0; w < 7; w++) {
-      svg.appendChild(s('text', { x: 0, y: top + w * (cell + gap) + cell / 2 + 4, text: names[w] }));
-      for (let hr = 0; hr < 24; hr++) {
-        const g = heat.grid[w][hr];
-        const p = pos(w, hr);
+      svg.appendChild(s('text', { x: 0, y: top + w * (ch + gap) + ch / 2 + 4, text: names[w] }));
+      for (let b = 0; b < B; b++) {
+        const g = heat.grid[w][b];
+        const p = pos(w, b);
         const lv = level(g);
         // A cell seen on fewer than three days is drawn small: same colour
         // scale, visibly less to stand on.
-        const inset = g.lowSample && lv !== 'cn' ? cell * 0.24 : (lv === 'cn' ? 0.5 : 0);
-        svg.appendChild(s('rect', { class: 'cell ' + lv, x: p[0] + inset, y: p[1] + inset, width: cell - 2 * inset, height: cell - 2 * inset, rx: 3 }));
+        const inset = lv === 'cn' || lv === 'cp' ? 0.75 : (g.lowSample ? Math.min(cw, ch) * 0.24 : 0);
+        svg.appendChild(s('rect', { class: 'cell ' + lv, x: p[0] + inset, y: p[1] + inset, width: cw - 2 * inset, height: ch - 2 * inset, rx: 3 }));
       }
     }
-    const ring = s('rect', { class: 'focus', width: cell + 2, height: cell + 2, rx: 4, visibility: 'hidden' });
+    const ring = s('rect', { class: 'focus', width: cw + 2, height: ch + 2, rx: 4, visibility: 'hidden' });
     svg.appendChild(ring);
+    const span = (g) => pad2(g.hourFrom) + ':00–' + pad2(g.hourTo) + ':00';
     const show = (i, cx, cy) => {
-      const w = Math.floor(i / 24);
-      const hr = i % 24;
-      const g = heat.grid[w][hr];
-      const p = pos(w, hr);
+      const w = Math.floor(i / B);
+      const b = i % B;
+      const g = heat.grid[w][b];
+      const p = pos(w, b);
       ring.setAttribute('x', p[0] - 1); ring.setAttribute('y', p[1] - 1); ring.setAttribute('visibility', 'visible');
-      const nodes = [tipLine('when', names[w] + ' ' + pad2(hr) + ':00–' + pad2((hr + 1) % 24) + ':00')];
+      const nodes = [tipLine('when', names[w] + ' ' + span(g))];
       if (g.ratio == null) nodes.push(tipLine('', t('anHeatTipNoData')));
       else {
-        nodes.push(tipLine('b', fNum(g.ratio * 100) + '%'));
+        nodes.push(tipLine('b', g.activeDays ? fNum(g.ratio * 100) + '%' : t(g.possibleDays ? 'anHeatPossible' : 'anHeatNone')));
         nodes.push(tipLine('', t('anHeatTipRatio', { a: g.activeDays, b: g.coveredDays })));
+        if (g.possibleDays) nodes.push(tipLine('q', t('anHeatTipPossible', { n: g.possibleDays })));
         if (!multi && g.pp > 0) nodes.push(tipLine('q', t('anHeatTipPp', { n: fPp(g.pp) })));
-        if (!multi && g.ppAmb > 0) nodes.push(tipLine('q', t('anHeatTipAmb', { n: fPp(g.ppAmb) })));
         if (g.lowSample) nodes.push(tipLine('q', t('anHeatLowSample')));
       }
-      const where = cx == null ? markPoint(svg, p[0] + cell, p[1] + cell) : [cx, cy];
+      const where = cx == null ? markPoint(svg, p[0] + cw, p[1] + ch) : [cx, cy];
       showTip(nodes, where[0], where[1]);
     };
-    wireMarks(svg, 168, (e) => {
+    const last = 7 * B - 1;
+    wireMarks(svg, 7 * B, (e) => {
       const r = svg.getBoundingClientRect();
       const vx = (e.clientX - r.left) / r.width * W;
       const vy = (e.clientY - r.top) / r.height * H;
-      const hr = Math.floor((vx - lw) / (cell + gap));
-      const w = Math.floor((vy - top) / (cell + gap));
-      if (hr < 0 || hr > 23 || w < 0 || w > 6) return null;
-      return w * 24 + hr;
+      const b = Math.floor((vx - lw) / (cw + gap));
+      const w = Math.floor((vy - top) / (ch + gap));
+      if (b < 0 || b >= B || w < 0 || w > 6) return null;
+      return w * B + b;
     }, show, () => ring.setAttribute('visibility', 'hidden'), (active, key) => {
-      if (active < 0) return 9; // first focus: Monday 09:00
-      if (key === 'Home') return active - (active % 24);
-      if (key === 'End') return active - (active % 24) + 23;
-      const i = active;
-      if (key === 'ArrowRight') return Math.min(167, i + 1);
-      if (key === 'ArrowLeft') return Math.max(0, i - 1);
-      if (key === 'ArrowDown') return i + 24 <= 167 ? i + 24 : i;
-      if (key === 'ArrowUp') return i - 24 >= 0 ? i - 24 : i;
+      if (active < 0) return Math.floor(9 / heat.hours); // first focus: Monday morning
+      if (key === 'Home') return active - (active % B);
+      if (key === 'End') return active - (active % B) + B - 1;
+      if (key === 'ArrowRight') return Math.min(last, active + 1);
+      if (key === 'ArrowLeft') return Math.max(0, active - 1);
+      if (key === 'ArrowDown') return active + B <= last ? active + B : active;
+      if (key === 'ArrowUp') return active - B >= 0 ? active - B : active;
       return active;
     });
     host.appendChild(svg);
-    panelEl.appendChild(legend([['h hn', t('anHeatNoData')], ['h h0', t('anHeatNone')], ['h h1', t('anHeatLow')], ['h h2', t('anHeatMid')],
-      ['h h3', t('anHeatHigh')], ['hs', t('anHeatLowSample')]]));
+    const cells = [].concat.apply([], heat.grid);
+    const items = [['h hn', t('anHeatNoData')], ['h h0', t('anHeatNone')]];
+    if (cells.some((g) => level(g) === 'cp')) items.push(['h hp', t('anHeatPossible')]);
+    items.push(['h h1', t('anHeatLow')], ['h h2', t('anHeatMid')], ['h h3', t('anHeatHigh')]);
+    if (cells.some((g) => g.lowSample)) items.push(['hs', t('anHeatLowSample')]);
+    panelEl.appendChild(legend(items));
     const notes = [];
+    if (heat.typicalStepMs != null) {
+      notes.push(t(heat.hours === 1 ? 'anHeatRes1' : 'anHeatResN', { h: heat.hours, m: fNum(Math.max(1, Math.round(heat.typicalStepMs / TA_MIN))) }));
+    }
     if (m.overview.coveredDays < 14) notes.push(t('anHeatShort', { n: m.overview.coveredDays }));
-    notes.push(t('anHeatRes'));
-    panelEl.appendChild(h('p', { class: 'foot', text: notes.join(' ') }));
+    if (notes.length) panelEl.appendChild(h('p', { class: 'foot', text: notes.join(' ') }));
     const head = [''];
-    for (let hr = 0; hr < 24; hr++) head.push(pad2(hr));
-    panelEl.appendChild(tableView(head, heat.grid.map((row, w) => [names[w]].concat(row.map((g) => (g.ratio == null ? '–' : g.activeDays + '/' + g.coveredDays))))));
+    for (let b = 0; b < B; b++) head.push(heat.hours === 1 ? pad2(b) : pad2(b * heat.hours) + '–' + pad2((b + 1) * heat.hours));
+    const cellText = (g) => (g.ratio == null ? '–' : g.activeDays + '/' + g.coveredDays + (g.possibleDays ? ' (+' + g.possibleDays + '?)' : ''));
+    panelEl.appendChild(tableView(head, heat.grid.map((row, w) => [names[w]].concat(row.map(cellText))), t('anHeatTableNote')));
   }
 
   // Quota periods recognised by their reset time.
@@ -947,7 +1000,7 @@
         used.appendChild(h('span', { class: 'used' }, h('span', { class: 'meter' }, h('i', { style: 'width:' + u.usedPct + '%' })), label));
       } else used.appendChild(h('span', { class: 'muted', text: '—' }));
       let note;
-      if (!u.eligible) note = t(WHY[u.why] || 'anCycNoReset') + (u.why === 'in_progress' ? ' (' + t('anTipLeft', { n: fNum(c.lastPct) }) + ')' : '');
+      if (!u.eligible) note = t(WHY[u.why] || 'anCycNoReset', { m: fNum(Math.round((u.limitMs || ANALYTICS_CFG.gapBaseMs) / TA_MIN)) }) + (u.why === 'in_progress' ? ' (' + t('anTipLeft', { n: fNum(c.lastPct) }) + ')' : '');
       else note = u.exact ? t('anCycExact') : t('anCycLastSeen', { m: fNum(Math.round(u.gapMs / TA_MIN)) });
       body.appendChild(h('tr', null,
         h('td', { class: 'num' }, fDateTime(c.resetAt), h('span', { class: 'small', text: t(c.quality === 'confirmed' ? 'anQualConfirmed' : 'anQualEstimated') })),
@@ -963,27 +1016,121 @@
     void m;
   }
 
-  // ---- data & privacy -----------------------------------------------------
+  // ---- my data ------------------------------------------------------------
+  const retentionDays = () => (ANALYTICS_CFG.retentionChoices.indexOf(Number(state.ctl && state.ctl.retentionDays)) >= 0
+    ? Number(state.ctl.retentionDays) : ANALYTICS_CFG.retentionDays);
+  // A note in the history itself (shown in exports): when recording was
+  // paused or resumed, a new period began, or the retention setting changed.
+  function note(scope, type, detail) {
+    if (state.demo) return Promise.resolve();
+    return store.event(scope, Date.now(), type, detail || '').catch(() => {});
+  }
+
   function dataSection() {
     const m = state.model;
+    const o = state.overview;
     const paused = state.ctl && state.ctl.paused;
-    const readings = m ? m.series.reduce((n, x) => n + x.summary.daily.reduce((k, d) => k + d.samples, 0), 0) : 0;
-    const left = h('div', null, h('p', { text: t('anPrivacy') }),
-      h('p', { class: 'meta' }, t('anDataStatus', { n: fNum(readings) }), h('span', { id: 'disk', style: 'display:block', text: state.disk ? t('anDataDisk', { size: fBytes(state.disk) }) : '' })),
-      h('p', { class: 'meta', text: t('anLegacy') }));
     const off = !!state.demo;
-    const control = (label, help, onclick, cls, disabled) => h('div', { class: 'control' },
-      h('button', { class: 'btn' + (cls ? ' ' + cls : ''), type: 'button', text: label, onclick, disabled: disabled || null }),
-      help ? h('small', { text: help }) : h('span'));
+    const keep = retentionDays();
+
+    const facts = h('dl', { class: 'facts' });
+    const fact = (label, value, help) => {
+      facts.appendChild(h('dt', { text: label }));
+      facts.appendChild(h('dd', null, value, help ? h('small', { text: help }) : null));
+    };
+    if (o && o.readings) {
+      fact(t('anFactReadings'), fNum(o.readings), t(o.daysWithData === 1 ? 'anFactDays1' : 'anFactDays', { n: fNum(o.daysWithData) }));
+      if (o.firstEverT != null) fact(t('anFactFirst'), fDateY(o.firstEverT));
+      // Only worth a line once older days have been removed.
+      if (o.earliestT != null && o.firstEverT != null && o.earliestT - o.firstEverT > TA_DAY) fact(t('anFactOldest'), fDateY(o.earliestT));
+      if (o.latestT != null) fact(t('anFactLatest'), fAgo(o.latestT, m ? m.now : nowMs()));
+    } else fact(t('anFactReadings'), '0');
+    const pick = h('select', { id: 'retention', 'aria-label': t('anKeep'), disabled: off || null, onchange: (e) => changeRetention(Number(e.target.value)) },
+      ANALYTICS_CFG.retentionChoices.map((d) => h('option', { value: String(d), selected: d === keep || null, text: t('anKeepDays', { n: d }) + (d === ANALYTICS_CFG.retentionDays ? ' ' + t('anKeepDefault') : '') })));
+    fact(t('anKeep'), pick, t('anKeepHelp'));
+    fact(t('anFactDisk'), h('span', { id: 'disk', text: state.disk ? fBytes(state.disk) : '—' }), t('anFactDiskHelp'));
+
+    const left = h('div', null, h('p', { text: t('anPrivacy') }), facts, h('p', { class: 'meta', text: t('anLegacy') }));
+
+    const ranges = [['period', t('anExpPeriod', { n: state.rangeDays })], ['7', t('anExpDays', { n: 7 })], ['30', t('anExpDays', { n: 30 })], ['90', t('anExpDays', { n: 90 })], ['all', t('anExpAll')]]
+      .filter((r) => r[0] === 'period' || r[0] === 'all' || Number(r[0]) !== state.rangeDays);
+    const range = h('select', { id: 'export-range', 'aria-label': t('anExpRange'), onchange: (e) => { state.exportRange = e.target.value; } },
+      ranges.map((r) => h('option', { value: r[0], selected: r[0] === state.exportRange || null, text: r[1] })));
+    const group = (title, body) => h('div', { class: 'group' }, h('h3', { text: title }), body);
+    const row = function () { return h('div', { class: 'btnrow' }, Array.prototype.slice.call(arguments)); };
+    const btn = (label, onclick, cls, disabled) => h('button', { class: 'btn' + (cls ? ' ' + cls : ''), type: 'button', text: label, onclick, disabled: disabled || null });
+
     const right = h('div', { class: 'controls' },
-      control(paused ? t('anResume') : t('anPause'), t('anPauseHelp'), togglePause, paused ? 'primary' : '', off),
-      control(t('anNewPeriod'), t('anNewPeriodHelp'), askNewPeriod, '', off),
-      control(t('anExportJson'), '', () => exportData('json')),
-      control(t('anExportCsv'), '', () => exportData('csv')),
-      control(t('anClear'), '', askClear, 'danger', off));
+      group(t('anExport'), [
+        row(h('label', { class: 'field', for: 'export-range', text: t('anExpRange') }), range, btn(t('anExportJson'), () => exportData('json')), btn(t('anExportCsv'), () => exportData('csv'))),
+        h('small', { text: t('anExportHelp') }),
+      ]),
+      group(t('anAi'), [
+        h('small', { text: t('anAiIntro') }),
+        row(btn(t('anAiData'), () => exportData('json')), btn(t('anAiPrompt'), copyPrompt)),
+        h('small', { class: 'care', text: t('anAiCare') }),
+      ]),
+      group(t('anRecordingGroup'), [
+        row(btn(paused ? t('anResume') : t('anPause'), togglePause, paused ? 'primary' : '', off), btn(t('anNewPeriod'), askNewPeriod, '', off), btn(t('anClear'), askClear, 'danger', off)),
+        h('small', { text: t('anPauseHelp') + ' ' + t('anNewPeriodHelp') }),
+      ]));
     const method = h('details', { class: 'method' }, h('summary', { text: t('anMethod') }),
-      h('ul', null, [1, 2, 3, 4, 5, 6].map((i) => h('li', { text: t('anMethod' + i) }))));
-    return h('section', { id: 'data' }, h('h2', { text: t('anData') }), h('div', { class: 'data' }, left, right), method);
+      h('ul', null, [1, 2, 3, 4, 5, 6, 7].map((i) => h('li', { text: t('anMethod' + i) }))));
+    return h('section', { id: 'data' }, h('h2', { text: t('anData') }), h('div', { class: 'data' }, left, right),
+      h('p', { class: 'meta diag', text: t('anDiag') }), method);
+  }
+  function refreshData() {
+    const old = $('data');
+    if (old) old.parentNode.replaceChild(dataSection(), old);
+  }
+
+  // Longer: takes effect at once, nothing to confirm. Shorter: show exactly
+  // what would be deleted, offer an export, and change nothing on Cancel.
+  async function changeRetention(days) {
+    const cur = retentionDays();
+    if (days === cur || ANALYTICS_CFG.retentionChoices.indexOf(days) < 0) return;
+    const now = Date.now();
+    const apply = async (prune) => {
+      const ctl = Object.assign({}, state.ctl, { retentionDays: days });
+      state.ctl = ctl;
+      await setLocal({ analyticsCtl: ctl });
+      try {
+        if (prune) await store.prune(now, days);
+        await note('_', 'retention', cur + '>' + days);
+      } catch (e) { state.error = taErrorCode(e); }
+      toast(t(days > cur ? 'anKeepLonger' : 'anKeepShorter', { n: days }));
+      load();
+    };
+    if (days > cur) { await apply(false); return; }
+    let cut;
+    try { cut = await analyticsWithTimeout(store.wouldPrune(now, days), 8000); } catch (e) { state.error = taErrorCode(e); render(); return; }
+    if (!cut.readings) { await apply(false); return; }
+    let applied = false;
+    openDialog((dlg, close) => {
+      dlg.appendChild(h('h2', { text: t('anDlgKeepTitle', { n: days }) }));
+      dlg.appendChild(h('ul', null,
+        h('li', { text: t('anDlgKeep1', { readings: fNum(cut.readings), days: fNum(cut.days), from: fDateY(cut.fromT), to: fDateY(cut.toT) }) }),
+        h('li', { text: t('anDlgKeep2') })));
+      dlg.appendChild(h('div', { class: 'acts' },
+        h('button', { class: 'btn', type: 'button', text: t('anCancel'), onclick: close, autofocus: true }),
+        h('button', { class: 'btn', type: 'button', text: t('anDlgKeepExport'), onclick: () => exportData('json', 'all') }),
+        h('button', { class: 'btn danger solid', type: 'button', text: t('anDlgKeepGo', { n: days }), onclick: async () => { applied = true; close(); await apply(true); } })));
+      // Cancel, Escape or a click outside: the setting goes back to what it was.
+      dlg.addEventListener('close', () => { if (!applied) refreshData(); }, { once: true });
+    });
+  }
+
+  async function copyPrompt() {
+    let ok = false;
+    try { await navigator.clipboard.writeText(ANALYTICS_AI_PROMPT); ok = true; } catch (e) {
+      const ta = h('textarea', { style: 'position:fixed;opacity:0' });
+      ta.value = ANALYTICS_AI_PROMPT;
+      document.body.appendChild(ta);
+      ta.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+      ta.remove();
+    }
+    toast(t(ok ? 'anAiCopied' : 'anAiCopyFailed'));
   }
 
   async function togglePause() {
@@ -992,6 +1139,7 @@
     if (ctl.paused) { ctl.paused = false; ctl.resumedAt = now; } else { ctl.paused = true; ctl.pausedAt = now; }
     state.ctl = ctl;
     await setLocal({ analyticsCtl: ctl });
+    note('_', ctl.paused ? 'pause' : 'resume');
     render();
   }
 
@@ -1054,29 +1202,41 @@
           ctl.segAt = Date.now();
           state.ctl = ctl;
           await setLocal({ analyticsCtl: ctl });
+          if (one && one.checked) note(sr.agentId, 'period'); else note('_', 'period');
           close();
           toast(t('anPeriodStarted'));
         } })));
     });
   }
 
-  async function exportData(kind) {
+  // Export: the chosen range only, built in pieces so a long history never
+  // has to exist as one string. Nothing leaves the device: the browser saves
+  // a file, and what happens to it afterwards is up to the person.
+  async function exportData(kind, rangeKey) {
+    const now = nowMs();
+    const key = rangeKey || state.exportRange;
+    let from = 0;
+    let label = 'all retained history';
+    if (key === 'period' && state.model) { from = state.model.range.from; label = 'last ' + state.rangeDays + ' days (today included)'; }
+    else if (key !== 'all' && key !== 'period') { from = analyticsRange(Number(key), now).from; label = 'last ' + Number(key) + ' days (today included)'; }
     let data;
     try {
-      data = state.demo ? state.data : await analyticsWithTimeout(store.query(0, Date.now()), 15000);
+      data = state.demo ? analyticsDemoData(now, state.demo) : await analyticsWithTimeout(store.query(from, now), 30000);
     } catch (e) { state.error = taErrorCode(e); render(); return; }
-    const now = Date.now();
+    if (from) data = analyticsClipData(data, from, now);
     const version = hasChrome && chrome.runtime && chrome.runtime.getManifest ? chrome.runtime.getManifest().version : '';
-    const text = kind === 'csv' ? analyticsExportCsv(data)
-      : analyticsExportJson(data, { now, version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, demo: !!state.demo });
-    const blob = new Blob([text], { type: kind === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' });
+    const parts = kind === 'csv' ? analyticsExportCsvParts(data)
+      : analyticsExportParts(data, { now, version, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, demo: !!state.demo, from: from || undefined, to: now, rangeLabel: label });
+    const blob = new Blob(parts, { type: kind === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' });
     const url = URL.createObjectURL(blob);
     const d = new Date(now);
-    const a = h('a', { href: url, download: 'token-police-analytics-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + (state.demo ? '-sample' : '') + '.' + kind });
+    const span = key === 'all' ? 'all' : (key === 'period' ? state.rangeDays : Number(key)) + 'd';
+    const a = h('a', { href: url, download: 'token-police-analytics-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '-' + span + (state.demo ? '-sample' : '') + '.' + kind });
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+    document.documentElement.dataset.exported = JSON.stringify({ kind, range: key, bytes: blob.size });
     toast(t('anExported'));
   }
 

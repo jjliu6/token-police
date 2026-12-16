@@ -1076,6 +1076,6 @@ section = 'migration';
   const exported = JSON.parse(analyticsExportJson(await store.query(0, T('2026-12-09 14:00')), {}));
   eq('the export says which readings have no time', exported.observations[0].untimed_readings_between, 3);
 }
-done('Second-round cases 24–43: check-interval tolerance, heat-map certainty, reset boundaries, lower bounds, hidden gaps, recording start, lossless times, retention, a year of data, definitions, self-describing export, old records');
+done('Second-round cases 24–42 (43 is case 19 plus the pause/resume notes checked in 40–42): check-interval tolerance, heat-map certainty, reset boundaries, lower bounds, hidden gaps, recording start, lossless times, retention, a year of data, definitions, self-describing export, old records');
 
 console.log('\nAnalytics test passed.');

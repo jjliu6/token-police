@@ -5,7 +5,7 @@
 // - 只刷新用户在面板里勾选的产品（enabledAgents，缺省全开）。
 // - 刷新结束后按 agent 记录成/败（refresh.results）。失败文案不要默认写成“可能未登录”。
 
-importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js');
+importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'analytics-normalize.js', 'analytics-store.js');
 
 let refreshing = false;
 
@@ -287,9 +287,52 @@ function maybeMoveNudge(a, hist) {
   });
 }
 
+// Usage Analytics history (analytics-store.js, IndexedDB). It rides on the same
+// write queue as the cards but is fenced off from them: a missing, full, hung or
+// broken database is noted in `analyticsHealth` and otherwise ignored, so the
+// live quota cards, burn rate and alerts keep working exactly as before.
+// analyticsCtl = { paused, resumedAt, seg: { agentId: n } } is owned by the
+// Analytics page; nothing is recorded while paused.
+const analyticsStore = analyticsCreateStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
+const ANALYTICS_WRITE_TIMEOUT_MS = 4000;
+
+function noteAnalyticsHealth(prev, code) {
+  const was = prev && prev.status === 'error' ? prev.code : null;
+  if (was === code) return Promise.resolve();
+  const next = code
+    ? { status: 'error', code, at: Date.now() }
+    : { status: 'ok', at: Date.now() };
+  return new Promise((resolve) => chrome.storage.local.set({ analyticsHealth: next }, resolve));
+}
+
+// `a` must be the payload content.js just sent — never the merged card object,
+// which can carry limits from an earlier scrape.
+async function recordAnalytics(a, ctl, health) {
+  if (!analyticsStore.available || (ctl && ctl.paused)) return;
+  try {
+    const got = analyticsObservations(a, { now: Date.now() });
+    if (!got.obs.length) return;
+    await analyticsWithTimeout(analyticsStore.write(got.obs, ctl), ANALYTICS_WRITE_TIMEOUT_MS);
+    await noteAnalyticsHealth(health, null);
+  } catch (e) {
+    await noteAnalyticsHealth(health, taErrorCode(e)).catch(() => {});
+  }
+}
+
+// A failed scrape is recorded as a known gap, so the dashboard can say "could
+// not read" instead of implying nothing was used (or that quota hit zero).
+async function recordAnalyticsFailure(agentId, t, type, reason, ctl, health) {
+  if (!analyticsStore.available || (ctl && ctl.paused)) return;
+  try {
+    await analyticsWithTimeout(analyticsStore.event(agentId, t, type, reason), ANALYTICS_WRITE_TIMEOUT_MS);
+  } catch (e) {
+    await noteAnalyticsHealth(health, taErrorCode(e)).catch(() => {});
+  }
+}
+
 function saveAgent(a) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts'], (res) => {
+    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth'], (res) => {
       const map = res.agents || {};
       const prev = map[a.id];
       const oldPct = prev && prev.limits && prev.limits[0] ? prev.limits[0].percent_left : null;
@@ -343,7 +386,10 @@ function saveAgent(a) {
           trigger: log.trigger,
         },
       });
-      chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, resolve);
+      chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, () => {
+        // Cards are saved; analytics follows and can only ever resolve.
+        recordAnalytics(a, res.analyticsCtl, res.analyticsHealth).then(resolve, resolve);
+      });
     });
   });
   writeQueue = writeQueue.then(run, run);
@@ -373,7 +419,7 @@ function saveCaptureDetail(agentId, detail) {
 
 function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, detail) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['captureLogs', 'latestAttempts'], (res) => {
+    chrome.storage.local.get(['captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth'], (res) => {
       const timestamp = Date.now();
       const log = {
         timestamp,
@@ -403,7 +449,10 @@ function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, d
           trigger,
         },
       });
-      chrome.storage.local.set({ captureLogs: logs, latestAttempts }, resolve);
+      chrome.storage.local.set({ captureLogs: logs, latestAttempts }, () => {
+        recordAnalyticsFailure(agent.id, timestamp, log.status === 'missing' ? 'missing' : 'fail', log.reason, res.analyticsCtl, res.analyticsHealth)
+          .then(resolve, resolve);
+      });
     });
   });
   writeQueue = writeQueue.then(run, run);

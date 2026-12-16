@@ -173,8 +173,9 @@ function parseCursorDashboard(usage, plan, sand, now) {
       || (usage && usage.billingCycleEnd)
     );
     const rt = cursorDaysLeftText(endMs, t0);
-    const limits = [{ label: 'Cursor Models', percent_left: 100 - auto, resets_text: rt }];
-    if (api != null) limits.push({ label: 'Other Models', percent_left: 100 - api, resets_text: rt });
+    // resets_at: the exact cycle end, for analytics (the text is rounded to days).
+    const limits = [{ label: 'Cursor Models', percent_left: 100 - auto, resets_text: rt, resets_at: endMs }];
+    if (api != null) limits.push({ label: 'Other Models', percent_left: 100 - api, resets_text: rt, resets_at: endMs });
     cursor = { limits, plan: cursorPlanLabel(plan) };
   }
 
@@ -188,6 +189,7 @@ function parseCursorDashboard(usage, plan, sand, now) {
           label: 'Weekly',
           percent_left: 100 - used,
           resets_text: cursorLeftText(cursorTimestampMs(sand.nextResetTimestampUtc), t0),
+          resets_at: cursorTimestampMs(sand.nextResetTimestampUtc),
         }],
       };
     }

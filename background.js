@@ -563,7 +563,7 @@ function openPanelWithIntent(windowId, intent, done) {
   const pushed = panelIntent;
   const finish = (ok) => {
     if (ok && pushed) {
-      try { chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, id: pushed.id }, () => void chrome.runtime.lastError); } catch (e) {}
+      try { chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, id: pushed.id, windowId }, () => void chrome.runtime.lastError); } catch (e) {}
     }
     logFeature('panel_open', { intent: intent || 'panel', ok: !!ok });
     if (done) done(!!ok);
@@ -582,6 +582,18 @@ function takePanelIntent(now) {
   if (!it || (now || Date.now()) - it.at > PANEL_INTENT_TTL_MS) return null;
   return it;
 }
+
+// The page badge shows the Cross-check shortcut. Chrome may leave it
+// unassigned (taken by another extension) or the user may change it in
+// chrome://extensions/shortcuts, so publish the real one on each worker start.
+function publishShortcut() {
+  if (!chrome.commands || !chrome.commands.getAll) return;
+  chrome.commands.getAll((list) => {
+    const cmd = (list || []).find((c) => c && c.name === 'crosscheck');
+    chrome.storage.local.set({ crosscheckShortcut: (cmd && cmd.shortcut) || '' });
+  });
+}
+publishShortcut();
 
 if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.addListener) {
   chrome.commands.onCommand.addListener((command, tab) => {

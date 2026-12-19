@@ -26,7 +26,7 @@
     en: {
       title: 'Token Police', close: 'Close', open: 'Open Token Police',
       most: 'most', none: 'No quota data yet. Open the full panel once to refresh.',
-      cc: 'Cross-check this conversation', ccSub: 'Pick a reviewer in the side panel · Alt+Shift+K',
+      cc: 'Cross-check this conversation', ccSub: 'Pick a reviewer in the side panel{key}',
       dp: 'Ask several AIs the same thing', dpSub: 'Dispatch',
       panel: 'Open full panel', hide: 'Hide badge', hideTip: 'Turn it back on in the panel’s settings',
       noPanel: 'Chrome didn’t open the side panel. Click the Token Police icon in the toolbar.',
@@ -36,7 +36,7 @@
     fr: {
       title: 'Token Police', close: 'Fermer', open: 'Ouvrir Token Police',
       most: 'max', none: 'Pas encore de quota. Ouvre le panneau complet une fois pour actualiser.',
-      cc: 'Contre-expertiser cette conversation', ccSub: 'Choisis un relecteur dans le panneau · Alt+Shift+K',
+      cc: 'Contre-expertiser cette conversation', ccSub: 'Choisis un relecteur dans le panneau{key}',
       dp: 'Poser la même question à plusieurs IA', dpSub: 'Dispatch',
       panel: 'Ouvrir le panneau', hide: 'Masquer le badge', hideTip: 'Réactive-le dans les réglages du panneau',
       noPanel: 'Chrome n’a pas ouvert le panneau. Clique sur l’icône Token Police de la barre d’outils.',
@@ -46,7 +46,7 @@
     zh: {
       title: 'Token Police', close: '关闭', open: '打开 Token Police',
       most: '最多', none: '还没有额度数据，打开完整面板刷新一次。',
-      cc: '交叉评审这段对话', ccSub: '在侧边栏里选评审 AI · Alt+Shift+K',
+      cc: '交叉评审这段对话', ccSub: '在侧边栏里选评审 AI{key}',
       dp: '同一个问题，同时问几个 AI', dpSub: 'Dispatch',
       panel: '打开完整面板', hide: '隐藏徽标', hideTip: '可以在面板设置里重新打开',
       noPanel: 'Chrome 没有打开侧边栏，请点浏览器工具栏上的 Token Police 图标。',
@@ -133,6 +133,14 @@
     };
   }
 
+  // Chrome reports shortcuts as "Alt+Shift+K"; show Mac users the symbols.
+  function shortcutText(raw, mac) {
+    const k = String(raw || '').trim();
+    if (!k) return '';
+    if (!mac) return k;
+    return k.replace(/Alt\+/g, '\u2325').replace(/Shift\+/g, '\u21e7').replace(/(Command|MacCtrl)\+/g, '\u2318').replace(/Ctrl\+/g, '\u2303');
+  }
+
   function nudgeVisible(n, now) {
     if (!n || !n.at || n.done) return false;
     if (now - n.at > NUDGE_TTL_MS) return false;
@@ -140,7 +148,7 @@
     return true;
   }
 
-  const api = { siteQuotaId, quotaRows, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf };
+  const api = { siteQuotaId, quotaRows, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText };
   try { globalThis.TPFloat = api; } catch (e) {}
 
   // ---- page side -----------------------------------------------------------
@@ -157,6 +165,7 @@
 
   const CSS = `
     :host{all:initial}
+    @media print{.wrap{display:none!important}}
     *{box-sizing:border-box;font-family:Inter,"PingFang SC","Noto Sans SC",system-ui,-apple-system,sans-serif}
     .wrap{position:fixed;z-index:2147483000;width:${SIZE}px;height:${SIZE}px}
     .badge{position:absolute;inset:0;border:none;padding:0;background:none;cursor:grab;touch-action:none}
@@ -201,9 +210,18 @@
 
   const state = {
     lang: 'en', agents: {}, enabled: {}, pos: null, nudge: null,
-    menu: false, panelMsg: '', hidden: false, built: false,
+    menu: false, panelMsg: '', hidden: false, built: false, shortcut: '',
   };
+  const isMac = /Mac|iPhone|iPad/.test((navigator && (navigator.platform || navigator.userAgent)) || '');
   const t = (k, v) => fmt((STR[state.lang] || STR.en)[k] || STR.en[k] || k, v);
+  const keyHint = () => (state.shortcut ? ' \u00b7 ' + shortcutText(state.shortcut, isMac) : '');
+
+  // After the extension is reloaded or updated, this copy of the script is
+  // orphaned: chrome.runtime.id goes away and every call throws. Remove the
+  // badge instead of leaving a dead one on the page.
+  function alive() {
+    try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
+  }
 
   let host, root, wrap;
 
@@ -238,8 +256,11 @@
     ]);
   }
 
+  let resizeBound = false;
   function build() {
     if (state.built) return;
+    const stale = document.getElementById('token-police-float');
+    if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
     host = document.createElement('div');
     host.id = 'token-police-float';
     root = host.attachShadow({ mode: 'closed' });
@@ -252,7 +273,7 @@
     (document.body || document.documentElement).appendChild(host);
     wrap.addEventListener('click', onClick);
     wrap.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('resize', () => place());
+    if (!resizeBound) { window.addEventListener('resize', () => place()); resizeBound = true; }
     state.built = true;
   }
 
@@ -318,7 +339,7 @@
       h('div', { class: 'hd' }, [h('b', { text: t('title') }), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
       list,
       h('div', { class: 'sep' }),
-      h('button', { class: 'act primary', 'data-a': 'crosscheck' }, [h('b', { text: t('cc') }), h('span', { text: t('ccSub') })]),
+      h('button', { class: 'act primary', 'data-a': 'crosscheck' }, [h('b', { text: t('cc') }), h('span', { text: t('ccSub', { key: keyHint() }) })]),
       h('button', { class: 'act', 'data-a': 'dispatch' }, [h('b', { text: t('dp') }), h('span', { text: t('dpSub') })]),
       state.panelMsg ? h('div', { class: 'msg', role: 'status', text: state.panelMsg }) : null,
       h('div', { class: 'ft' }, [
@@ -398,6 +419,7 @@
   function onClick(e) {
     const el = e.target && e.target.closest ? e.target.closest('[data-a]') : null;
     if (!el) return;
+    if (!alive()) { teardown(); return; }
     const a = el.getAttribute('data-a');
     if (a === 'toggle') {
       if (suppressClick) { suppressClick = false; return; }
@@ -431,6 +453,22 @@
     }
   }
 
+  // Close the menu on a click anywhere else on the page, or on Escape.
+  document.addEventListener('pointerdown', (e) => {
+    if (!state.menu || !host) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.indexOf(host) >= 0) return;
+    state.menu = false;
+    state.panelMsg = '';
+    render();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !state.menu) return;
+    state.menu = false;
+    state.panelMsg = '';
+    render();
+  }, true);
+
   // ---- data ------------------------------------------------------------------
 
   let shownNudgeAt = 0;
@@ -442,7 +480,7 @@
     }
   }
 
-  const KEYS = ['floatBadge', 'floatPos', 'agents', 'enabledAgents', 'uiLang', 'moveNudge'];
+  const KEYS = ['floatBadge', 'floatPos', 'agents', 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
   chrome.storage.local.get(KEYS, (res) => {
     res = res || {};
     state.hidden = res.floatBadge === false;
@@ -451,6 +489,7 @@
     state.enabled = res.enabledAgents || {};
     state.lang = langOf(res.uiLang);
     state.nudge = res.moveNudge || null;
+    state.shortcut = typeof res.crosscheckShortcut === 'string' ? res.crosscheckShortcut : '';
     render();
     maybeLogNudge();
   });
@@ -465,10 +504,30 @@
       if (changes.uiLang) { state.lang = langOf(changes.uiLang.newValue); dirty = true; }
       if (changes.moveNudge) { state.nudge = changes.moveNudge.newValue || null; dirty = true; }
       if (changes.floatPos && !drag) { state.pos = changes.floatPos.newValue || null; dirty = true; }
+      if (changes.crosscheckShortcut) { state.shortcut = changes.crosscheckShortcut.newValue || ''; dirty = true; }
       if (dirty) { render(); maybeLogNudge(); }
     });
   }
 
-  // Nudges expire on their own; repaint occasionally so a stale card goes away.
-  setInterval(() => { if (state.built && !state.menu) render(); }, 60000);
+  // Housekeeping every few seconds:
+  // - orphaned after an extension reload → take the badge off the page;
+  // - the site rebuilt <body> and dropped our host → put it back;
+  // - SPA navigation (chatgpt.com/c → /codex) changes which quota the ring shows;
+  // - nudges expire on their own, so repaint about once a minute.
+  let lastHref = location.href;
+  let ticks = 0;
+  const timer = setInterval(() => {
+    if (!alive()) {
+      clearInterval(timer);
+      teardown();
+      return;
+    }
+    if (state.hidden) return;
+    ticks++;
+    const moved = location.href !== lastHref;
+    lastHref = location.href;
+    const lost = state.built && host && !host.isConnected;
+    if (lost) state.built = false;
+    if (moved || lost || (ticks % 20 === 0 && !state.menu)) render();
+  }, 3000);
 })();

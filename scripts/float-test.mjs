@@ -46,6 +46,10 @@ check(nearTopLeft.alignRight === false && nearTopLeft.above === false, 'top-left
 const bottomRight = F.cardPlacement({ right: 24, bottom: 120 }, 1280, 800);
 check(bottomRight.alignRight === true && bottomRight.above === true, 'bottom-right badge opens its card up and to the left');
 
+check(F.shortcutText('Alt+Shift+K', false) === 'Alt+Shift+K', 'shortcut text as Chrome reports it');
+check(F.shortcutText('Alt+Shift+K', true) === '\u2325\u21e7K', 'Mac shows the option / shift symbols');
+check(F.shortcutText('', true) === '', 'an unassigned shortcut shows nothing');
+
 const now = 10_000_000;
 check(F.nudgeVisible({ at: now - 60000 }, now) === true, 'a fresh nudge shows');
 check(F.nudgeVisible({ at: now - 60000, done: true }, now) === false, 'a done nudge hides');

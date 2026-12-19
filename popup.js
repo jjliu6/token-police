@@ -2661,7 +2661,13 @@ if (chrome.runtime && chrome.runtime.sendMessage) {
 }
 if (chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'panelIntent') applyPanelIntent(msg);
+    if (!msg || msg.type !== 'panelIntent') return;
+    // Only the panel in the window the badge was clicked in should react.
+    if (msg.windowId == null || !chrome.windows || !chrome.windows.getCurrent) { applyPanelIntent(msg); return; }
+    chrome.windows.getCurrent((w) => {
+      void chrome.runtime.lastError;
+      if (!w || w.id === msg.windowId) applyPanelIntent(msg);
+    });
   });
 }
 

@@ -138,6 +138,11 @@ function match(el, sel) {
   if (s === 'img[alt]') return el.tagName === 'IMG' && el.getAttribute('alt') != null;
   if (s === 'a[download]') return el.tagName === 'A' && el.getAttribute('download') != null;
   if (s === '[data-message-author-role]') return el.getAttribute('data-message-author-role') != null;
+  if (s === '[data-content-search-unit-key]') return el.getAttribute('data-content-search-unit-key') != null;
+  if (s === '[data-chatgpt-search-unit-key]') return el.getAttribute('data-chatgpt-search-unit-key') != null;
+  if (s === '[data-turn-key]') return el.getAttribute('data-turn-key') != null;
+  if (s === '[data-user-message-bubble]') return el.getAttribute('data-user-message-bubble') != null;
+  if (s === '[data-markdown-text-style="assistant-message"]') return el.getAttribute('data-markdown-text-style') === 'assistant-message';
   if (s === 'article[data-testid^="conversation-turn-"]') {
     const v = el.getAttribute('data-testid') || '';
     return el.tagName === 'ARTICLE' && v.indexOf('conversation-turn-') === 0;
@@ -207,6 +212,28 @@ check(msgs[1] && msgs[1].role === 'assistant', 'second role assistant');
 check(msgs[1] && msgs[1].text.includes('Opened') && msgs[1].text.includes('PR 63'), `assistant body missing: ${msgs[1] && msgs[1].text}`);
 check(msgs[1] && msgs[1].links && msgs[1].links.some((h) => h.includes('github.com/jjliu6/token-police/pull/63')), `PR link missing: ${JSON.stringify(msgs[1])}`);
 check(msgs.every((m) => m.text !== 'draft still in the box'), 'composer draft must not be a turn');
+
+const newUser = node('div', { 'data-content-search-unit-key': 'thread:0:user', 'data-turn-key': 'turn-user' }, [
+  node('div', { 'data-user-message-bubble': 'true' }, ['Review the login redirect on the new layout.']),
+]);
+const newAssistant = node('div', { 'data-content-search-unit-key': 'thread:2:assistant', 'data-turn-key': 'turn-assistant' }, [
+  node('div', { 'data-markdown-text-style': 'assistant-message' }, ['The new ChatGPT layout dropped the old turn markers.']),
+]);
+const newComposer = node('form', { 'data-chatgpt-composer': '' }, [
+  node('div', { contenteditable: 'true', role: 'textbox' }, ['unsent draft']),
+]);
+const newPage = docWith([newUser, newAssistant, newComposer]);
+const newMsgs = extractChatGptMessages(newPage);
+check(newMsgs.length === 2, `new ChatGPT layout should yield 2 turns, got ${JSON.stringify(newMsgs)}`);
+check(newMsgs[0] && newMsgs[0].role === 'user' && newMsgs[0].text.includes('login redirect'), `new layout user text, got ${JSON.stringify(newMsgs[0])}`);
+check(newMsgs[1] && newMsgs[1].role === 'assistant' && newMsgs[1].text.includes('dropped the old turn'), `new layout assistant text, got ${JSON.stringify(newMsgs[1])}`);
+check(newMsgs.every((m) => m.text !== 'unsent draft'), 'new composer draft must not be a turn');
+const newSession = await extractConversation(null, {
+  location: { hostname: 'chatgpt.com', pathname: '/c/new-layout', href: 'https://chatgpt.com/c/new-layout' },
+  document: newPage,
+  skipScroll: true,
+});
+check(newSession.ok === true && newSession.conversation.length === 2, `new layout session should be sendable, got ${JSON.stringify(newSession && { ok: newSession.ok, n: (newSession.conversation || []).length, reason: newSession.reason })}`);
 
 const emptyPage = docWith([composer]);
 check(extractChatGptMessages(emptyPage).length === 0, 'new chat (composer only) is empty, not a fake session');

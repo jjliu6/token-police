@@ -1072,6 +1072,7 @@ function renderSettings(en, prefs) {
     ['showHair', t('showHair'), t('showHairTip'), true],
     ['checkUpdates', t('checkUpdates'), t('checkUpdatesTip'), true],
     ['moveReminder', t('moveReminder'), t('moveReminderTip'), true],
+    ['floatBadge', t('floatBadge'), t('floatBadgeTip'), true],
   ].map(([k, label, tip, dflt]) => {
     const on = prefs[k] == null ? dflt : prefs[k] !== false;
     return `<label title="${tip}"><input type="checkbox" data-pref="${k}"${on ? ' checked' : ''}>${label}</label>`;
@@ -1293,6 +1294,7 @@ function fillLogsView() {
     'logs-close': 'logsClose',
     'logs-json': 'logsJson',
     'logs-csv': 'logsCsv',
+    'logs-feature': 'logsFeature',
     'logs-clear': 'logsClear',
   };
   Object.keys(text).forEach((id) => {
@@ -1381,7 +1383,7 @@ function clearFailShot() {
 }
 
 function render() {
-  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
+  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
     const map = res.agents || {};
     const hist = res.history || [];
     const en = res.enabledAgents || {};
@@ -1413,7 +1415,7 @@ function render() {
           : false;
         return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
       }).join('');
-    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, checkUpdates: res.checkUpdates });
+    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, checkUpdates: res.checkUpdates });
     const pct = avgPct(map, shown);
     const boost = clampHairBoost(pct, res.hairBoostPct);
     if (pct != null && (res.hairBoostPct || 0) !== boost) {
@@ -1506,7 +1508,7 @@ if (settingsBox) {
       chrome.storage.local.set({ autoRefreshInterval: mins, autoRefresh: mins !== 0 });
       return;
     }
-    if (pref === 'notifyLow' || pref === 'showHair' || pref === 'moveReminder' || pref === 'checkUpdates') {
+    if (pref === 'notifyLow' || pref === 'showHair' || pref === 'moveReminder' || pref === 'floatBadge' || pref === 'checkUpdates') {
       chrome.storage.local.set({ [pref]: checked });
     }
   });
@@ -1574,6 +1576,22 @@ if (logsView && logsView.addEventListener) {
     fillLogsView();
   });
 }
+function downloadFeatureLogs() {
+  chrome.storage.local.get(['featureLogs'], (res) => {
+    const data = featureLogsJson(pruneFeatureLogs((res && res.featureLogs) || []));
+    const blob = new Blob([data], { type: 'application/json;charset=utf-8' });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = 'token-police-feature-log.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(href);
+  });
+}
+const logsFeature = document.getElementById('logs-feature');
+if (logsFeature && logsFeature.addEventListener) logsFeature.addEventListener('click', downloadFeatureLogs);
 const logsJson = document.getElementById('logs-json');
 if (logsJson && logsJson.addEventListener) logsJson.addEventListener('click', () => downloadLogs('json'));
 const logsCsv = document.getElementById('logs-csv');
@@ -1909,6 +1927,11 @@ function renderCrosscheck() {
   if (!box) return;
   const fold = document.getElementById('crosscheck-fold');
   if (fold) fold.textContent = t('crosscheck');
+  const close = document.getElementById('crosscheck-close');
+  if (close) {
+    close.title = t('floatClose');
+    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
+  }
   const status = document.getElementById('crosscheck-status');
   if (status) status.textContent = crosscheckStatusText();
   const privacy = document.getElementById('crosscheck-privacy');
@@ -2012,9 +2035,13 @@ function renderCrosscheck() {
   const sendLabel = document.getElementById('crosscheck-send-label');
   if (sendLabel) sendLabel.textContent = sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
   const go = document.getElementById('crosscheck-go');
+  const sessionReady = !!(crosscheckSession && crosscheckSession.ok);
   if (go) {
     if (!agent) go.textContent = t('crosscheckGoNeed');
     else go.textContent = t((sendAllowed && crosscheckAutoSend) ? 'crosscheckGoSend' : 'crosscheckGo', { name: agent.name });
+    // A green Send that can't fire looks broken. Keep it inert until there is
+    // a real transcript and the privacy box is checked.
+    go.disabled = !(sessionReady && crosscheckConfirm && agent && canDispatch(agent));
   }
   const note = document.getElementById('crosscheck-note');
   if (note) {
@@ -2028,7 +2055,9 @@ function renderCrosscheck() {
 function runCrosscheck() {
   const note = document.getElementById('crosscheck-note');
   if (!crosscheckSession || !crosscheckSession.ok) {
-    if (note) note.textContent = t('crosscheckNeedSource');
+    // Keep the specific reason (empty / unsupported / still reading). "Open a
+    // supported conversation" is only right when we never found a source tab.
+    if (note) note.textContent = crosscheckStatusText();
     return;
   }
   if (!crosscheckConfirm) {
@@ -2047,6 +2076,19 @@ function runCrosscheck() {
   const payload = reviewPayload(crosscheckSession, crosscheckPromptStoredFor(crosscheckKind()));
   if (payload.useFile) downloadConversationMd(payload.attachName, payload.attachText);
   const job = makeReviewJob(agent, payload, crosscheckSession, crosscheckAutoSend);
+  if (typeof logFeature === 'function') {
+    logFeature('crosscheck_send', {
+      reviewer: agent.id,
+      source: crosscheckSession.sourceAgent || '',
+      sourceKind: crosscheckSession.sourceKind || '',
+      pickMode: crosscheckPickMode,
+      autoSend: !!job.send,
+      messages: (crosscheckSession.conversation || []).length,
+      chars: payload.chars,
+      useFile: !!payload.useFile,
+      leftover: leftoverOf(agent, quotaMap),
+    });
+  }
   chrome.runtime.sendMessage({ type: 'reviewOpen', job, windowId: crosscheckSourceWindowId }, (opened) => {
     if (chrome.runtime.lastError) {
       if (note) note.textContent = t('crosscheckError');
@@ -2068,10 +2110,17 @@ const crosscheckFold = document.getElementById('crosscheck-fold');
 if (crosscheckFold && crosscheckFold.addEventListener) {
   crosscheckFold.addEventListener('click', () => setCrosscheckOpen(false));
 }
+const crosscheckClose = document.getElementById('crosscheck-close');
+if (crosscheckClose && crosscheckClose.addEventListener) {
+  crosscheckClose.addEventListener('click', () => setCrosscheckOpen(false));
+}
 const crosscheckConfirmEl = document.getElementById('crosscheck-confirm');
 if (crosscheckConfirmEl && crosscheckConfirmEl.addEventListener) {
   crosscheckConfirmEl.addEventListener('change', () => {
     crosscheckConfirm = !!crosscheckConfirmEl.checked;
+    // Send's enabled state is computed in renderCrosscheck; without a repaint
+    // the button stays grey after the box is ticked.
+    renderCrosscheck();
   });
 }
 const crosscheckPromptEl = document.getElementById('crosscheck-prompt');
@@ -2241,6 +2290,11 @@ function renderDispatch() {
   });
   const fold = document.getElementById('dispatch-fold');
   if (fold) fold.textContent = t('dispatch');
+  const close = document.getElementById('dispatch-close');
+  if (close) {
+    close.title = t('floatClose');
+    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
+  }
   // Re-entry to the tab board: once a batch is open, this is the only way back
   // to it — clicking a tile jumps to that tab and closes the popup, so on the
   // next open the board is hidden and would otherwise be unreachable.
@@ -2365,6 +2419,16 @@ function fireDispatch(agents, auto) {
     dispatchRepos = [dispatchRepo].concat(dispatchRepos.filter((r) => r !== dispatchRepo)).slice(0, 6);
   }
   const jobs = agents.map((a) => makeDispatchJob(a, prompt, dispatchRepo, auto, dispatchAutoSend));
+  if (typeof logFeature === 'function') {
+    logFeature('dispatch_send', {
+      kind: dispatchKind,
+      targets: agents.map((a) => a.id),
+      count: agents.length,
+      autoSend: jobs.some((j) => j.send),
+      promptChars: prompt.length,
+      action: auto ? 'auto' : 'manual',
+    });
+  }
   persistDispatch();
   chrome.runtime.sendMessage({ type: 'dispatchOpen', jobs, tile: dispatchTile, screen: screenArea() }, (opened) => {
     void chrome.runtime.lastError;
@@ -2410,6 +2474,10 @@ if (dispatchToggle && dispatchToggle.addEventListener) {
 const dispatchFold = document.getElementById('dispatch-fold');
 if (dispatchFold && dispatchFold.addEventListener) {
   dispatchFold.addEventListener('click', () => setDispatchOpen(false));
+}
+const dispatchClose = document.getElementById('dispatch-close');
+if (dispatchClose && dispatchClose.addEventListener) {
+  dispatchClose.addEventListener('click', () => setDispatchOpen(false));
 }
 const dispatchTabsBtn = document.getElementById('dispatch-tabs');
 if (dispatchTabsBtn && dispatchTabsBtn.addEventListener) {
@@ -2570,6 +2638,36 @@ if (chrome.storage && chrome.storage.local && chrome.storage.local.get) {
       crosscheckPickMode = res.crosscheckPickMode;
     }
     renderCrosscheck();
+  });
+}
+
+// The page badge (float.js) or Alt+Shift+R opened this panel and wants
+// Cross-check or Dispatch unfolded. Collect it on load, and listen in case the
+// panel was already open. ids dedupe the two paths.
+let lastPanelIntentId = null;
+function applyPanelIntent(it) {
+  if (!it || !it.intent || it.id === lastPanelIntentId) return;
+  lastPanelIntentId = it.id;
+  if (it.intent === 'crosscheck') setCrosscheckOpen(true);
+  else if (it.intent === 'dispatch') setDispatchOpen(true);
+}
+if (chrome.runtime && chrome.runtime.sendMessage) {
+  try {
+    chrome.runtime.sendMessage({ type: 'takePanelIntent' }, (it) => {
+      void chrome.runtime.lastError;
+      applyPanelIntent(it);
+    });
+  } catch (e) {}
+}
+if (chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (!msg || msg.type !== 'panelIntent') return;
+    // Only the panel in the window the badge was clicked in should react.
+    if (msg.windowId == null || !chrome.windows || !chrome.windows.getCurrent) { applyPanelIntent(msg); return; }
+    chrome.windows.getCurrent((w) => {
+      void chrome.runtime.lastError;
+      if (!w || w.id === msg.windowId) applyPanelIntent(msg);
+    });
   });
 }
 

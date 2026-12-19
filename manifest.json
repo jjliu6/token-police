@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "en",
   "name": "__MSG_extName__",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "__MSG_extDesc__",
   "action": {
     "default_title": "__MSG_extName__",
@@ -29,6 +29,12 @@
     "https://gemini.google.com/*"
   ],
   "background": { "service_worker": "background.js" },
+  "commands": {
+    "crosscheck": {
+      "suggested_key": { "default": "Alt+Shift+K", "mac": "Alt+Shift+K" },
+      "description": "__MSG_cmdCrosscheck__"
+    }
+  },
   "content_scripts": [
     {
       "matches": [
@@ -41,6 +47,18 @@
       "js": ["parse.js", "conversation-adapters.js", "content.js"],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://grok.com/*",
+        "https://cursor.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": ["float.js"],
+      "run_at": "document_idle",
+      "all_frames": false
     },
     {
       "matches": ["https://grok.com/*"],

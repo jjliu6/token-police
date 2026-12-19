@@ -1,4 +1,5 @@
 {
   "extName": { "message": "Token Police" },
-  "extDesc": { "message": "See remaining usage for Claude Code, Codex, Grok, Cursor, Grok Bot and Gemini at a glance." }
+  "extDesc": { "message": "See remaining usage for Claude Code, Codex, Grok, Cursor, Grok Bot and Gemini at a glance." },
+  "cmdCrosscheck": { "message": "Cross-check this conversation" }
 }

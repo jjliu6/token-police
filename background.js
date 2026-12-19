@@ -5,7 +5,7 @@
 // - 只刷新用户在面板里勾选的产品（enabledAgents，缺省全开）。
 // - 刷新结束后按 agent 记录成/败（refresh.results）。失败文案不要默认写成“可能未登录”。
 
-importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js');
+importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'activities.js', 'feature-logs.js');
 
 let refreshing = false;
 
@@ -283,8 +283,24 @@ function maybeMoveNudge(a, hist) {
       message: t('moveBody'),
     }, () => void chrome.runtime.lastError);
     const stamp = Object.assign({}, res.moveNudgedAt, { [a.id]: now });
-    chrome.storage.local.set({ moveNudgedAt: stamp });
+    // The floating badge on the AI page shows the same nudge with one concrete
+    // activity, so it lands where the user is actually looking.
+    const moveNudge = makeMoveNudge(a.id, (meta && meta.name) || a.id, burn, now);
+    chrome.storage.local.set({ moveNudgedAt: stamp, moveNudge });
   });
+}
+
+function makeMoveNudge(id, name, burn, now) {
+  const pool = (typeof ACTS === 'object' && ACTS && ACTS.high) || [];
+  const actId = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+  const row = actId && typeof ACT_BY_ID === 'object' ? ACT_BY_ID[actId] : null;
+  return {
+    id,
+    name,
+    burn: Math.round(burn),
+    at: now,
+    act: row ? { en: row.en, zh: row.zh, fr: row.fr } : null,
+  };
 }
 
 function saveAgent(a) {
@@ -534,7 +550,81 @@ async function recordRefreshFailures(list, started, trigger) {
   return statuses;
 }
 
+// The floating badge (float.js) and the keyboard shortcut open the side panel
+// and ask it to unfold Cross-check or Dispatch. sidePanel.open() must run
+// synchronously inside the user's click, so nothing is awaited before it. The
+// intent is kept here for the panel to collect when it loads (takePanelIntent)
+// and also pushed in case the panel was already open.
+let panelIntent = null;
+const PANEL_INTENT_TTL_MS = 15000;
+
+function openPanelWithIntent(windowId, intent, done) {
+  panelIntent = intent ? { intent, at: Date.now(), id: Date.now() + ':' + Math.random().toString(36).slice(2, 7) } : null;
+  const pushed = panelIntent;
+  const finish = (ok) => {
+    if (ok && pushed) {
+      try { chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, id: pushed.id, windowId }, () => void chrome.runtime.lastError); } catch (e) {}
+    }
+    logFeature('panel_open', { intent: intent || 'panel', ok: !!ok });
+    if (done) done(!!ok);
+  };
+  try {
+    if (!chrome.sidePanel || !chrome.sidePanel.open || windowId == null) return finish(false);
+    chrome.sidePanel.open({ windowId }).then(() => finish(true), () => finish(false));
+  } catch (e) {
+    finish(false);
+  }
+}
+
+function takePanelIntent(now) {
+  const it = panelIntent;
+  panelIntent = null;
+  if (!it || (now || Date.now()) - it.at > PANEL_INTENT_TTL_MS) return null;
+  return it;
+}
+
+// The page badge shows the Cross-check shortcut. Chrome may leave it
+// unassigned (taken by another extension) or the user may change it in
+// chrome://extensions/shortcuts, so publish the real one on each worker start.
+function publishShortcut() {
+  if (!chrome.commands || !chrome.commands.getAll) return;
+  chrome.commands.getAll((list) => {
+    const cmd = (list || []).find((c) => c && c.name === 'crosscheck');
+    chrome.storage.local.set({ crosscheckShortcut: (cmd && cmd.shortcut) || '' });
+  });
+}
+publishShortcut();
+
+if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.addListener) {
+  chrome.commands.onCommand.addListener((command, tab) => {
+    if (command !== 'crosscheck') return;
+    openPanelWithIntent(tab && tab.windowId, 'crosscheck');
+  });
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && msg.type === 'floatOpenPanel') {
+    const intent = msg.intent === 'crosscheck' || msg.intent === 'dispatch' ? msg.intent : null;
+    openPanelWithIntent(sender && sender.tab && sender.tab.windowId, intent, (ok) => {
+      try { sendResponse({ ok }); } catch (e) {}
+    });
+    return true;
+  }
+  if (msg && msg.type === 'takePanelIntent') {
+    sendResponse(takePanelIntent());
+    return false;
+  }
+  if (msg && msg.type === 'featureLog' && typeof msg.event === 'string') {
+    const host = (() => {
+      try { return sender && sender.tab && sender.tab.url ? new URL(sender.tab.url).host : ''; } catch (e) { return ''; }
+    })();
+    logFeature(msg.event, Object.assign({}, msg, { type: undefined, event: undefined, host: msg.host || host }));
+    return false;
+  }
+  if (msg && msg.type === 'clearFeatureLogs') {
+    clearFeatureLogs().then(() => sendResponse({ ok: true }));
+    return true;
+  }
   if (msg && msg.type === 'agentData' && msg.agent && typeof msg.agent.id === 'string') {
     saveAgent(msg.agent).then(() => sendResponse({ ok: true }));
     return true; // 等写完再 sendResponse

@@ -1068,6 +1068,10 @@ function composerHasPrompt(el, prompt) {
   const have = String(composerText(el) || '').replace(/\s+/g, ' ').trim();
   if (!have) return false;
   if (have.indexOf(want) >= 0) return true;
+  // Rich editors put each line in its own <p>, and textContent joins those
+  // paragraphs with no separator at all. Compare with whitespace removed.
+  const wantTight = want.replace(/\s+/g, '');
+  if (wantTight && have.replace(/\s+/g, '').indexOf(wantTight) >= 0) return true;
   // Quill / ProseMirror collapse newlines. A long review still counts when its
   // opening is in the box and the box isn't a short leftover fragment.
   if (want.length >= 80) {
@@ -1095,6 +1099,19 @@ function pressEnter(el) {
 // something" as success. On a quota product a false success is the worst
 // outcome: the user thinks the prompt went out, or we fire the wrong button.
 let submitted = false;
+// Report how a dispatch / Cross-check fill ended (featureLogs). Outcome only:
+// never the prompt text.
+let fillStartedAt = 0;
+function reportFill(outcome, extra) {
+  try {
+    chrome.runtime.sendMessage(Object.assign({
+      type: 'featureLog',
+      event: 'fill_result',
+      outcome,
+      durationMs: fillStartedAt ? Date.now() - fillStartedAt : undefined,
+    }, extra || {}), () => void chrome.runtime.lastError);
+  } catch (e) {}
+}
 function scheduleSubmit(el, prompt) {
   if (submitted) return;
   // Bound the total sends we can ever cause: one real button click, then — only
@@ -1116,26 +1133,32 @@ function scheduleSubmit(el, prompt) {
     n++;
     // Verify a prior click before doing anything else.
     if (clickedAt) {
-      if (succeeded(lastBtn)) { submitted = true; return; }
+      if (succeeded(lastBtn)) { submitted = true; reportFill(triedEnter ? 'sent_enter' : 'sent_click', { send: true }); return; }
       // Give the click ~1.2s (3 ticks) to take before deciding it was a no-op.
       if (n - clickedAt < 3) { setTimeout(tick, 400); return; }
       // The click did nothing. Try Enter once, then stop — don't keep clicking.
       if (!triedEnter && composerHasPrompt(el, prompt)) { triedEnter = true; pressEnter(el); setTimeout(tick, 800); return; }
       submitted = true; // we tried a click and an Enter; give up rather than spam
+      reportFill('send_no_effect', { send: true });
       return;
     }
     // Refuse to submit a composer that no longer holds our prompt (stale draft
     // or a cleared box) — sending an empty or old message is worse than not
     // sending. Keep waiting in case the fill is still settling.
     if (!composerHasPrompt(el, prompt)) {
-      if (n >= 45) { submitted = true; return; }
+      if (n >= 45) { submitted = true; reportFill('prompt_lost', { send: true }); return; }
       setTimeout(tick, 400); return;
     }
     const btn = findSendButton(el);
     if (btn) { lastBtn = btn; try { btn.click(); } catch (e) {} clickedAt = n; setTimeout(tick, 400); return; }
     // No button yet. A slow/backgrounded tab can take 15s+ to enable it, so keep
     // looking (~18s) before the Enter fallback.
-    if (n >= 45) { if (!triedEnter && composerHasPrompt(el, prompt)) { triedEnter = true; pressEnter(el); } submitted = true; return; }
+    if (n >= 45) {
+      if (!triedEnter && composerHasPrompt(el, prompt)) { triedEnter = true; pressEnter(el); }
+      submitted = true;
+      reportFill('no_send_button', { send: true });
+      return;
+    }
     setTimeout(tick, 400);
   };
   setTimeout(tick, 400);
@@ -1249,6 +1272,7 @@ function onDispatchFill(msg) {
   if (!inTopFrame() || !isDispatchSurface()) return;
   if (!msg || msg.type !== 'dispatchFill' || !msg.prompt) return;
   fillStarted = true;
+  fillStartedAt = Date.now();
   const needBuild = msg.mode === 'build';
   const attachName = msg.attachName || null;
   const attachText = msg.attachText || null;
@@ -1283,7 +1307,11 @@ function onDispatchFill(msg) {
     if (committedAt && n > committedAt + 5) return done(); // fill settled
     if (n > 90) return done();                             // gave up (~36s)
   }, 400);
-  function done() { clearInterval(iv); if (!committedAt) claimDispatchFill(); }
+  function done() {
+    clearInterval(iv);
+    if (!committedAt) { claimDispatchFill(); reportFill('fill_failed', { send: !!msg.send }); }
+    else if (!msg.send) reportFill('filled', { send: false });
+  }
 }
 
 if (inTopFrame()) {

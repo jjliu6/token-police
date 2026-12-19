@@ -294,8 +294,8 @@ if ((els.settings.innerHTML.match(/data-agent="[^"]+" checked/g) || []).length !
 if (!els.settings.innerHTML.includes('data-agent="grok-bot"') || !els.settings.innerHTML.includes('data-agent="gemini"')) {
   setProblems.push('settings should list Grok Bot and Gemini');
 }
-if ((els.settings.innerHTML.match(/data-pref="[^"]+" checked/g) || []).length !== 4) {
-  setProblems.push('notifyLow, showHair, checkUpdates and moveReminder toggles should default to checked');
+if ((els.settings.innerHTML.match(/data-pref="[^"]+" checked/g) || []).length !== 5) {
+  setProblems.push('notifyLow, showHair, checkUpdates, moveReminder and floatBadge toggles should default to checked');
 }
 if (!els.settings.innerHTML.includes('data-pref="autoRefreshInterval"')) {
   setProblems.push('settings should have an auto-check interval select');

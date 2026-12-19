@@ -824,6 +824,20 @@ function isFillableComposer(el) {
   return true;
 }
 
+function pastePlain(el, prompt) {
+  try {
+    if (!el || typeof DataTransfer === 'undefined' || typeof ClipboardEvent === 'undefined') return false;
+    const dt = new DataTransfer();
+    dt.setData('text/plain', prompt);
+    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+    try { Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch (e) {}
+    el.focus();
+    return !!el.dispatchEvent(ev);
+  } catch (e) {
+    return false;
+  }
+}
+
 function fillComposer(prompt) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
@@ -838,12 +852,12 @@ function fillComposer(prompt) {
     try {
       el.focus();
       if (el.isContentEditable) {
-        // The coding surfaces (Codex, Claude Code, Cursor) run rich-text editors
-        // (ProseMirror / Lexical). A raw textContent write bypasses their input
-        // pipeline, so the framework's model stays empty and reconciles the DOM
-        // back to a blank composer — which is why the prompt never appeared and
-        // nothing sent. Route the text through execCommand insertText instead so
-        // the editor records it; fall back to textContent only if that no-ops.
+        // The coding surfaces (Codex, Claude Code, Cursor) and the 2026 ChatGPT
+        // composer run rich-text editors (ProseMirror / Lexical / Quill). A raw
+        // textContent write bypasses their input pipeline, so the model stays
+        // empty, the Send button stays disabled, and nothing is submitted.
+        // insertText goes through the editor; a paste is the fallback when a
+        // newline would otherwise be treated as Enter, or insertText no-ops.
         let ok = false;
         try {
           const sel = window.getSelection && window.getSelection();
@@ -855,11 +869,12 @@ function fillComposer(prompt) {
           }
           ok = !!(document.execCommand && document.execCommand('insertText', false, prompt));
         } catch (e) { ok = false; }
-        if (!ok || !(el.textContent || '').includes(prompt)) {
+        if (!ok || !composerHasPrompt(el, prompt)) pastePlain(el, prompt);
+        if (!composerHasPrompt(el, prompt)) {
           el.textContent = prompt;
           el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
         }
-        return true;
+        return composerHasPrompt(el, prompt);
       }
       if ('value' in el) {
         const proto = Object.getOwnPropertyDescriptor(el.__proto__ || {}, 'value')
@@ -924,7 +939,42 @@ const SEND_LABELLED = 'button[data-testid*="send" i],button[data-testid*="submit
   + 'button[aria-label*="send" i],button[aria-label*="submit" i],'
   + 'button[aria-label*="发送"],button[aria-label*="提交"],'
   + 'button[title*="send" i],button[title*="submit" i],'
-  + 'button[title*="发送"],button[title*="提交"]';
+  + 'button[title*="发送"],button[title*="提交"],'
+  + '[role="button"][aria-label*="send" i],[role="button"][aria-label*="submit" i],'
+  + '[role="button"][aria-label*="发送"],[role="button"][aria-label*="提交"]';
+
+// ChatGPT's 2026 composer send control is data-testid="send-button" and often
+// has no aria-label. Gemini's is button.send-button (aria-label varies by
+// locale: "Send message" / "发送消息"). Label matching alone misses both.
+const SEND_HOOK = 'button[data-testid="send-button"],button[data-testid*="composer-send" i],button.send-button';
+
+function isNamedSendControl(b) {
+  if (!clickableButton(b)) return false;
+  const testid = (b.getAttribute && b.getAttribute('data-testid')) || '';
+  if (/stop|feedback|resend|dictat|voice/i.test(testid)) return false;
+  if (/send-button|composer-send/i.test(testid)) return true;
+  const cls = typeof b.className === 'string' ? b.className : '';
+  if (/(^|\s)send-button(\s|$)/.test(cls)) return true;
+  return false;
+}
+
+function isSendIcon(el) {
+  const tag = (el && el.tagName || '').toUpperCase();
+  if (tag !== 'MAT-ICON' && tag !== 'SVG') return false;
+  const name = ((el.getAttribute && (el.getAttribute('data-mat-icon-name') || el.getAttribute('fonticon') || el.getAttribute('data-icon'))) || '').toLowerCase();
+  return name === 'send' || name === 'send_message';
+}
+
+function buttonAround(el) {
+  let n = el;
+  for (let i = 0; i < 6 && n; i++) {
+    const tag = (n.tagName || '').toUpperCase();
+    const role = ((n.getAttribute && n.getAttribute('role')) || '').toLowerCase();
+    if (tag === 'BUTTON' || role === 'button') return n;
+    n = n.parentElement;
+  }
+  return null;
+}
 
 // A CSS "*=send*" match also catches Resend / Send feedback / Send to phone /
 // Sender — clicking any of those would fire the wrong action (and on a quota
@@ -960,6 +1010,15 @@ function findSendButton(el) {
       if (clickableButton(found[j]) && isSendLabel(sendLabelOf(found[j]))) return found[j];
     }
   }
+  // Tier 1b: a real send control that isn't labelled (ChatGPT send-button,
+  // Gemini .send-button). Still scoped to the composer so a page-level
+  // "send" decoy can't win.
+  for (let i = 0; i < scopes.length; i++) {
+    const found = scopes[i].querySelectorAll ? scopes[i].querySelectorAll(SEND_HOOK) : [];
+    for (let j = 0; j < found.length; j++) {
+      if (isNamedSendControl(found[j])) return found[j];
+    }
+  }
   // Tier 2: still nothing labelled nearby, so trust the composer form's own
   // submit button (scoped, so it's the composer's — not a random page form).
   for (let i = 0; i < scopes.length; i++) {
@@ -976,11 +1035,20 @@ function findSendButton(el) {
     if (!root || !root.querySelectorAll) return;
     const found = root.querySelectorAll(SEND_LABELLED);
     for (let i = 0; i < found.length; i++) hits.push(found[i]);
+    const hooks = root.querySelectorAll(SEND_HOOK);
+    for (let i = 0; i < hooks.length; i++) hits.push(hooks[i]);
+    const icons = root.querySelectorAll('mat-icon[data-mat-icon-name="send"], mat-icon[fonticon="send"], svg[data-icon="send"]');
+    for (let i = 0; i < icons.length; i++) {
+      if (!isSendIcon(icons[i])) continue;
+      const host = buttonAround(icons[i]);
+      if (host) hits.push(host);
+    }
     const all = root.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) { if (all[i].shadowRoot) collect(all[i].shadowRoot); }
   };
   collect(document);
   for (let i = 0; i < hits.length; i++) {
+    if (isNamedSendControl(hits[i])) return hits[i];
     if (clickableButton(hits[i]) && isSendLabel(sendLabelOf(hits[i]))) return hits[i];
   }
   return null;
@@ -995,7 +1063,18 @@ function composerText(el) {
   return el.textContent || '';
 }
 function composerHasPrompt(el, prompt) {
-  return !!prompt && composerText(el).indexOf(prompt) >= 0;
+  const want = String(prompt || '').replace(/\s+/g, ' ').trim();
+  if (!want) return false;
+  const have = String(composerText(el) || '').replace(/\s+/g, ' ').trim();
+  if (!have) return false;
+  if (have.indexOf(want) >= 0) return true;
+  // Quill / ProseMirror collapse newlines. A long review still counts when its
+  // opening is in the box and the box isn't a short leftover fragment.
+  if (want.length >= 80) {
+    const head = want.slice(0, 80);
+    return have.indexOf(head) >= 0 && have.length >= Math.min(want.length * 0.5, 160);
+  }
+  return false;
 }
 
 // Synthetic Enter — a genuine last resort. Most composers ignore it

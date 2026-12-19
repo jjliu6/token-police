@@ -1909,6 +1909,11 @@ function renderCrosscheck() {
   if (!box) return;
   const fold = document.getElementById('crosscheck-fold');
   if (fold) fold.textContent = t('crosscheck');
+  const close = document.getElementById('crosscheck-close');
+  if (close) {
+    close.title = t('floatClose');
+    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
+  }
   const status = document.getElementById('crosscheck-status');
   if (status) status.textContent = crosscheckStatusText();
   const privacy = document.getElementById('crosscheck-privacy');
@@ -2012,9 +2017,13 @@ function renderCrosscheck() {
   const sendLabel = document.getElementById('crosscheck-send-label');
   if (sendLabel) sendLabel.textContent = sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
   const go = document.getElementById('crosscheck-go');
+  const sessionReady = !!(crosscheckSession && crosscheckSession.ok);
   if (go) {
     if (!agent) go.textContent = t('crosscheckGoNeed');
     else go.textContent = t((sendAllowed && crosscheckAutoSend) ? 'crosscheckGoSend' : 'crosscheckGo', { name: agent.name });
+    // A green Send that can't fire looks broken. Keep it inert until there is
+    // a real transcript and the privacy box is checked.
+    go.disabled = !(sessionReady && crosscheckConfirm && agent && canDispatch(agent));
   }
   const note = document.getElementById('crosscheck-note');
   if (note) {
@@ -2028,7 +2037,9 @@ function renderCrosscheck() {
 function runCrosscheck() {
   const note = document.getElementById('crosscheck-note');
   if (!crosscheckSession || !crosscheckSession.ok) {
-    if (note) note.textContent = t('crosscheckNeedSource');
+    // Keep the specific reason (empty / unsupported / still reading). "Open a
+    // supported conversation" is only right when we never found a source tab.
+    if (note) note.textContent = crosscheckStatusText();
     return;
   }
   if (!crosscheckConfirm) {
@@ -2067,6 +2078,10 @@ if (crosscheckToggle && crosscheckToggle.addEventListener) {
 const crosscheckFold = document.getElementById('crosscheck-fold');
 if (crosscheckFold && crosscheckFold.addEventListener) {
   crosscheckFold.addEventListener('click', () => setCrosscheckOpen(false));
+}
+const crosscheckClose = document.getElementById('crosscheck-close');
+if (crosscheckClose && crosscheckClose.addEventListener) {
+  crosscheckClose.addEventListener('click', () => setCrosscheckOpen(false));
 }
 const crosscheckConfirmEl = document.getElementById('crosscheck-confirm');
 if (crosscheckConfirmEl && crosscheckConfirmEl.addEventListener) {
@@ -2241,6 +2256,11 @@ function renderDispatch() {
   });
   const fold = document.getElementById('dispatch-fold');
   if (fold) fold.textContent = t('dispatch');
+  const close = document.getElementById('dispatch-close');
+  if (close) {
+    close.title = t('floatClose');
+    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
+  }
   // Re-entry to the tab board: once a batch is open, this is the only way back
   // to it — clicking a tile jumps to that tab and closes the popup, so on the
   // next open the board is hidden and would otherwise be unreachable.
@@ -2410,6 +2430,10 @@ if (dispatchToggle && dispatchToggle.addEventListener) {
 const dispatchFold = document.getElementById('dispatch-fold');
 if (dispatchFold && dispatchFold.addEventListener) {
   dispatchFold.addEventListener('click', () => setDispatchOpen(false));
+}
+const dispatchClose = document.getElementById('dispatch-close');
+if (dispatchClose && dispatchClose.addEventListener) {
+  dispatchClose.addEventListener('click', () => setDispatchOpen(false));
 }
 const dispatchTabsBtn = document.getElementById('dispatch-tabs');
 if (dispatchTabsBtn && dispatchTabsBtn.addEventListener) {

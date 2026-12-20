@@ -279,6 +279,16 @@ function bootBackground() {
 }
 const ctx = bootBackground();
 
+// Two side panels may start up together. A push acknowledges its exact
+// request, so a late reply cannot consume a newer one in another window.
+vm.runInContext(`{
+  const now = Date.now();
+  panelIntents.set(1, { at: now, id: 'a', intent: 'dispatch' });
+  panelIntents.set(2, { at: now, id: 'b', intent: 'crosscheck' });
+  if (takePanelIntent(1, now, 'old') || takePanelIntent(2, now).id !== 'b'
+    || takePanelIntent(1, now, 'a').id !== 'a' || takePanelIntent(1, now)) throw Error('window intent leaked');
+}`, ctx);
+
 if (typeof onMessage !== 'function') {
   console.error('background.js should register an onMessage listener');
   process.exit(1);

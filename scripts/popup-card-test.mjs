@@ -241,6 +241,7 @@ vm.runInContext(readFileSync(resolve(root, 'activities.js'), 'utf8'), ctx, { fil
 vm.runInContext(readFileSync(resolve(root, 'update.js'), 'utf8'), ctx, { filename: 'update.js' });
 vm.runInContext(readFileSync(resolve(root, 'capture-logs.js'), 'utf8'), ctx, { filename: 'capture-logs.js' });
 vm.runInContext(readFileSync(resolve(root, 'i18n.js'), 'utf8'), ctx, { filename: 'i18n.js' });
+vm.runInContext(readFileSync(resolve(root, 'analytics-normalize.js'), 'utf8'), ctx, { filename: 'analytics-normalize.js' });
 vm.runInContext(readFileSync(resolve(root, 'popup.js'), 'utf8'), ctx, { filename: 'popup.js' });
 
 const problems = [];
@@ -294,8 +295,8 @@ if ((els.settings.innerHTML.match(/data-agent="[^"]+" checked/g) || []).length !
 if (!els.settings.innerHTML.includes('data-agent="grok-bot"') || !els.settings.innerHTML.includes('data-agent="gemini"')) {
   setProblems.push('settings should list Grok Bot and Gemini');
 }
-if ((els.settings.innerHTML.match(/data-pref="[^"]+" checked/g) || []).length !== 4) {
-  setProblems.push('notifyLow, showHair, checkUpdates and moveReminder toggles should default to checked');
+if ((els.settings.innerHTML.match(/data-pref="[^"]+" checked/g) || []).length !== 5) {
+  setProblems.push('notifyLow, showHair, checkUpdates, moveReminder and floatBadge toggles should default to checked');
 }
 if (!els.settings.innerHTML.includes('data-pref="autoRefreshInterval"')) {
   setProblems.push('settings should have an auto-check interval select');
@@ -686,6 +687,11 @@ if (!r3 || r3.getMonth() !== 8 || r3.getDate() !== 6 || r3.getHours() !== 8 || r
 }
 const r4 = ctx.parseReset('Jan 3 at 8:29 AM', new Date('2026-12-30T12:00:00'));
 if (!r4 || r4.getFullYear() !== 2027) newCards.push(`"Jan 3" seen in late December should roll into next year, got ${r4}`);
+for (const [text, hours] of [['in 6d 4h', 148], ['in 5h 0m', 5]]) {
+  if (+ctx.parseReset(text, now0) - +now0 !== hours * 3600000) newCards.push('wrong reset for ' + text);
+}
+if (ctx.parseReset('in unknown', now0) !== null) newCards.push('unknown reset should not imply imminent reset');
+
 const r5 = ctx.parseReset('9月26日 (24 days)', now0);
 if (!r5 || Math.round((r5 - now0) / 86400000) !== 24) newCards.push(`Cursor "(24 days)" format must still work, got ${r5}`);
 if (newCards.length) {
@@ -1648,6 +1654,7 @@ vm.runInContext(readFileSync(resolve(root, 'agents.js'), 'utf8'), reloadCtx, { f
 vm.runInContext(readFileSync(resolve(root, 'activities.js'), 'utf8'), reloadCtx, { filename: 'activities.js' });
 vm.runInContext(readFileSync(resolve(root, 'update.js'), 'utf8'), reloadCtx, { filename: 'update.js' });
 vm.runInContext(readFileSync(resolve(root, 'i18n.js'), 'utf8'), reloadCtx, { filename: 'i18n.js' });
+vm.runInContext(readFileSync(resolve(root, 'analytics-normalize.js'), 'utf8'), reloadCtx, { filename: 'analytics-normalize.js' });
 vm.runInContext(readFileSync(resolve(root, 'popup.js'), 'utf8'), reloadCtx, { filename: 'popup.js' });
 if (reloadCtx.currentLang() !== 'zh') {
   console.error('saved uiLang=zh should reload as Chinese, got', reloadCtx.currentLang());

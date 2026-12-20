@@ -89,12 +89,63 @@ check(findSendButton(composerWith([], [submit])) === submit, 'form submit should
 const resend = btn({ aria: 'Resend' });
 check(findSendButton(composerWith([resend], [])) === null, 'Resend must never be treated as the send button');
 
+// 2026 composers: ChatGPT's send control is data-testid="send-button" with no
+// aria-label; Gemini's is class send-button. Label matching alone misses both,
+// which is why Cross-check / Dispatch "Send" prefilled and never submitted.
+const bareSend = btn({ testid: 'send-button' });
+check(findSendButton(composerWith([bareSend], [])) === bareSend, 'data-testid=send-button must count without an aria-label');
+const geminiSend = btn({});
+geminiSend.className = 'send-button mat-icon-button';
+check(findSendButton(composerWith([geminiSend], [])) === geminiSend, 'Gemini .send-button must count without an aria-label');
+const stop = btn({ testid: 'stop-button', aria: 'Stop streaming' });
+check(findSendButton(composerWith([stop], [])) === null, 'stop button must not be treated as send');
+
+check(composerHasPrompt({ isContentEditable: true, textContent: 'line one\n\nline two' }, 'line one\nline two'), 'whitespace-normalized multiline prompt still matches');
+
 // --- composerHasPrompt: the stale-draft / cleared-box guard ---
 check(composerHasPrompt({ isContentEditable: true, textContent: 'hello world' }, 'hello world'), 'contenteditable holding the prompt is a match');
 check(!composerHasPrompt({ isContentEditable: true, textContent: '' }, 'hello world'), 'emptied contenteditable is not a match');
-check(composerHasPrompt({ value: 'do the thing now' }, 'do the thing'), 'textarea value containing the prompt is a match');
+check(!composerHasPrompt({ value: 'do the thing now' }, 'do the thing'), 'a user-edited draft must not auto-send');
 check(!composerHasPrompt({ value: 'something else' }, 'hello world'), 'unrelated value is not a match');
 check(!composerHasPrompt({ isContentEditable: true, textContent: 'anything' }, ''), 'empty prompt is never a match');
+
+
+// Drive the real retry loop. A fast editor clears itself on click, a slow
+// editor leaves the draft visible. Neither permits a second fill or Enter.
+for (const kind of ['clear', 'slow', 'file', 'edit']) {
+  const calls = [];
+  const timers = new Map();
+  let now = 0, seq = 0;
+  const schedule = (fn, ms, repeat) => {
+    timers.set(++seq, { fn, at: now + ms, repeat });
+    return seq;
+  };
+  const sim = vm.createContext({ ...ctxObj,
+    setInterval: (f, ms) => schedule(f, ms, ms), clearInterval: (id) => timers.delete(id),
+    setTimeout: (f, ms) => schedule(f, ms, 0), clearTimeout: (id) => timers.delete(id),
+    KeyboardEvent: class { constructor(type) { this.type = type; } },
+  });
+  vm.runInContext(parseSrc, sim);
+  vm.runInContext(contentSrc, sim);
+  const box = { value: '', focus() {}, dispatchEvent(e) { calls.push(e.type); } };
+  sim.fillComposer = (prompt) => { calls.push('fill'); box.value = prompt; return box; };
+  sim.findSendButton = () => ({ click() { calls.push('click'); if (kind === 'clear') box.value = ''; } });
+  sim.attachMarkdownFile = () => false;
+  const request = { type: 'dispatchFill', prompt: 'Review', send: true };
+  if (kind === 'file') Object.assign(request, { attachName: 'conversation.md', attachText: 'Example' });
+  sim.onDispatchFill(request);
+  sim.onDispatchFill(request);
+  if (kind === 'edit') schedule(() => { box.value += ' new draft'; }, 600, 0);
+  for (let i = 0; timers.size && i < 100; i++) {
+    const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+    now = timer.at;
+    if (timer.repeat) timer.at += timer.repeat; else timers.delete(id);
+    timer.fn();
+  }
+  const expected = kind === 'file' || kind === 'edit' ? 'fill' : 'fill,click';
+  check(calls.join() === expected, kind + ' unexpected sequence ' + calls.join());
+  if (kind === 'clear') check(box.value === '', 'sent prompt must stay cleared');
+}
 
 if (problems.length) {
   console.error(problems.join('\n'));

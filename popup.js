@@ -28,70 +28,8 @@ const ago = (ts) => {
 
 // 把各家五花八门的"重置时间"文字，统一解析成一个真实的日期
 function parseReset(txt, now) {
-  if (!txt) return null;
-  const t = txt.trim()
-    .replace(/\s+\((?:PT|PST|PDT|ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|UTC|GMT)\)\s*$/i, '')
-    .replace(/\s+(?:PT|PST|PDT|ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|UTC|GMT)\s*$/i, '');
-  let m;
-  // "(31 days)" 这种直接给了天数（Cursor）
-  if ((m = t.match(/\((\d+)\s*days?\)/i))) { const d = new Date(now); d.setDate(d.getDate() + +m[1]); return d; }
-  // "23 hours and 4 minutes left" / "2 days left"（Cursor 的 Grok Bot）
-  if (/\bleft\b/i.test(t)) {
-    const d = new Date(now); let hit = false, mm;
-    if ((mm = t.match(/(\d+)\s*days?/i))) { d.setDate(d.getDate() + +mm[1]); hit = true; }
-    if ((mm = t.match(/(\d+)\s*hours?/i))) { d.setHours(d.getHours() + +mm[1]); hit = true; }
-    if ((mm = t.match(/(\d+)\s*min/i))) { d.setMinutes(d.getMinutes() + +mm[1]); hit = true; }
-    if (hit) return d;
-  }
-  // "in 1 hr 58 min" / "in 2 days"（Claude 会话）
-  if ((m = t.match(/^in\s+(.+)/i))) {
-    const d = new Date(now), s = m[1]; let mm;
-    if ((mm = s.match(/(\d+)\s*day/i))) d.setDate(d.getDate() + +mm[1]);
-    if ((mm = s.match(/(\d+)\s*hr/i))) d.setHours(d.getHours() + +mm[1]);
-    if ((mm = s.match(/(\d+)\s*min/i))) d.setMinutes(d.getMinutes() + +mm[1]);
-    return d;
-  }
-  // 中文 "9月26日"
-  if ((m = t.match(/(\d+)\s*月\s*(\d+)\s*日/))) {
-    const d = new Date(now); d.setMonth(+m[1] - 1, +m[2]); d.setHours(0, 0, 0, 0);
-    if (d < now) d.setFullYear(d.getFullYear() + 1);
-    return d;
-  }
-  // "August 28, 2026 at 2:20 AM"
-  if (/\d{4}/.test(t) && /[A-Za-z]{3,}/.test(t)) {
-    const d = new Date(t.replace(/\s+at\s+/i, ' '));
-    if (!isNaN(d.getTime())) return d;
-  }
-  // "Sep 6 at 8:29 AM"（月 日 + 时间，没有年份 —— Gemini）
-  if ((m = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:\s+at\s+|,?\s+)(\d{1,2}):(\d{2})\s*([AP]M)?$/i))) {
-    // now 可能是时间戳数字，也可能是 Date，先统一成 Date 再取年份
-    const d = new Date(`${m[1]} ${m[2]}, ${new Date(now).getFullYear()} ${m[3]}:${m[4]} ${m[5] || ''}`);
-    if (!isNaN(d.getTime())) {
-      if (d < now - 86400000) d.setFullYear(d.getFullYear() + 1); // 跨年：12月看到 "Jan 3"
-      return d;
-    }
-  }
-  // "Sat 5:00 PM"（星期几 + 时间）
-  if ((m = t.match(/(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[a-z]*\s+(\d{1,2}):(\d{2})\s*([AP]M)?/i))) {
-    const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-    const target = days.indexOf(m[1].toLowerCase().slice(0, 3));
-    let h = +m[2]; const ap = (m[4] || '').toUpperCase();
-    if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
-    const d = new Date(now); d.setHours(h, +m[3], 0, 0);
-    let diff = (target - d.getDay() + 7) % 7;
-    if (diff === 0 && d <= now) diff = 7;
-    d.setDate(d.getDate() + diff);
-    return d;
-  }
-  // "6:20 PM"（只有时间）
-  if ((m = t.match(/^(\d{1,2}):(\d{2})\s*([AP]M)?$/i))) {
-    let h = +m[1]; const ap = (m[3] || '').toUpperCase();
-    if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
-    const d = new Date(now); d.setHours(h, +m[2], 0, 0);
-    if (d <= now) d.setDate(d.getDate() + 1);
-    return d;
-  }
-  return null;
+  const result = analyticsParseReset(txt, +now);
+  return result ? new Date(result.at) : null;
 }
 
 // "reset in X 天 / X 小时"
@@ -1004,9 +942,11 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
   const pct = p0 ? p0.percent_left : null;
   const now = Date.now();
   const stale = staleLevel(a.scraped_at, now);
-  const resetDate = p0 ? parseReset(p0.resets_text, now) : null;
+  // Countdowns refer to the time of observation, not this repaint.
+  const resetDate = p0 && Number.isFinite(p0.resets_at) ? new Date(p0.resets_at)
+    : p0 ? parseReset(p0.resets_text, a.scraped_at || now) : null;
   const resetLabel = untilText(resetDate, now) || (p0 && p0.resets_text && esc(p0.resets_text)) || '';
-  const est = pct != null && stale === 0 ? verdict(hist, resetDate, now) : null;
+  const est = pct != null && stale === 0 ? verdict(hist, resetDate > now ? resetDate : null, now) : null;
   const plan = a.plan ? esc(a.plan) : null;
   const foot = [];
   if (a.tokens && a.tokens.total != null) foot.push(t('tokens', { n: fmtTok(a.tokens.total) }));
@@ -1022,7 +962,7 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
     : breakdownBar(a.breakdown);
 
   let burn = '';
-  if (est) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
+  if (est && est.text !== t('burnCollecting')) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
   const failLine = fail
     ? `<div class="fail">⚠ ${failText(fail, latestAttempt)} ${openLink(id)}${failShotButton(id, fail, failureShot)}</div>`
     : '';
@@ -1072,11 +1012,19 @@ function renderSettings(en, prefs) {
     ['showHair', t('showHair'), t('showHairTip'), true],
     ['checkUpdates', t('checkUpdates'), t('checkUpdatesTip'), true],
     ['moveReminder', t('moveReminder'), t('moveReminderTip'), true],
+    ['floatBadge', t('floatBadge'), t('floatBadgeTip'), true],
   ].map(([k, label, tip, dflt]) => {
     const on = prefs[k] == null ? dflt : prefs[k] !== false;
     return `<label title="${tip}"><input type="checkbox" data-pref="${k}"${on ? ' checked' : ''}>${label}</label>`;
   }).join('');
-  box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}${toggles}`;
+  const options = ['system', 'light', 'dark'].map((v) =>
+    `<option value="${v}"${prefs.uiTheme === v ? ' selected' : ''}>${t('theme_' + v)}</option>`
+  ).join('');
+  box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}
+    <label>${t('theme')}<select data-pref="uiTheme">${options}</select></label>
+    <span class="brk"></span>${toggles}
+    <button type="button" class="btn" data-restore-badge>${t('restoreBadge')}</button>
+    <span class="badge-help">${t('badgeHelp')}</span>`;
 }
 
 // 面板底部的版本行：
@@ -1293,6 +1241,7 @@ function fillLogsView() {
     'logs-close': 'logsClose',
     'logs-json': 'logsJson',
     'logs-csv': 'logsCsv',
+    'logs-feature': 'logsFeature',
     'logs-clear': 'logsClear',
   };
   Object.keys(text).forEach((id) => {
@@ -1381,7 +1330,7 @@ function clearFailShot() {
 }
 
 function render() {
-  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
+  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'uiTheme', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
     const map = res.agents || {};
     const hist = res.history || [];
     const en = res.enabledAgents || {};
@@ -1413,7 +1362,7 @@ function render() {
           : false;
         return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
       }).join('');
-    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, checkUpdates: res.checkUpdates });
+    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, uiTheme: res.uiTheme, checkUpdates: res.checkUpdates });
     const pct = avgPct(map, shown);
     const boost = clampHairBoost(pct, res.hairBoostPct);
     if (pct != null && (res.hairBoostPct || 0) !== boost) {
@@ -1458,7 +1407,7 @@ function render() {
     }
     if (freshnessTimer != null) clearTimeout(freshnessTimer);
     freshnessTimer = setTimeout(render, 60000);
-    quotaMap = map;
+    quotaMap = Object.fromEntries(shown.map((id) => [id, map[id]]));
     renderDispatch();
     renderCrosscheck();
   });
@@ -1487,6 +1436,11 @@ if (gearBtn) {
 }
 const settingsBox = document.getElementById('settings');
 if (settingsBox) {
+  settingsBox.addEventListener('click', (e) => {
+    if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-restore-badge')) {
+      chrome.storage.local.set({ floatBadge: true, floatPos: null });
+    }
+  });
   settingsBox.addEventListener('change', (e) => {
     const el = e.target;
     if (!el || !el.dataset) return;
@@ -1501,12 +1455,16 @@ if (settingsBox) {
       return;
     }
     const pref = el.dataset.pref;
+    if (pref === 'uiTheme') {
+      chrome.storage.local.set({ uiTheme: el.value });
+      return;
+    }
     if (pref === 'autoRefreshInterval') {
       const mins = resolveAutoRefreshMinutes({ autoRefreshInterval: Number(el.value) });
       chrome.storage.local.set({ autoRefreshInterval: mins, autoRefresh: mins !== 0 });
       return;
     }
-    if (pref === 'notifyLow' || pref === 'showHair' || pref === 'moveReminder' || pref === 'checkUpdates') {
+    if (pref === 'notifyLow' || pref === 'showHair' || pref === 'moveReminder' || pref === 'floatBadge' || pref === 'checkUpdates') {
       chrome.storage.local.set({ [pref]: checked });
     }
   });
@@ -1561,25 +1519,6 @@ const shareBtn = document.getElementById('share');
 if (shareBtn && shareBtn.addEventListener) {
   shareBtn.addEventListener('click', openShare);
 }
-// Analytics lives in its own tab (analytics.html): the side panel stays a quick
-// glance. Clicking again brings the existing tab forward instead of piling up
-// copies. Opening it never scrapes anything — it only reads local history.
-function openAnalytics() {
-  const url = chrome.runtime && chrome.runtime.getURL ? chrome.runtime.getURL('analytics.html') : 'analytics.html';
-  const create = () => chrome.tabs.create({ url });
-  if (!chrome.tabs.query) { create(); return; }
-  chrome.tabs.query({ url: url + '*' }, (tabs) => {
-    void chrome.runtime.lastError;
-    const tab = tabs && tabs[0];
-    if (!tab || tab.id == null) { create(); return; }
-    chrome.tabs.update(tab.id, { active: true }, () => {
-      void chrome.runtime.lastError;
-      if (tab.windowId != null && chrome.windows && chrome.windows.update) {
-        chrome.windows.update(tab.windowId, { focused: true }, () => void chrome.runtime.lastError);
-      }
-    });
-  });
-}
 const analyticsBtn = document.getElementById('analytics-open');
 if (analyticsBtn && analyticsBtn.addEventListener) analyticsBtn.addEventListener('click', openAnalytics);
 // "More" holds what is needed now and then: diagnostic logs and sharing.
@@ -1619,6 +1558,22 @@ if (logsView && logsView.addEventListener) {
     fillLogsView();
   });
 }
+function downloadFeatureLogs() {
+  chrome.storage.local.get(['featureLogs'], (res) => {
+    const data = featureLogsJson(pruneFeatureLogs((res && res.featureLogs) || []));
+    const blob = new Blob([data], { type: 'application/json;charset=utf-8' });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = 'token-police-feature-log.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(href);
+  });
+}
+const logsFeature = document.getElementById('logs-feature');
+if (logsFeature && logsFeature.addEventListener) logsFeature.addEventListener('click', downloadFeatureLogs);
 const logsJson = document.getElementById('logs-json');
 if (logsJson && logsJson.addEventListener) logsJson.addEventListener('click', () => downloadLogs('json'));
 const logsCsv = document.getElementById('logs-csv');
@@ -1712,12 +1667,20 @@ function crosscheckFloatOpen() {
   return !!(el && !el.hidden);
 }
 
+const toolShade = document.getElementById('tool-shade');
+if (toolShade) toolShade.addEventListener('click', () => {
+  setCrosscheckOpen(false);
+  setDispatchOpen(false);
+});
+
 function setCrosscheckOpen(on) {
   const el = document.getElementById('crosscheck-float');
   if (!el) return;
   if (on) setDispatchOpen(false);
   el.hidden = !on;
+  if (toolShade) toolShade.hidden = !crosscheckFloatOpen() && !dispatchFloatOpen();
   const btn = document.getElementById('crosscheck-toggle');
+  if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(on));
   if (btn) btn.title = on ? t('crosscheckFold') : t('crosscheckOpen');
   if (on) {
     crosscheckConfirm = false;
@@ -1780,6 +1743,13 @@ function downloadConversationMd(name, text) {
 }
 
 function findCrosscheckTab(cb) {
+  // Use the panel's own Chrome window even if the user just changed focus.
+  if (chrome.tabs && chrome.tabs.query) {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      cb(chrome.runtime.lastError || !tabs ? null : tabs[0] || null);
+    });
+    return;
+  }
   if (!chrome.windows || !chrome.windows.getLastFocused) { cb(null); return; }
   chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }, (win) => {
     if (chrome.runtime.lastError || !win || !Array.isArray(win.tabs)) { cb(null); return; }
@@ -1916,10 +1886,7 @@ function activeCrosscheckAgent() {
     const rec = (typeof pickCrosscheckReviewer === 'function')
       ? pickCrosscheckReviewer(quotaMap, opts)
       : null;
-    if (rec) return rec;
-    return (typeof firstCrosscheckReviewer === 'function')
-      ? firstCrosscheckReviewer(opts.kind, opts.skipId)
-      : null;
+    return rec;
   }
   const stored = dispatchById(crosscheckReviewer);
   if (stored && canDispatch(stored) && agentKind(stored) === opts.kind && stored.id !== opts.skipId) {
@@ -1954,6 +1921,11 @@ function renderCrosscheck() {
   if (!box) return;
   const fold = document.getElementById('crosscheck-fold');
   if (fold) fold.textContent = t('crosscheck');
+  const close = document.getElementById('crosscheck-close');
+  if (close) {
+    close.title = t('floatClose');
+    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
+  }
   const status = document.getElementById('crosscheck-status');
   if (status) status.textContent = crosscheckStatusText();
   const privacy = document.getElementById('crosscheck-privacy');
@@ -2046,7 +2018,11 @@ function renderCrosscheck() {
       </button>`;
     }).join('');
   }
-  const sendAllowed = !!(agent && canAutoSend(agent));
+  const payload = (crosscheckSession && crosscheckSession.ok && typeof reviewPayload === 'function')
+    ? reviewPayload(crosscheckSession, crosscheckPromptStoredFor(kind))
+    : null;
+  const fileOnly = !!(payload && payload.useFile);
+  const sendAllowed = !!(agent && canAutoSend(agent) && !fileOnly);
   const sendTog = document.getElementById('crosscheck-send');
   if (sendTog) {
     sendTog.disabled = !sendAllowed;
@@ -2055,17 +2031,18 @@ function renderCrosscheck() {
     if (wrap) wrap.classList.toggle('dim', !sendAllowed);
   }
   const sendLabel = document.getElementById('crosscheck-send-label');
-  if (sendLabel) sendLabel.textContent = sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
+  if (sendLabel) sendLabel.textContent = fileOnly ? t('fileManual') : sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
   const go = document.getElementById('crosscheck-go');
+  const sessionReady = !!(crosscheckSession && crosscheckSession.ok);
   if (go) {
     if (!agent) go.textContent = t('crosscheckGoNeed');
     else go.textContent = t((sendAllowed && crosscheckAutoSend) ? 'crosscheckGoSend' : 'crosscheckGo', { name: agent.name });
+    // A green Send that can't fire looks broken. Keep it inert until there is
+    // a real transcript and the privacy box is checked.
+    go.disabled = !(sessionReady && crosscheckConfirm && agent && canDispatch(agent));
   }
   const note = document.getElementById('crosscheck-note');
   if (note) {
-    const payload = (crosscheckSession && crosscheckSession.ok && typeof reviewPayload === 'function')
-      ? reviewPayload(crosscheckSession, crosscheckPromptStoredFor(kind))
-      : null;
     note.textContent = (payload && payload.useFile) ? t('crosscheckLong') : t('crosscheckHint');
   }
 }
@@ -2073,7 +2050,9 @@ function renderCrosscheck() {
 function runCrosscheck() {
   const note = document.getElementById('crosscheck-note');
   if (!crosscheckSession || !crosscheckSession.ok) {
-    if (note) note.textContent = t('crosscheckNeedSource');
+    // Keep the specific reason (empty / unsupported / still reading). "Open a
+    // supported conversation" is only right when we never found a source tab.
+    if (note) note.textContent = crosscheckStatusText();
     return;
   }
   if (!crosscheckConfirm) {
@@ -2092,6 +2071,19 @@ function runCrosscheck() {
   const payload = reviewPayload(crosscheckSession, crosscheckPromptStoredFor(crosscheckKind()));
   if (payload.useFile) downloadConversationMd(payload.attachName, payload.attachText);
   const job = makeReviewJob(agent, payload, crosscheckSession, crosscheckAutoSend);
+  if (typeof logFeature === 'function') {
+    logFeature('crosscheck_send', {
+      reviewer: agent.id,
+      source: crosscheckSession.sourceAgent || '',
+      sourceKind: crosscheckSession.sourceKind || '',
+      pickMode: crosscheckPickMode,
+      autoSend: !!job.send,
+      messages: (crosscheckSession.conversation || []).length,
+      chars: payload.chars,
+      useFile: !!payload.useFile,
+      leftover: leftoverOf(agent, quotaMap),
+    });
+  }
   chrome.runtime.sendMessage({ type: 'reviewOpen', job, windowId: crosscheckSourceWindowId }, (opened) => {
     if (chrome.runtime.lastError) {
       if (note) note.textContent = t('crosscheckError');
@@ -2113,10 +2105,17 @@ const crosscheckFold = document.getElementById('crosscheck-fold');
 if (crosscheckFold && crosscheckFold.addEventListener) {
   crosscheckFold.addEventListener('click', () => setCrosscheckOpen(false));
 }
+const crosscheckClose = document.getElementById('crosscheck-close');
+if (crosscheckClose && crosscheckClose.addEventListener) {
+  crosscheckClose.addEventListener('click', () => setCrosscheckOpen(false));
+}
 const crosscheckConfirmEl = document.getElementById('crosscheck-confirm');
 if (crosscheckConfirmEl && crosscheckConfirmEl.addEventListener) {
   crosscheckConfirmEl.addEventListener('change', () => {
     crosscheckConfirm = !!crosscheckConfirmEl.checked;
+    // Send's enabled state is computed in renderCrosscheck; without a repaint
+    // the button stays grey after the box is ticked.
+    renderCrosscheck();
   });
 }
 const crosscheckPromptEl = document.getElementById('crosscheck-prompt');
@@ -2124,6 +2123,7 @@ if (crosscheckPromptEl && crosscheckPromptEl.addEventListener) {
   crosscheckPromptEl.addEventListener('input', () => {
     setCrosscheckPromptStored(crosscheckKind(), crosscheckPromptEl.value);
     persistCrosscheck();
+    renderCrosscheck();
   });
 }
 const crosscheckReset = document.getElementById('crosscheck-reset');
@@ -2203,7 +2203,9 @@ function setDispatchOpen(on) {
   if (!el) return;
   if (on) setCrosscheckOpen(false);
   el.hidden = !on;
+  if (toolShade) toolShade.hidden = !crosscheckFloatOpen() && !dispatchFloatOpen();
   const btn = document.getElementById('dispatch-toggle');
+  if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(on));
   if (btn) btn.title = on ? t('dispatchFold') : t('dispatchOpen');
   if (on) renderDispatch();
 }
@@ -2286,6 +2288,11 @@ function renderDispatch() {
   });
   const fold = document.getElementById('dispatch-fold');
   if (fold) fold.textContent = t('dispatch');
+  const close = document.getElementById('dispatch-close');
+  if (close) {
+    close.title = t('floatClose');
+    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
+  }
   // Re-entry to the tab board: once a batch is open, this is the only way back
   // to it — clicking a tile jumps to that tab and closes the popup, so on the
   // next open the board is hidden and would otherwise be unreachable.
@@ -2327,7 +2334,7 @@ function renderDispatch() {
         <span class="ord">${idx >= 0 ? idx + 1 : ''}</span>
         <span class="dot" style="background:${a.color}"></span>
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</span>
-        <span style="color:var(--muted);font-variant-numeric:tabular-nums">${left == null ? '—' : left}</span>
+        <span style="color:var(--muted);font-variant-numeric:tabular-nums">${left == null ? '—' : Math.round(left) + '%'}</span>
       </button>`;
     }).join('');
   }
@@ -2410,6 +2417,16 @@ function fireDispatch(agents, auto) {
     dispatchRepos = [dispatchRepo].concat(dispatchRepos.filter((r) => r !== dispatchRepo)).slice(0, 6);
   }
   const jobs = agents.map((a) => makeDispatchJob(a, prompt, dispatchRepo, auto, dispatchAutoSend));
+  if (typeof logFeature === 'function') {
+    logFeature('dispatch_send', {
+      kind: dispatchKind,
+      targets: agents.map((a) => a.id),
+      count: agents.length,
+      autoSend: jobs.some((j) => j.send),
+      promptChars: prompt.length,
+      action: auto ? 'auto' : 'manual',
+    });
+  }
   persistDispatch();
   chrome.runtime.sendMessage({ type: 'dispatchOpen', jobs, tile: dispatchTile, screen: screenArea() }, (opened) => {
     void chrome.runtime.lastError;
@@ -2455,6 +2472,10 @@ if (dispatchToggle && dispatchToggle.addEventListener) {
 const dispatchFold = document.getElementById('dispatch-fold');
 if (dispatchFold && dispatchFold.addEventListener) {
   dispatchFold.addEventListener('click', () => setDispatchOpen(false));
+}
+const dispatchClose = document.getElementById('dispatch-close');
+if (dispatchClose && dispatchClose.addEventListener) {
+  dispatchClose.addEventListener('click', () => setDispatchOpen(false));
 }
 const dispatchTabsBtn = document.getElementById('dispatch-tabs');
 if (dispatchTabsBtn && dispatchTabsBtn.addEventListener) {
@@ -2617,6 +2638,32 @@ if (chrome.storage && chrome.storage.local && chrome.storage.local.get) {
     renderCrosscheck();
   });
 }
+
+// The page badge (float.js) or Alt+Shift+K opened this panel and wants
+// Cross-check or Dispatch unfolded. Collect it on load, and listen in case the
+// panel was already open. ids dedupe the two paths.
+let lastPanelIntentId = null;
+function applyPanelIntent(it) {
+  if (!it || !it.intent || it.id === lastPanelIntentId) return;
+  lastPanelIntentId = it.id;
+  if (it.intent === 'crosscheck') setCrosscheckOpen(true);
+  else if (it.intent === 'dispatch') setDispatchOpen(true);
+}
+function collectPanelIntent(msg) {
+  if (!chrome.windows || !chrome.windows.getCurrent) return;
+  chrome.windows.getCurrent((w) => {
+    if (chrome.runtime.lastError || !w || (msg && w.id !== msg.windowId)) return;
+    chrome.runtime.sendMessage({ type: 'takePanelIntent', windowId: w.id, id: msg && msg.id }, (it) => {
+      if (!chrome.runtime.lastError) applyPanelIntent(it);
+    });
+  });
+}
+if (chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === 'panelIntent') collectPanelIntent(msg);
+  });
+}
+if (chrome.runtime && chrome.runtime.sendMessage) collectPanelIntent(null);
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes && changes.uiLang) applyStoredLang(changes.uiLang.newValue);

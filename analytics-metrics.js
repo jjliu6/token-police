@@ -355,8 +355,16 @@ function analyticsSummarize(analysis, range, now, cfgOverride) {
     const r = runs[i];
     if (r.t0 > to) break;
     if (r.t1 < from) continue;
-    const d = dayOf(r.t0);
-    if (d) d.samples += r.n;
+    // Runs are compressed by UTC day and may span local midnight.
+    if (clock.day(r.t0) === clock.day(r.t1)) {
+      const d = dayOf(r.t0);
+      if (d) d.samples += r.n;
+    } else {
+      for (const t of taRunTimes(r)) {
+        const d = dayOf(t);
+        if (d) d.samples++;
+      }
+    }
   }
 
   // Cycles touching the range.

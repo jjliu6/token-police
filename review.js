@@ -189,7 +189,7 @@ function reviewPayload(session, instruction) {
 function pickCrosscheckReviewer(map, opts) {
   const kind = (opts && opts.kind) || 'chat';
   const skipId = opts && opts.skipId;
-  const pool = crosscheckReviewerPool(kind, skipId).filter((a) => a.quotaId && leftoverOf(a, map) != null);
+  const pool = crosscheckReviewerPool(kind, skipId).filter((a) => a.quotaId && leftoverOf(a, map) > 0);
   if (!pool.length) return null;
   return pool.reduce((best, a) => (leftoverOf(a, map) > leftoverOf(best, map) ? a : best));
 }
@@ -210,6 +210,9 @@ function makeReviewJob(agent, payload, session, send) {
   const repo = (agent && agent.kind === 'code') ? (meta.repository || '') : '';
   const job = makeDispatchJob(agent, text, repo, false, !!send);
   if (payload && payload.attachName && payload.attachText) {
+    // An input change is not an upload acknowledgement. Let the user
+    // check the attachment in the destination before submitting.
+    job.send = false;
     job.attachName = payload.attachName;
     job.attachText = payload.attachText;
   }

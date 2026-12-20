@@ -125,10 +125,15 @@ function canAutoSend(agent) {
 function leftoverOf(agent, map) {
   const id = agent && (agent.quotaId || agent.id);
   const row = map && id && map[id];
+  return quotaRemaining(row);
+}
+
+// Shared by the floating badge, Cross-check and Dispatch.
+function quotaRemaining(row) {
   const limits = row && Array.isArray(row.limits) ? row.limits : [];
   let left = null;
   limits.forEach((l) => {
-    if (!l || l.pool === 'alt' || typeof l.percent_left !== 'number') return;
+    if (!l || l.pool === 'alt' || !Number.isFinite(l.percent_left) || l.percent_left < 0 || l.percent_left > 100) return;
     if (left == null || l.percent_left < left) left = l.percent_left;
   });
   return left;
@@ -301,4 +306,24 @@ function mergeDispatchJobs(existing, fresh) {
   const seen = new Set(list.map((j) => j && j.tabId));
   const prior = (Array.isArray(existing) ? existing : []).filter((j) => j && !seen.has(j.tabId));
   return list.concat(prior);
+}
+
+// The side panel and the badge's worker message open the same local dashboard.
+// Demo tabs are deliberately left alone.
+function openAnalytics(done) {
+  const finish = (ok) => { if (typeof done === 'function') done(ok); };
+  const url = chrome.runtime && chrome.runtime.getURL ? chrome.runtime.getURL('analytics.html') : 'analytics.html';
+  const create = () => chrome.tabs.create({ url }, () => finish(!chrome.runtime.lastError));
+  if (!chrome.tabs.query) { create(); return; }
+  chrome.tabs.query({ url: url + '*' }, (tabs) => {
+    if (chrome.runtime.lastError) { finish(false); return; }
+    const tab = (tabs || []).find((item) => !item.url || item.url.split('#')[0] === url);
+    if (!tab || tab.id == null) { create(); return; }
+    chrome.tabs.update(tab.id, { active: true }, () => {
+      if (chrome.runtime.lastError) { create(); return; }
+      if (tab.windowId != null && chrome.windows && chrome.windows.update) {
+        chrome.windows.update(tab.windowId, { focused: true }, () => finish(!chrome.runtime.lastError));
+      } else finish(true);
+    });
+  });
 }

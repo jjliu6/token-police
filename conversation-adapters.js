@@ -186,7 +186,7 @@ function inComposer(el) {
 }
 
 function chatGptMessageBody(el) {
-  const body = qs(el, '.markdown, .whitespace-pre-wrap, [class*="markdown"], [class*="whitespace-pre-wrap"]');
+  const body = qs(el, '[data-user-message-bubble], [data-markdown-text-style="assistant-message"], .markdown, .whitespace-pre-wrap, [class*="markdown"], [class*="whitespace-pre-wrap"]');
   return nodeText(body || el);
 }
 
@@ -228,12 +228,51 @@ function collectAttachments(el) {
 }
 
 function chatGptTurnNodes(doc) {
-  const articles = qsa(doc, 'article[data-testid^="conversation-turn-"], article[data-turn]');
-  if (articles.length) return articles.filter((el) => !inChatGptComposer(el));
+  // Chat / Work layout (2026) dropped conversation-turn articles and
+  // data-message-author-role. Turns are [data-content-search-unit-key]
+  // (…:user / …:assistant) or [data-turn-key]. Keep the old articles as a
+  // fallback so already-open legacy sessions still extract.
+  const units = outermost(qsa(doc, '[data-content-search-unit-key], [data-chatgpt-search-unit-key]')
+    .filter((el) => unitRole(el) && !inChatGptComposer(el)));
+  if (units.length) return units;
+  const articles = outermost(qsa(doc, 'article[data-testid^="conversation-turn-"], article[data-turn]')
+    .filter((el) => !inChatGptComposer(el)));
+  if (articles.length) return articles;
+  const keyed = outermost(qsa(doc, '[data-turn-key]').filter((el) => !inChatGptComposer(el)));
+  if (keyed.length) return keyed;
+  const bubbles = outermost(qsa(doc, '[data-user-message-bubble], [data-markdown-text-style="assistant-message"]')
+    .filter((el) => !inChatGptComposer(el)));
+  if (bubbles.length) return bubbles;
   return qsa(doc, '[data-message-author-role]').filter((el) => !inChatGptComposer(el));
 }
 
+function outermost(list) {
+  return list.filter((el) => !list.some((other) => other !== el && isAncestor(other, el)));
+}
+
+function roleFromSuffix(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/(^|[:._-])user$/.test(s) || s === 'human') return 'user';
+  if (/(^|[:._-])assistant$/.test(s)) return 'assistant';
+  return '';
+}
+
+function unitRole(el) {
+  if (!el || !el.getAttribute) return '';
+  const keys = ['data-content-search-unit-key', 'data-chatgpt-search-unit-key'];
+  for (let i = 0; i < keys.length; i++) {
+    const role = roleFromSuffix(el.getAttribute(keys[i]));
+    if (role) return role;
+  }
+  return '';
+}
+
 function roleFromTurn(el) {
+  const fromUnit = unitRole(el);
+  if (fromUnit) return fromUnit;
+  if (el && el.getAttribute && el.getAttribute('data-user-message-bubble') != null) return 'user';
+  if (el && el.getAttribute && el.getAttribute('data-markdown-text-style') === 'assistant-message') return 'assistant';
   const self = (el.getAttribute && el.getAttribute('data-message-author-role')) || '';
   const fromSelf = normalizeMessageRole(self);
   if (fromSelf) return fromSelf;
@@ -242,9 +281,18 @@ function roleFromTurn(el) {
     const r = normalizeMessageRole(nested[i].getAttribute && nested[i].getAttribute('data-message-author-role'));
     if (r) return r;
   }
-  const turn = (el.getAttribute && (el.getAttribute('data-turn') || el.getAttribute('data-testid'))) || '';
+  const turn = (el.getAttribute && (
+    el.getAttribute('data-turn')
+    || el.getAttribute('data-turn-key')
+    || el.getAttribute('data-conversation-role')
+    || el.getAttribute('data-testid')
+  )) || '';
+  const fromTurn = roleFromSuffix(turn) || normalizeMessageRole(turn);
+  if (fromTurn) return fromTurn;
   if (/user/i.test(turn)) return 'user';
   if (/assistant|agent/i.test(turn)) return 'assistant';
+  if (qsa(el, '[data-user-message-bubble]').length && !qsa(el, '[data-markdown-text-style="assistant-message"]').length) return 'user';
+  if (qsa(el, '[data-markdown-text-style="assistant-message"]').length) return 'assistant';
   return '';
 }
 

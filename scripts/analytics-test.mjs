@@ -1078,4 +1078,14 @@ section = 'migration';
 }
 done('Second-round cases 24–42 (43 is case 19 plus the pause/resume notes checked in 40–42): check-interval tolerance, heat-map certainty, reset boundaries, lower bounds, hidden gaps, recording start, lossless times, retention, a year of data, definitions, self-describing export, old records');
 
+section = 'local midnight';
+{
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-19 23:50', 80], ['2026-12-20 00:10', 80], ['2026-12-20 00:30', 70]]);
+  const a = await analyse(store, 'codex', 'weekly', '2026-12-20 00:45');
+  eq('equal readings keep their own day', a.summary.daily.slice(-2).map((d) => d.samples), [1, 2]);
+  eq('the decrease belongs to today', a.summary.daily.slice(-2).map((d) => d.confirmed), [0, 10]);
+}
+done('Local samples across midnight in one compressed UTC run');
+
 console.log('\nAnalytics test passed.');

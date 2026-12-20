@@ -141,7 +141,7 @@ function logo(id, c) {
   if (id === 'grok-bot') return `<svg width="20" height="20" fill="none" stroke="${c}" stroke-width="1.6" stroke-linecap="round"><rect x="3.5" y="6" width="13" height="10" rx="3"/><line x1="10" y1="3" x2="10" y2="6"/><circle cx="7.5" cy="11" r="1.1" fill="${c}" stroke="none"/><circle cx="12.5" cy="11" r="1.1" fill="${c}" stroke="none"/></svg>`;
   // 四角星
   if (id === 'gemini') return `<svg width="20" height="20" fill="${c}"><path d="M10 2 C10 6.4 13.6 10 18 10 C13.6 10 10 13.6 10 18 C10 13.6 6.4 10 2 10 C6.4 10 10 6.4 10 2 Z"/></svg>`;
-  return `<span style="width:10px;height:10px;border-radius:3px;background:${c};display:inline-block"></span>`;
+  return `<span style="width:10px;height:10px;border-radius:50%;background:${c};display:inline-block"></span>`;
 }
 
 const BD_COLOR = {
@@ -994,7 +994,7 @@ function failShotButton(id, fail, failureShot) {
 function card(id, a, hist, fail, latestAttempt, failureShot) {
   const meta = META[id];
   if (!a) {
-    return `<div class="card">
+    return `<div class="card${fail ? ' fail-card' : ' empty-card'}">
       <div class="chead"><div class="name">${logo(id, meta.color)}${meta.name}</div></div>
       <div class="empty">${t('empty')} ${openLink(id)}</div>
       ${fail ? `<div class="fail">⚠ ${failText(fail, latestAttempt)}${failShotButton(id, fail, failureShot)}</div>` : ''}
@@ -1034,7 +1034,7 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
     ? `<div class="attempt">${t('lastAttempt', { time: ago(latestAttempt.attempted_at) })}</div>`
     : '';
 
-  return `<div class="card${stale ? ' stale' : ''}">
+  return `<div class="card${stale ? ' stale' : ''}${fail ? ' fail-card' : ''}">
     <div class="chead">
       <div class="name">${logo(id, meta.color)}${a.name ? esc(a.name) : meta.name}</div>
       ${plan ? `<span class="plan">${plan}</span>` : ''}

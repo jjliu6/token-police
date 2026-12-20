@@ -37,6 +37,10 @@ check(rows.find((r) => r.best).id === 'gemini', 'the highest remaining quota is 
 check(rows.find((r) => r.id === 'gemini').pct === 72, 'percentages are rounded');
 check(F.quotaRows({}, {}).length === 0, 'no data -> no rows');
 check(F.quotaRows({ gemini: agents.gemini }, {})[0].best === false, 'a single row is not flagged as "most"');
+check(F.ringColor(null) === '#8e98a8', 'unknown remaining uses muted gray');
+check(F.ringColor(12) === '#f07a7a', 'low remaining uses the bad color');
+check(F.ringColor(32) === '#e7b85a', 'mid remaining uses the warn color');
+check(F.ringColor(72) === '#45d6a4', 'healthy remaining uses mint, not warning orange');
 
 const p = F.clampPos({ right: -50, bottom: 99999 }, 1280, 800);
 check(p.right === 8 && p.bottom === 800 - 52 - 8, 'position is clamped inside the viewport');

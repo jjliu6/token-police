@@ -28,7 +28,7 @@ for (const f of ['i18n.js', 'parse.js', 'agents.js', 'conversation-adapters.js',
   vm.runInContext(readFileSync(`${root}/${f}`, 'utf8'), ctx, { filename: f });
 }
 vm.runInContext(`
-  crosscheckSession = { ok: true, conversation: [{ role: 'user', text: 'hi' }], sourceAgent: 'chatgpt', sourceKind: 'chat' };
+  crosscheckSession = { ok: true, conversation: [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'Hello' }], sourceAgent: 'chatgpt', sourceKind: 'chat' };
   activeCrosscheckAgent = () => ({ id: 'gemini', name: 'Gemini', kind: 'chat' });
   canDispatch = () => true;
   crosscheckConfirm = false;
@@ -42,3 +42,13 @@ if (before !== true || after !== false) {
   process.exit(1);
 }
 console.log('ok  Cross-check Send enables as soon as the privacy box is ticked');
+
+for (const turns of [
+  [{ role: 'user', text: 'first' }],
+  [{ role: 'user', text: 'first' }, { role: 'assistant', text: 'reply' }, { role: 'user', text: 'second' }, { role: 'assistant', text: '  ' }],
+]) {
+  ctx.turns = turns;
+  vm.runInContext('crosscheckSession.conversation = turns; crosscheckConfirm = true; renderCrosscheck()', ctx);
+  if (!go.disabled || !box.disabled) throw Error('A missing latest reply must block review');
+}
+console.log('ok  Cross-check requires a reply to the latest question');

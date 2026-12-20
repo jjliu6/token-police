@@ -1023,7 +1023,6 @@ function renderSettings(en, prefs) {
   box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}
     <label>${t('theme')}<select data-pref="uiTheme">${options}</select></label>
     <span class="brk"></span>${toggles}
-    <button type="button" class="btn" data-restore-badge>${t('restoreBadge')}</button>
     <span class="badge-help">${t('badgeHelp')}</span>`;
 }
 
@@ -1362,6 +1361,7 @@ function render() {
           : false;
         return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
       }).join('');
+    renderBadgeControl(res.floatBadge !== false);
     renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, uiTheme: res.uiTheme, checkUpdates: res.checkUpdates });
     const pct = avgPct(map, shown);
     const boost = clampHairBoost(pct, res.hairBoostPct);
@@ -1427,6 +1427,59 @@ function startRefresh() {
 }
 
 document.getElementById('refresh').addEventListener('click', startRefresh);
+const badgeSwitch = document.getElementById('badge-toggle');
+const badgeReset = document.getElementById('badge-reset');
+const badgeReload = document.getElementById('badge-reload');
+let missingBadgeTab = null;
+let badgeCheck = 0;
+function probeBadge() {
+  if (!badgeSwitch || !badgeReload || !chrome.tabs || !chrome.tabs.query || !chrome.tabs.sendMessage) return;
+  const token = ++badgeCheck;
+  missingBadgeTab = null;
+  badgeReload.hidden = true;
+  if (badgeSwitch.getAttribute('aria-checked') === 'false') return;
+  chrome.tabs.query({ currentWindow: true, active: true }, (tabs) => {
+    const tab = tabs && tabs[0];
+    if (chrome.runtime.lastError || token !== badgeCheck || !tab || !/^https:\/\/(chatgpt\.com|claude\.ai|grok\.com|gemini\.google\.com|cursor\.com)\//i.test(tab.url) || /cawrefresh/.test(tab.url)) return;
+    chrome.tabs.sendMessage(tab.id, { type: 'badgeProbe' }, { frameId: 0 }, (reply) => {
+      const error = chrome.runtime.lastError;
+      if (token !== badgeCheck || (!error && reply && reply.alive)) return;
+      missingBadgeTab = { id: tab.id, url: tab.url };
+      badgeReload.hidden = false;
+    });
+  });
+}
+function renderBadgeControl(on) {
+  if (!badgeSwitch || !badgeReset || !badgeReload) return;
+  const changed = badgeSwitch.dataset.ready !== '1' || badgeSwitch.getAttribute('aria-checked') !== String(on);
+  badgeSwitch.dataset.ready = '1';
+  badgeSwitch.setAttribute('aria-checked', String(on));
+  document.getElementById('badge-name').textContent = t('floatBadge');
+  badgeReset.textContent = t('restoreBadge');
+  badgeReload.textContent = t('reloadBadge');
+  badgeReload.title = t('badgeHelp');
+  if (changed) probeBadge();
+}
+if (badgeSwitch && badgeReset && badgeReload) {
+  badgeSwitch.addEventListener('click', () => {
+    chrome.storage.local.set({ floatBadge: badgeSwitch.getAttribute('aria-checked') !== 'true' });
+  });
+  badgeReset.addEventListener('click', () => {
+    chrome.storage.local.set({ floatBadge: true, floatPos: null }, probeBadge);
+  });
+  badgeReload.addEventListener('click', () => {
+    const target = missingBadgeTab;
+    if (!target) return;
+    chrome.tabs.query({ currentWindow: true, active: true }, ([tab]) => {
+      if (tab && tab.id === target.id && tab.url === target.url) chrome.tabs.reload(tab.id);
+      else probeBadge();
+    });
+  });
+  if (chrome.tabs && chrome.tabs.onActivated) chrome.tabs.onActivated.addListener(probeBadge);
+  if (chrome.tabs && chrome.tabs.onUpdated) chrome.tabs.onUpdated.addListener((_id, changes, tab) => {
+    if (tab.active && changes.status === 'complete') probeBadge();
+  });
+}
 const gearBtn = document.getElementById('gear');
 if (gearBtn) {
   gearBtn.addEventListener('click', () => {
@@ -1436,11 +1489,6 @@ if (gearBtn) {
 }
 const settingsBox = document.getElementById('settings');
 if (settingsBox) {
-  settingsBox.addEventListener('click', (e) => {
-    if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-restore-badge')) {
-      chrome.storage.local.set({ floatBadge: true, floatPos: null });
-    }
-  });
   settingsBox.addEventListener('change', (e) => {
     const el = e.target;
     if (!el || !el.dataset) return;
@@ -1661,6 +1709,10 @@ var crosscheckSourceMeta = null;
 let crosscheckSourceWindowId = null;
 var crosscheckStatusKind = '';
 let crosscheckCapturing = false;
+let captureVersion = 0;
+function canReviewCapture() {
+  return !!(crosscheckSession && crosscheckSession.ok && reviewHasAnswer(crosscheckSession));
+}
 
 function crosscheckFloatOpen() {
   const el = document.getElementById('crosscheck-float');
@@ -1777,11 +1829,16 @@ function rememberCrosscheckTab(tab) {
 }
 
 function captureCrosscheckSource() {
+  const version = ++captureVersion;
+  crosscheckConfirm = false;
+  const preview = document.getElementById('review-preview');
+  if (preview) preview.open = false;
   crosscheckCapturing = true;
   crosscheckSession = null;
   crosscheckStatusKind = 'capturing';
   renderCrosscheck();
   findCrosscheckTab((tab) => {
+    if (version !== captureVersion) return;
     rememberCrosscheckTab(tab);
     if (!tab || tab.id == null) {
       crosscheckCapturing = false;
@@ -1796,6 +1853,7 @@ function captureCrosscheckSource() {
       return;
     }
     chrome.runtime.sendMessage({ type: 'captureConversation', tabId: tab.id }, (res) => {
+      if (version !== captureVersion) return;
       crosscheckCapturing = false;
       if (chrome.runtime.lastError || !res) {
         crosscheckSession = null;
@@ -1813,7 +1871,7 @@ function captureCrosscheckSource() {
       }
       if (res.ok && res.conversation && res.conversation.length) {
         crosscheckSession = res;
-        crosscheckStatusKind = 'ready';
+        crosscheckStatusKind = reviewHasAnswer(res) ? 'ready' : 'incomplete';
         const kind = crosscheckKind();
         const skip = crosscheckSkipId();
         const stored = dispatchById(crosscheckReviewer);
@@ -1826,6 +1884,8 @@ function captureCrosscheckSource() {
             : null;
           crosscheckReviewer = (rec && rec.id) || (first && first.id) || '';
         }
+      } else if (res.reason === 'streaming') {
+        crosscheckStatusKind = 'streaming';
       } else if (res.reason === 'unsupported') {
         crosscheckSession = null;
         crosscheckStatusKind = 'unsupported';
@@ -1860,6 +1920,8 @@ function crosscheckNamed(key, genericKey) {
 // language in the overlay (the "EN panel, Chinese error line" bug).
 function crosscheckStatusText() {
   switch (crosscheckStatusKind) {
+    case 'incomplete': return t('reviewIncomplete');
+    case 'streaming': return t('reviewStreaming');
     case 'capturing': return crosscheckNamed('crosscheckCapturing', 'crosscheckCapturingGeneric');
     case 'need': return t('crosscheckNeedSource');
     case 'error': return crosscheckNamed('crosscheckError', 'crosscheckErrorGeneric');
@@ -1927,11 +1989,29 @@ function renderCrosscheck() {
     if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
   }
   const status = document.getElementById('crosscheck-status');
-  if (status) status.textContent = crosscheckStatusText();
+  if (status) {
+    status.textContent = crosscheckStatusText();
+    status.style.color = ['streaming', 'incomplete'].includes(crosscheckStatusKind) ? 'var(--warn)' : '';
+  }
+  const retry = document.getElementById('crosscheck-reread');
+  if (retry) { retry.textContent = t('reviewReread'); retry.disabled = crosscheckCapturing; }
+  const preview = document.getElementById('review-preview');
+  if (preview) {
+    const turns = (crosscheckSession && crosscheckSession.conversation) || [];
+    preview.hidden = !turns.length;
+    const stats = { q: turns.filter(m => m.role === 'user').length, a: turns.filter(m => m.role === 'assistant' && (m.text || '').trim()).length };
+    document.getElementById('review-summary').textContent = t('reviewPreview', stats);
+    const body = document.getElementById('review-body');
+    const plain = turns.length && typeof conversationPlain === 'function' ? conversationPlain(crosscheckSession) : '';
+    if (body.textContent !== plain) body.textContent = plain;
+  }
   const privacy = document.getElementById('crosscheck-privacy');
   if (privacy) privacy.textContent = crosscheckNamed('crosscheckPrivacy', 'crosscheckPrivacyGeneric');
   const confirm = document.getElementById('crosscheck-confirm');
-  if (confirm) confirm.checked = !!crosscheckConfirm;
+  if (confirm) {
+    confirm.checked = !!crosscheckConfirm;
+    confirm.disabled = !canReviewCapture();
+  }
   const confirmLabel = document.getElementById('crosscheck-confirm-label');
   if (confirmLabel) confirmLabel.textContent = t('crosscheckConfirm');
   const promptLabel = document.getElementById('crosscheck-prompt-label');
@@ -2022,7 +2102,7 @@ function renderCrosscheck() {
     ? reviewPayload(crosscheckSession, crosscheckPromptStoredFor(kind))
     : null;
   const fileOnly = !!(payload && payload.useFile);
-  const sendAllowed = !!(agent && canAutoSend(agent) && !fileOnly);
+  const sendAllowed = !!(agent && canAutoSend(agent) && !fileOnly && canReviewCapture());
   const sendTog = document.getElementById('crosscheck-send');
   if (sendTog) {
     sendTog.disabled = !sendAllowed;
@@ -2031,9 +2111,9 @@ function renderCrosscheck() {
     if (wrap) wrap.classList.toggle('dim', !sendAllowed);
   }
   const sendLabel = document.getElementById('crosscheck-send-label');
-  if (sendLabel) sendLabel.textContent = fileOnly ? t('fileManual') : sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
+  if (sendLabel) sendLabel.textContent = fileOnly ? t('fileManual') : !agent || canAutoSend(agent) ? t('dispatchSend') : t('dispatchSendCode');
   const go = document.getElementById('crosscheck-go');
-  const sessionReady = !!(crosscheckSession && crosscheckSession.ok);
+  const sessionReady = canReviewCapture();
   if (go) {
     if (!agent) go.textContent = t('crosscheckGoNeed');
     else go.textContent = t((sendAllowed && crosscheckAutoSend) ? 'crosscheckGoSend' : 'crosscheckGo', { name: agent.name });
@@ -2049,7 +2129,7 @@ function renderCrosscheck() {
 
 function runCrosscheck() {
   const note = document.getElementById('crosscheck-note');
-  if (!crosscheckSession || !crosscheckSession.ok) {
+  if (!canReviewCapture()) {
     // Keep the specific reason (empty / unsupported / still reading). "Open a
     // supported conversation" is only right when we never found a source tab.
     if (note) note.textContent = crosscheckStatusText();
@@ -2097,6 +2177,8 @@ function runCrosscheck() {
   });
 }
 
+const crosscheckReread = document.getElementById('crosscheck-reread');
+if (crosscheckReread) crosscheckReread.addEventListener('click', captureCrosscheckSource);
 const crosscheckToggle = document.getElementById('crosscheck-toggle');
 if (crosscheckToggle && crosscheckToggle.addEventListener) {
   crosscheckToggle.addEventListener('click', () => setCrosscheckOpen(!crosscheckFloatOpen()));

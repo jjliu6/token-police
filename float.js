@@ -527,6 +527,15 @@
     }
   }
 
+  // The panel can tell a live but hidden badge from an orphaned tab
+  // after an extension reload. Never reload a page without a user click.
+  chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+    if (message && message.type === 'badgeProbe') {
+      if (!state.hidden && (!host || !host.isConnected)) { state.built = false; render(); }
+      reply({ alive: true });
+    }
+  });
+
   const KEYS = ['uiTheme', 'floatBadge', 'floatPos', 'agents', 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
   chrome.storage.local.get(KEYS, (res) => {
     res = res || {};

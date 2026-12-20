@@ -384,10 +384,56 @@ function extractClaudeMessages(doc) {
 }
 
 function extractGrokMessages(doc) {
-  return extractPairedMessages(doc, [
-    { role: 'user', sels: ['[data-testid="user-message"]'] },
-    { role: 'assistant', sels: ['[data-testid="grok-response"]'] },
-  ]);
+  // Both roles can contain the same markdown class. Read their explicit
+  // parent roles in DOM order, never guess from position or CSS hashes.
+  const root = qs(doc, '[data-testid="chat-transcript-scroller"]') || doc;
+  const messages = [];
+  const nodes = qsa(root, [
+    '[data-testid="user-message"]', '[data-testid="assistant-message"]',
+    '[data-testid="grok-response"]', '[data-message-author-role]',
+    '[data-message-role="user"]', '[data-message-role="assistant"]',
+    '[data-message-bubble]', '.message-bubble',
+  ].join(', '));
+  const roles = new Map();
+  for (const el of nodes) {
+    if (inComposer(el) || (el.closest && el.closest('nav, aside, [hidden], [aria-hidden="true"], .thinking-container'))) continue;
+    const attr = (key) => (el.getAttribute && el.getAttribute(key)) || '';
+    const test = attr('data-testid');
+    let role = test === 'user-message' ? 'user'
+      : test === 'assistant-message' || test === 'grok-response' ? 'assistant'
+      : normalizeMessageRole(attr('data-message-author-role') || attr('data-message-role'));
+    if (!role) {
+      const label = attr('aria-label').trim();
+      if (/^grok(?:$|[:：\s])/i.test(label)) role = 'assistant';
+      if (/^(you|你|您|vous)(?:$|[:：])/i.test(label)) role = 'user';
+    }
+    if (role) roles.set(el, role);
+  }
+  function grokText(el) {
+    const controls = 'button, [role="button"], [role="toolbar"], .thinking-container, [aria-hidden="true"], [hidden]';
+    if (!el.cloneNode || !qs(el, controls)) return nodeText(el);
+    const copy = el.cloneNode(true);
+    for (const child of qsa(copy, controls)) child.remove();
+    for (const br of qsa(copy, 'br')) br.replaceWith('\n');
+    for (const block of qsa(copy, 'p, li, pre, div, tr, h1, h2, h3')) block.append('\n');
+    return nodeText(copy);
+  }
+  for (const el of outermost([...roles.keys()])) {
+    const role = roles.get(el);
+    const preferred = role === 'assistant' ? '[data-response-markdown]' : '[data-bubble-text]';
+    let bodies = qsa(el, preferred);
+    if (!bodies.length) bodies = qsa(el, '.response-content-markdown, .markdown');
+    bodies = outermost(bodies.filter((b) => !b.closest || !b.closest('.thinking-container, [aria-hidden="true"], [hidden]')));
+    const text = bodies.length ? bodies.map(grokText).filter(Boolean).join('\n\n') : grokText(el);
+    if (!text && role === 'assistant') continue;
+    const msg = { role, text };
+    const files = collectAttachments(el);
+    const links = [...new Set((bodies.length ? bodies : [el]).flatMap(collectHrefs))];
+    if (files.length) msg.attachments = files;
+    if (links.length) msg.links = links;
+    if (text || files.length || links.length) messages.push(msg);
+  }
+  return messages;
 }
 
 function extractGeminiMessages(doc) {
@@ -499,7 +545,14 @@ function extractConversation(win, opts) {
     return Promise.resolve(emptySession(meta, 'unsupported'));
   }
   if (!doc) return Promise.resolve(emptySession(meta, 'empty'));
-  return loadChatGptHistory(doc, opts).then(() => {
+  // Scrolling a virtualised Grok thread to the top can evict its newest
+  // reply. Keep the loaded turns and make them inspectable in the panel.
+  const grok = meta.sourceAgent === 'grok-build';
+  const load = grok ? Promise.resolve() : loadChatGptHistory(doc, opts);
+  return load.then(() => {
+    if (grok && qs(doc, '[data-testid="stop-button"], [data-testid="stop-generating"], [data-testid="assistant-message"][aria-busy="true"]')) {
+      return emptySession(meta, 'streaming');
+    }
     const conversation = extractMessagesFor(meta, doc);
     if (!conversation.length) return emptySession(meta, 'empty');
     return {

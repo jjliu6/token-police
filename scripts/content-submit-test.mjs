@@ -100,6 +100,7 @@ check(findSendButton(composerWith([geminiSend], [])) === geminiSend, 'Gemini .se
 const stop = btn({ testid: 'stop-button', aria: 'Stop streaming' });
 check(findSendButton(composerWith([stop], [])) === null, 'stop button must not be treated as send');
 
+check(!composerHasPrompt({ isContentEditable: true, textContent: 'x'.repeat(200) }, 'x'.repeat(200) + ' final answer'), 'matching prefix cannot certify a full answer');
 check(composerHasPrompt({ isContentEditable: true, textContent: 'line one\n\nline two' }, 'line one\nline two'), 'whitespace-normalized multiline prompt still matches');
 
 // --- composerHasPrompt: the stale-draft / cleared-box guard ---

@@ -64,6 +64,18 @@ function crosscheckReviewerPool(kind, skipId) {
   return agentsForKind(want).filter((a) => canDispatch(a) && a.id !== skipId);
 }
 
+// A previous reply cannot stand in for the latest unanswered question.
+function reviewHasAnswer(session) {
+  const turns = session && session.conversation;
+  if (!Array.isArray(turns)) return false;
+  let user = false, answered = false;
+  for (const m of turns) {
+    if (m.role === 'user') { user = true; answered = false; }
+    if (m.role === 'assistant' && user && String(m.text || '').trim()) answered = true;
+  }
+  return answered;
+}
+
 function conversationPlain(session) {
   const turns = (session && session.conversation) || [];
   return turns.map((m) => {

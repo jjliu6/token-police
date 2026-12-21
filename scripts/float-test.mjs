@@ -38,6 +38,14 @@ check(rows.find((r) => r.best).id === 'gemini', 'the highest remaining quota is 
 check(rows.find((r) => r.id === 'gemini').pct === 72, 'percentages are rounded');
 check(F.quotaRows({}, {}).length === 0, 'no data -> no rows');
 check(F.quotaRows({ gemini: agents.gemini }, {})[0].best === false, 'a single row is not flagged as "most"');
+check(F.ringColor(null) === '#8e98a8', 'unknown remaining uses muted gray');
+check(F.ringColor(12) === '#f07a7a', 'low remaining uses rose');
+check(F.ringColor(32) === '#e7b85a', 'mid remaining uses amber');
+check(F.ringColor(72) === '#45d6a4', 'healthy remaining uses mint');
+
+const floatSource = readFileSync(resolve(root, 'float.js'), 'utf8');
+check(/svg:rect/.test(floatSource) && /core-pct/.test(floatSource), 'badge uses a rounded-square ring with an inset percentage');
+check(/aria-haspopup': 'dialog'/.test(floatSource), 'badge exposes its menu as an accessible dialog');
 
 const windows = F.quotaRows({
   'claude-code': { limits: [{ percent_left: 90 }, { percent_left: 0 }] },

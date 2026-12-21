@@ -47,6 +47,7 @@ let tabsCreated = [];
 const docListeners = {};
 const store = { agents: { 'grok-build': grok }, history: [] };
 const noop = () => {};
+let activeElement = null;
 
 function el(extra) {
   return {
@@ -66,6 +67,7 @@ function el(extra) {
     offsetHeight: 200,
     setPointerCapture: noop,
     setAttribute: noop,
+    focus() { activeElement = this; },
     ...extra,
   };
 }
@@ -138,6 +140,8 @@ const els = {
   acts: el({ hidden: true }),
   ver: el(),
   credits: el(),
+  'footer-actions': el({ attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
+  'analytics-open': el(),
   share: el(),
   'share-overlay': el({ hidden: true }),
   'share-card': el(),
@@ -170,6 +174,7 @@ const els = {
   'crosscheck-float': el({ hidden: true }),
   'crosscheck-status': el(),
 };
+els['share-card'].querySelectorAll = () => [els['share-close'], els['share-copy'], els['share-x']];
 
 const popupCtx = {
   chrome: {
@@ -216,6 +221,7 @@ const popupCtx = {
   },
   document: {
     documentElement: { lang: 'en' },
+    get activeElement() { return activeElement; },
     getElementById: (id) => els[id] || null,
     querySelectorAll: (sel) => (sel === '#langs [data-lang]' ? langSwitch.list : []),
     body: { classList: { add: noop }, style: {} },
@@ -259,6 +265,10 @@ if (els.refresh.textContent !== 'Refresh') problems.push(`default refresh label 
 problems.push(...assertLangPills(langSwitch, 'en', 'default'));
 if (els.share.textContent !== 'Share') problems.push(`default share label should be Share, got ${JSON.stringify(els.share.textContent)}`);
 if (els.logs.textContent !== 'Diagnostic logs') problems.push(`default logs label should be Diagnostic logs, got ${JSON.stringify(els.logs.textContent)}`);
+if (els['footer-actions'].attrs['aria-label'] !== 'Primary actions') {
+  problems.push(`default footer aria-label, got ${JSON.stringify(els['footer-actions'].attrs['aria-label'])}`);
+}
+if (els['analytics-open'].textContent !== 'Analytics') problems.push(`default Analytics label, got ${JSON.stringify(els['analytics-open'].textContent)}`);
 if (els['crosscheck-toggle'].textContent !== 'Cross-check') {
   problems.push(`default Cross-check label, got ${JSON.stringify(els['crosscheck-toggle'].textContent)}`);
 }
@@ -432,8 +442,10 @@ if (/github\.com/i.test(decodeURIComponent(intent.split('text=')[1] || ''))) {
   shareProblems.push('X intent text must not include GitHub');
 }
 if (!els['share-overlay'].hidden) shareProblems.push('share overlay should start hidden');
+activeElement = els.share;
 ctx.openShare();
 if (els['share-overlay'].hidden) shareProblems.push('openShare should show the overlay');
+if (activeElement !== els['share-close']) shareProblems.push('openShare should move focus into the dialog');
 if (els['share-title'].textContent !== 'Share Token Police') {
   shareProblems.push(`share title should be English, got ${JSON.stringify(els['share-title'].textContent)}`);
 }
@@ -452,6 +464,12 @@ if (els['share-shot'].src !== 'icons/share-preview-en.webp') {
 if (els['share-shot'].alt !== 'Token Police dashboard preview') {
   shareProblems.push(`share screenshot alt, got ${JSON.stringify(els['share-shot'].alt)}`);
 }
+let tabPrevented = false;
+(docListeners.keydown || []).forEach((fn) => fn({ key: 'Tab', shiftKey: true, preventDefault: () => { tabPrevented = true; } }));
+if (!tabPrevented || activeElement !== els['share-x']) shareProblems.push('Shift+Tab from the first Share control should wrap to the last');
+tabPrevented = false;
+(docListeners.keydown || []).forEach((fn) => fn({ key: 'Tab', shiftKey: false, preventDefault: () => { tabPrevented = true; } }));
+if (!tabPrevented || activeElement !== els['share-close']) shareProblems.push('Tab from the last Share control should wrap to the first');
 if (!existsSync(resolve(root, 'icons/share-preview-en.webp')) || !existsSync(resolve(root, 'icons/share-preview-zh.webp'))) {
   shareProblems.push('bundled EN/ZH dashboard screenshots must ship with the extension');
 }
@@ -476,6 +494,7 @@ if (tabsCreated.length !== 1 || tabsCreated[0].url !== intent) {
 ctx.closeShare();
 if (!els['share-overlay'].hidden) shareProblems.push('closeShare should hide the overlay');
 if (els['share-copy'].textContent !== 'Copy link') shareProblems.push('closing should restore Copy link');
+if (activeElement !== els.share) shareProblems.push('closing Share should restore focus to its footer button');
 ctx.openShare();
 (docListeners.keydown || []).forEach((fn) => fn({ key: 'Escape' }));
 if (!els['share-overlay'].hidden) shareProblems.push('Escape should dismiss the share card');
@@ -1208,8 +1227,8 @@ const layoutProblems = [];
 if (/min-height:\s*100vh/.test(htmlCss)) {
   layoutProblems.push('side panel must not use 100vh — Chrome’s panel header clips the footer');
 }
-if (!/overflow-y:\s*auto/.test(htmlCss)) {
-  layoutProblems.push('body should scroll inside the side panel (overflow-y: auto)');
+if (!/\.stage\{[^}]*overflow-y:\s*auto/.test(htmlCss)) {
+  layoutProblems.push('quota cards should scroll inside .stage while the footer stays available');
 }
 if (!/class="bottom"/.test(htmlCss) || !/\.bottom\{/.test(htmlCss)) {
   layoutProblems.push('version + credits should sit in a .bottom footer that cannot be crushed');
@@ -1467,6 +1486,8 @@ if (els.refresh.textContent !== '刷新') zhProblems.push(`Chinese refresh label
 zhProblems.push(...assertLangPills(langSwitch, 'zh', 'zh'));
 if (els.share.textContent !== '分享') zhProblems.push(`Chinese share label should be 分享, got ${JSON.stringify(els.share.textContent)}`);
 if (els.logs.textContent !== '诊断日志') zhProblems.push(`Chinese logs label should be 诊断日志, got ${JSON.stringify(els.logs.textContent)}`);
+if (els['analytics-open'].textContent !== '用量分析') zhProblems.push(`Chinese Analytics label, got ${JSON.stringify(els['analytics-open'].textContent)}`);
+if (els['footer-actions'].attrs['aria-label'] !== '主要操作') zhProblems.push(`Chinese footer aria-label, got ${JSON.stringify(els['footer-actions'].attrs['aria-label'])}`);
 if (els['share-title'].textContent !== '推荐 Token Police') {
   zhProblems.push(`Chinese share title, got ${JSON.stringify(els['share-title'].textContent)}`);
 }
@@ -1513,6 +1534,8 @@ if (els.refresh.textContent !== 'Actualiser') frProblems.push(`French refresh, g
 frProblems.push(...assertLangPills(langSwitch, 'fr', 'fr'));
 if (els.share.textContent !== 'Partager') frProblems.push(`French share, got ${JSON.stringify(els.share.textContent)}`);
 if (els.logs.textContent !== 'Journaux de diagnostic') frProblems.push(`French logs, got ${JSON.stringify(els.logs.textContent)}`);
+if (els['analytics-open'].textContent !== 'Analyses') frProblems.push(`French Analytics, got ${JSON.stringify(els['analytics-open'].textContent)}`);
+if (els['footer-actions'].attrs['aria-label'] !== 'Actions principales') frProblems.push(`French footer aria-label, got ${JSON.stringify(els['footer-actions'].attrs['aria-label'])}`);
 if (popupCtx.document.documentElement.lang !== 'fr') {
   frProblems.push(`<html lang> should be fr after toggle, got ${popupCtx.document.documentElement.lang}`);
 }
@@ -1719,17 +1742,20 @@ console.log('ok  Refresh scrapes only and does not stack windows');
   delete chromeStub.windows;
   const html = readFileSync(resolve(root, 'popup.html'), 'utf8');
   if (!/id="analytics-open"/.test(html)) problems.push('popup.html should have the Analytics entry button');
-  // Footer order and weight (case 44): Analytics first and the only filled
-  // button; Cross-check and Dispatch directly reachable; logs and sharing
-  // inside the "more" menu, which starts closed.
-  const footer = (html.match(/<div class="footer-actions">([\s\S]*?)<div class="credits"/) || [])[1] || '';
-  const order = ['id="analytics-open"', 'id="crosscheck-toggle"', 'id="dispatch-toggle"', 'id="more-toggle"', 'id="logs"', 'id="share"'].map((x) => footer.indexOf(x));
-  if (order.some((i) => i < 0) || order.join() !== order.slice().sort((x, y) => x - y).join()) problems.push(`footer order should be Analytics, Cross-check, Dispatch, More(logs, share): ${order.join()}`);
-  const menu = (footer.match(/<div class="more-menu"[^>]*>([\s\S]*?)<\/div>/) || [])[0] || '';
-  if (!/hidden/.test(menu) || !/id="logs"/.test(menu) || !/id="share"/.test(menu)) problems.push('logs and share should sit inside the closed More menu');
-  if (/id="(crosscheck|dispatch)-toggle"/.test(menu)) problems.push('Cross-check and Dispatch must stay outside the More menu');
+  // Footer order and weight (P0-04): all four frequent actions are direct,
+  // Analytics is the only filled button, and diagnostics remain a quiet link.
+  const footerBlock = (html.match(/<nav class="footer-actions"[\s\S]*?<div class="credits"/) || [])[0] || '';
+  const order = ['id="analytics-open"', 'id="crosscheck-toggle"', 'id="dispatch-toggle"', 'id="share"', 'id="logs"'].map((x) => footerBlock.indexOf(x));
+  if (order.some((i) => i < 0) || order.join() !== order.slice().sort((x, y) => x - y).join()) problems.push(`footer order should be Analytics, Cross-check, Dispatch, Share, then diagnostics: ${order.join()}`);
+  if (/more-toggle|more-menu|>\s*More\s*</.test(footerBlock)) problems.push('footer must not hide actions behind More');
+  if (!/<nav class="footer-actions"[^>]*aria-label=/.test(footerBlock)) problems.push('direct footer actions should be exposed as labelled navigation');
+  if (!/id="share"[^>]*type="button"/.test(footerBlock)) problems.push('Share should be a direct footer button');
+  if (!/id="logs"[^>]*type="button"/.test(footerBlock)) problems.push('diagnostic logs should remain directly reachable');
+  if (!/id="share-card"[^>]*role="dialog"[^>]*aria-modal="true"[^>]*aria-describedby=/.test(html)) problems.push('Share should expose a labelled, described modal dialog');
   if (!/\.btn\.analytics\{[^}]*background:var\(--accent-fill\)/.test(html)) problems.push('Analytics should be the filled (primary) footer button');
   if (/\.btn\.(share|dispatch|crosscheck)[^{]*\{[^}]*background:var\(--accent-fill\)/.test(html)) problems.push('only Analytics should be filled in the footer');
+  if (!/\.stage\{[^}]*overflow-y:auto/.test(html) || !/\.bottom\{[^}]*flex:0 0 auto/.test(html)) problems.push('cards should scroll independently while footer actions stay usable');
+  if (!/\.card\.empty\{/.test(html) || !/\.card\.failed\{/.test(html) || !/\.quota-note\{/.test(html) || !/\.secondary\{/.test(html)) problems.push('popup CSS should define the quota renderer contract');
   if (problems.length) {
     console.error(problems.join('\n'));
     process.exit(1);

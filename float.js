@@ -100,10 +100,10 @@
   }
 
   function ringColor(pct) {
-    if (pct == null) return '#5B6270';
-    if (pct < 20) return '#EF4444';
-    if (pct < 40) return '#F59E0B';
-    return '#50CBA1';
+    if (pct == null) return '#8e98a8';
+    if (pct < 20) return '#f07a7a';
+    if (pct < 40) return '#e7b85a';
+    return '#45d6a4';
   }
 
   // Stored position is the gap to the right / bottom edge, so the badge stays
@@ -166,12 +166,13 @@
     .wrap{position:fixed;z-index:2147483000;width:${SIZE}px;height:${SIZE}px}
     .badge{position:absolute;inset:0;border:none;padding:0;background:none;cursor:grab;touch-action:none}
     .badge:active{cursor:grabbing}
-    .ring{position:absolute;inset:0}
-    .core{position:absolute;inset:5px;border-radius:50%;background:#16181D;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(20,24,32,.35);transition:transform .15s}
-    .badge:hover .core{transform:scale(1.06)}
-    .badge:focus-visible{outline:2px solid #F97316;outline-offset:3px;border-radius:50%}
-    .pct{position:absolute;right:-8px;top:-8px;height:20px;min-width:20px;padding:0 6px;border-radius:10px;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;pointer-events:none}
-    .dot{position:absolute;left:-2px;top:-2px;width:12px;height:12px;border-radius:50%;background:#EF4444;border:2px solid #fff;pointer-events:none}
+    .ring{position:absolute;inset:0;filter:drop-shadow(0 8px 16px rgba(8,12,18,.28))}
+    .core{position:absolute;inset:7px;border-radius:13px;background:#121820;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;box-shadow:inset 0 0 0 1px rgba(111,224,188,.28);color:#e8fff5;transition:transform .15s}
+    .core svg{width:17px;height:17px;color:#6fe0bc}
+    .badge:hover .core{transform:scale(1.05)}
+    .badge:focus-visible{outline:2px solid #6fe0bc;outline-offset:3px;border-radius:16px}
+    .core-pct{font-size:10px;font-weight:750;letter-spacing:.01em;color:#e8fff5;line-height:1;font-variant-numeric:tabular-nums}
+    .dot{position:absolute;right:0;top:0;width:11px;height:11px;border-radius:50%;background:#f07a7a;border:2px solid #0c1016;pointer-events:none}
     .wrap{color-scheme:dark;--bg:#191f29;--ink:#f4f7fa;--muted:#acb8c9;--line:#303a49;--button:#232d3a;--accent:#7fe3c3;--strong:#113c31;--low:#ff9696}
     .wrap.light{color-scheme:light;--bg:#fff;--ink:#15212b;--muted:#596777;--line:#e1e7ec;--button:#f4f7f9;--accent:#16745e;--strong:#e1f9ef;--low:#bd3d43}
     .card{position:absolute;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 14px 48px #131b2c26,0 2px 8px #131b2c12;padding:15px;display:flex;flex-direction:column;gap:13px;font-size:13px;line-height:1.4;overflow:auto;overscroll-behavior:contain}
@@ -204,11 +205,9 @@
     .ln{padding:2px;font-size:12px}
     .ln:hover{color:var(--accent);text-decoration:underline}
     .act:hover,.x:hover{filter:brightness(.94)}
-    .core{color:white}
-    .pct{background:#0c7359;box-shadow:0 0 0 2px var(--bg)}
-    .pct.low{background:#bd3d43}
     @media(max-width:330px){.actions{grid-template-columns:1fr}.row{gap:5px}.cap span{display:none}}
     @media(prefers-reduced-motion:reduce){.core{transition:none}}
+    @media(forced-colors:active){.badge,.card,.act,.x,.ln{forced-color-adjust:auto}.core{border:2px solid ButtonText}}
     .msg{font-size:12px;color:var(--low)}
     .big{font-size:15px;font-weight:600}
     .btns{display:flex;gap:8px}
@@ -328,18 +327,20 @@
     const siteId = siteQuotaId(location.hostname, location.pathname);
     const sitePct = siteId && state.enabled[siteId] !== false ? pctOf(state.agents[siteId]) : null;
     const pending = nudgeVisible(state.nudge, now);
-    const C = 2 * Math.PI * 23;
-    const ring = h('svg:svg', { class: 'ring', width: SIZE, height: SIZE, viewBox: '0 0 52 52', 'aria-hidden': 'true' }, [
-      h('svg:circle', { cx: 26, cy: 26, r: 23, fill: 'none', stroke: '#2A2F38', 'stroke-width': 4 }),
-      sitePct == null ? null : h('svg:circle', {
-        cx: 26, cy: 26, r: 23, fill: 'none', stroke: ringColor(sitePct), 'stroke-width': 4, 'stroke-linecap': 'round',
-        'stroke-dasharray': `${((C * sitePct) / 100).toFixed(1)} ${C.toFixed(1)}`, transform: 'rotate(-90 26 26)',
+    const inset = 3;
+    const side = SIZE - inset * 2;
+    const radius = 16;
+    const ring = h('svg:svg', { class: 'ring', width: SIZE, height: SIZE, viewBox: `0 0 ${SIZE} ${SIZE}`, 'aria-hidden': 'true' }, [
+      h('svg:rect', { x: inset, y: inset, width: side, height: side, rx: radius, ry: radius, fill: 'none', stroke: '#3a4556', 'stroke-width': 4 }),
+      sitePct == null ? null : h('svg:rect', {
+        x: inset, y: inset, width: side, height: side, rx: radius, ry: radius, fill: 'none', stroke: ringColor(sitePct), 'stroke-width': 4, 'stroke-linecap': 'round',
+        pathLength: 100, 'stroke-dasharray': `${sitePct} ${100 - sitePct}`, transform: `rotate(-90 ${SIZE / 2} ${SIZE / 2})`,
       }),
     ]);
-    const badge = h('button', { class: 'badge', 'data-a': 'toggle', 'aria-label': t('open'), 'aria-expanded': state.menu ? 'true' : 'false', title: t('title') + ' · ' + t('drag') }, [
+    const badgeLabel = t('open') + (sitePct == null ? '' : ' · ' + t('left', { n: sitePct }));
+    const badge = h('button', { class: 'badge', 'data-a': 'toggle', 'aria-label': badgeLabel, 'aria-haspopup': 'dialog', 'aria-expanded': state.menu ? 'true' : 'false', title: t('title') + ' · ' + t('drag') }, [
       ring,
-      h('span', { class: 'core' }, [shield()]),
-      sitePct == null ? null : h('span', { class: sitePct < 20 ? 'pct low' : 'pct', text: sitePct + '%' }),
+      h('span', { class: 'core' }, [shield(), sitePct == null ? null : h('span', { class: 'core-pct', text: sitePct + '%' })]),
       pending && state.menu ? h('span', { class: 'dot' }) : null,
     ]);
     const kids = [badge];

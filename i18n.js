@@ -80,7 +80,7 @@ const I18N = {
     shareTweet: 'Token Police: remaining Claude, Codex, Cursor, Grok & Gemini quota in one Chrome side panel. {url}',
     shareShotAlt: 'Token Police dashboard preview',
     logs: 'Diagnostic logs',
-    more: 'More: diagnostic logs, share',
+    footerActions: 'Primary actions',
     analytics: 'Analytics',
     analyticsOpen: 'Open usage analytics in a tab: trends, busy hours and cycles from your local history',
     logsClose: 'Close',
@@ -299,7 +299,7 @@ const I18N = {
     shareTweet: 'Token Police : le quota restant de Claude, Codex, Cursor, Grok et Gemini dans un panneau Chrome. {url}',
     shareShotAlt: 'Aperçu du panneau Token Police',
     logs: 'Journaux de diagnostic',
-    more: 'Plus : journaux de diagnostic, partager',
+    footerActions: 'Actions principales',
     analytics: 'Analyses',
     analyticsOpen: 'Ouvrir les analyses d’usage dans un onglet : tendances, heures chargées et cycles à partir de votre historique local',
     logsClose: 'Fermer',
@@ -518,7 +518,7 @@ const I18N = {
     shareTweet: 'Token Police：一个 Chrome 侧边栏看清 Claude、Codex、Cursor、Grok、Gemini 还剩多少额度。{url}',
     shareShotAlt: 'Token Police 面板预览',
     logs: '诊断日志',
-    more: '更多：诊断日志、分享',
+    footerActions: '主要操作',
     analytics: '用量分析',
     analyticsOpen: '在标签页中打开用量分析：基于本地历史的趋势、活跃时段和周期',
     logsClose: '关闭',
@@ -707,12 +707,12 @@ function applyI18n() {
     shareBtn.title = t('shareTitle');
   }
   const logsBtn = document.getElementById('logs');
-  if (logsBtn) logsBtn.textContent = t('logs');
-  const moreBtn = document.getElementById('more-toggle');
-  if (moreBtn) {
-    moreBtn.title = t('more');
-    moreBtn.setAttribute('aria-label', t('more'));
+  if (logsBtn) {
+    logsBtn.textContent = t('logs');
+    logsBtn.title = t('logs');
   }
+  const footerActions = document.getElementById('footer-actions');
+  if (footerActions) footerActions.setAttribute('aria-label', t('footerActions'));
   const analyticsBtn = document.getElementById('analytics-open');
   if (analyticsBtn) {
     analyticsBtn.textContent = t('analytics');

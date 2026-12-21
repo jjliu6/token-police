@@ -1088,6 +1088,7 @@ function renderCredits() {
 // 分享卡片：落地页链接（不是 GitHub），复制 + 预填 X 推文。不发新的网络请求。
 var SHARE_COPIED_MS = 1600;
 var shareCopiedTimer = null;
+var shareReturnFocus = null;
 
 function sharePageUrl() {
   return UPDATE_PAGE;
@@ -1138,11 +1139,16 @@ function fillShareCard() {
 function openShare() {
   fillShareCard();
   const overlay = document.getElementById('share-overlay');
-  if (overlay) overlay.hidden = false;
+  if (!overlay) return;
+  shareReturnFocus = document.activeElement || document.getElementById('share');
+  overlay.hidden = false;
+  const closeBtn = document.getElementById('share-close');
+  if (closeBtn && closeBtn.focus) closeBtn.focus({ preventScroll: true });
 }
 
 function closeShare() {
   const overlay = document.getElementById('share-overlay');
+  const wasOpen = !!(overlay && !overlay.hidden);
   if (overlay) overlay.hidden = true;
   if (shareCopiedTimer != null && typeof clearTimeout === 'function') {
     clearTimeout(shareCopiedTimer);
@@ -1150,6 +1156,27 @@ function closeShare() {
   }
   const copyBtn = document.getElementById('share-copy');
   if (copyBtn) copyBtn.textContent = t('shareCopy');
+  if (wasOpen) {
+    const target = shareReturnFocus && shareReturnFocus.focus ? shareReturnFocus : document.getElementById('share');
+    if (target && target.focus) target.focus({ preventScroll: true });
+  }
+  shareReturnFocus = null;
+}
+
+function trapShareFocus(e) {
+  const card = document.getElementById('share-card');
+  if (!card || !card.querySelectorAll) return;
+  const items = Array.from(card.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),[tabindex]:not([tabindex="-1"])'));
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
 }
 
 function fallbackCopy(text) {
@@ -1587,30 +1614,6 @@ if (shareBtn && shareBtn.addEventListener) {
 }
 const analyticsBtn = document.getElementById('analytics-open');
 if (analyticsBtn && analyticsBtn.addEventListener) analyticsBtn.addEventListener('click', openAnalytics);
-// "More" holds what is needed now and then: diagnostic logs and sharing.
-const moreToggle = document.getElementById('more-toggle');
-const moreMenu = document.getElementById('more-menu');
-function setMoreOpen(open) {
-  if (!moreToggle || !moreMenu) return;
-  moreMenu.hidden = !open;
-  moreToggle.setAttribute('aria-expanded', String(!!open));
-}
-if (moreToggle && moreMenu && moreToggle.addEventListener) {
-  moreToggle.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = moreMenu.hidden;
-    setMoreOpen(open);
-    if (open) { const first = moreMenu.querySelector && moreMenu.querySelector('.mi'); if (first && first.focus) first.focus(); }
-  });
-  // Choosing an item, clicking elsewhere or Escape closes it.
-  moreMenu.addEventListener('click', () => setMoreOpen(false));
-  document.addEventListener('click', (e) => { if (!moreMenu.hidden && !moreMenu.contains(e.target)) setMoreOpen(false); });
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || moreMenu.hidden) return;
-    setMoreOpen(false);
-    if (moreToggle.focus) moreToggle.focus();
-  });
-}
 const logsBtn = document.getElementById('logs');
 if (logsBtn && logsBtn.addEventListener) logsBtn.addEventListener('click', openLogs);
 const logsClose = document.getElementById('logs-close');
@@ -1695,7 +1698,12 @@ function failShotOverlayOpen() {
 }
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('keydown', (e) => {
-    if (!e || e.key !== 'Escape') return;
+    if (!e) return;
+    if (e.key === 'Tab' && shareOverlayOpen()) {
+      trapShareFocus(e);
+      return;
+    }
+    if (e.key !== 'Escape') return;
     const logs = document.getElementById('logs-view');
     if (logs && !logs.hidden) closeLogs();
     else if (failShotOverlayOpen()) closeFailShot();

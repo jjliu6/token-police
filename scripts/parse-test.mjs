@@ -292,11 +292,11 @@ if (typeof parseCursorDashboard !== 'function') {
   const plan = { planInfo: { planName: 'Pro+', price: '$60/mo', billingCycleEnd: String(now + 16 * 86400000) } };
   const sand = { usagePercent: 1.2, hasNonZeroIncludedLimit: true, nextResetTimestampUtc: now + 7 * 86400000 };
   const p = parseCursorDashboard(usage, plan, sand, now);
-  check('cursor dashboard: models remaining', p && p.cursor && p.cursor.limits[0].percent_left, 65);
+  check('cursor dashboard: models remaining', p && p.cursor && p.cursor.limits[0].percent_left, 64.8);
   check('cursor dashboard: other models remaining', p && p.cursor && p.cursor.limits[1].percent_left, 0);
   check('cursor dashboard: plan label', p && p.cursor && p.cursor.plan, 'Pro+ $60/mo');
   check('cursor dashboard: reset days', p && p.cursor && p.cursor.limits[0].resets_text, '(16 days)');
-  check('cursor dashboard: grok bot remaining', p && p.grokBot && p.grokBot.limits[0].percent_left, 99);
+  check('cursor dashboard: grok bot remaining', p && p.grokBot && p.grokBot.limits[0].percent_left, 98.8);
   check('cursor dashboard: grok bot reset', p && p.grokBot && p.grokBot.limits[0].resets_text, '7 days left');
   check('cursor dashboard: grok not missing', p && p.grokMissing, false);
   // Exact cycle ends ride along for analytics; the rounded text is unchanged.
@@ -735,6 +735,34 @@ Extra Usage Credits
   const ms = parseGrokUsage(innerSlicesOnly + '\n' + deepHeadlineOnly);
   check('deep copy explicit headline beats innerText slice fallback', ms && ms.used, 44);
   check('deep copy headline still preserves innerText breakdown', ms && ms.breakdown.map((x) => x.name + ':' + x.percent), ['Chat:1']);
+}
+
+{
+  const { parseCodexUsage: codex, parseClaudeUsage: claude, parseCursorDashboard: cursorDash } = ctx;
+  const neg = codex('Weekly limit\n-10% left\n5-hour limit\n40% left');
+  check('Codex signed remaining is unread, not 10', neg && neg.weekly, null);
+  check('Codex signed remaining marks the weekly row incomplete', neg && neg.incomplete, true);
+  const dec = codex('Weekly limit\n99.9% left\n5-hour limit\n12.5% left');
+  check('Codex decimal remaining keeps 99.9', dec && dec.weekly, 99.9);
+  check('Codex decimal remaining keeps 12.5', dec && dec.five, 12.5);
+
+  const claudeNeg = claude('Your usage\nThis week\n-10% used\nCurrent session\n10% used');
+  check('Claude signed used is unread, not 10', claudeNeg && claudeNeg.weekly, null);
+  const claudeDec = claude('Your usage\nThis week\n12.5% used\nCurrent session\n10% used');
+  check('Claude decimal used keeps 12.5', claudeDec && claudeDec.weekly, 12.5);
+  const claudeHead = claude('Your usage\n12.5% of your weekly limit used\nCurrent session\n10% used');
+  check('Claude decimal headline keeps 12.5', claudeHead && claudeHead.weekly, 12.5);
+  const claudeAvail = claude('Your usage\n12.5% of your weekly limit is available\nCurrent session\n10% used');
+  check('Claude decimal available converts to 87.5 used', claudeAvail && claudeAvail.weekly, 87.5);
+
+  const grokDec = parseGrokUsage('SuperGrok\nWeekly SuperGrok Limit\nTotal Usage 99.9%\n33% used');
+  check('Grok decimal headline beats a later integer slice', grokDec && grokDec.used, 99.9);
+  const grokNeg = parseGrokUsage('SuperGrok\nWeekly SuperGrok Limit\n-10% used');
+  check('Grok signed used is unread, not 10', grokNeg && grokNeg.used, null);
+
+  const cursor = cursorDash({ planUsage: { autoPercentUsed: 99.9, apiPercentUsed: 12.5 } }, null, null, 0);
+  check('Cursor API 99.9% used stays 0.1% left', cursor && cursor.cursor.limits[0].percent_left, 0.1);
+  check('Cursor API decimal used keeps the other window', cursor && cursor.cursor.limits[1].percent_left, 87.5);
 }
 
 if (failed) {

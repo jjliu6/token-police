@@ -69,7 +69,9 @@ function weeklyBarUsed(provider) {
     const words = label + ' ' + attr('aria-valuetext');
     const left = /\b(remaining|left)\b/i.test(words);
     if (left === /\bused\b/i.test(words)) continue;
-    values.add(Math.round(left ? 100 - pct : pct));
+    const used = left ? quotaPctLeft(pct) : parseQuotaPct(pct);
+    if (used == null) continue;
+    values.add(used);
   }
   return values.size === 1 ? [...values][0] : null;
 }
@@ -94,13 +96,13 @@ function makeAgents() {
       const limits = [];
       if (parsed.weekly != null) limits.push({
         label: 'Weekly (All models)',
-        percent_left: 100 - parsed.weekly,
+        percent_left: quotaPctLeft(parsed.weekly),
         resets_text: parsed.weeklyReset,
       });
       if (parsed.session != null) {
         limits.push({
           label: 'Session (5h)',
-          percent_left: 100 - parsed.session,
+          percent_left: quotaPctLeft(parsed.session),
           resets_text: parsed.sessionReset,
         });
       }
@@ -139,19 +141,19 @@ function makeAgents() {
     if (!parsed) return one(null);
     grokLastParsed = parsed;
     return one({ id: 'grok-build', name: 'Grok', color: '#B78CF0', source: 'dom',
-      limits: [{ label: 'Weekly (SuperGrok)', percent_left: 100 - parsed.used, resets_text: parsed.reset }],
+      limits: [{ label: 'Weekly (SuperGrok)', percent_left: quotaPctLeft(parsed.used), resets_text: parsed.reset }],
       breakdown: parsed.breakdown });
   }
 
   // gemini.google.com/usage："Weekly limit / Resets Sep 6 at 8:29 AM / 0% used"
   // 和 "Current usage / 0% used / Resets at 2:29 PM"。Weekly 是主额度。
   if (h.includes('gemini.google.com')) {
-    const wk = pct(/Weekly limit(?:(?!Current usage)[\s\S]){0,80}?(?<![-.\d])(\d+)%\s*used/i);
+    const wk = pct(/Weekly limit(?:(?!Current usage)[\s\S]){0,80}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
     const limits = [];
-    if (wk != null) limits.push({ label: 'Weekly', percent_left: 100 - wk, resets_text: g(/Weekly limit(?:(?!Current usage)[\s\S]){0,40}?Resets\s+(?:at\s+)?([^\n]+)/i) });
+    if (wk != null) limits.push({ label: 'Weekly', percent_left: quotaPctLeft(wk), resets_text: g(/Weekly limit(?:(?!Current usage)[\s\S]){0,40}?Resets\s+(?:at\s+)?([^\n]+)/i) });
     // "Current usage" 后面的 Resets 只能取本区块的，别越界抓到 Weekly 的那行
-    const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(?<![-.\d])(\d+)%\s*used/i);
-    if (cu != null) limits.push({ label: 'Current usage', percent_left: 100 - cu, resets_text: g(/Current usage(?:(?!Weekly)[\s\S]){0,80}?Resets\s+(?:at\s+)?([^\n]+)/i) });
+    const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
+    if (cu != null) limits.push({ label: 'Current usage', percent_left: quotaPctLeft(cu), resets_text: g(/Current usage(?:(?!Weekly)[\s\S]){0,80}?Resets\s+(?:at\s+)?([^\n]+)/i) });
     if (!limits.length) return one(null);
     const plan = g(/Usage limits\s+([A-Z][A-Za-z]{1,10})\s*\n/);
     return one({ id: 'gemini', name: 'Gemini', color: '#3B78E7', limits, plan,
@@ -161,14 +163,14 @@ function makeAgents() {
   if (h.includes('cursor.com')) {
     const out = [];
     const a = { id: 'cursor', name: 'Cursor', color: '#6E9BF5' };
-    const cm = pct(/Cursor Models(?:(?!Other Models|Grok Bot)[\s\S]){0,90}?(?<![-.\d])(\d+)%\s*used/i);
-    const om = pct(/Other Models(?:(?!Cursor Models|Grok Bot)[\s\S]){0,60}?(?<![-.\d])(\d+)%\s*used/i);
+    const cm = pct(/Cursor Models(?:(?!Other Models|Grok Bot)[\s\S]){0,90}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
+    const om = pct(/Other Models(?:(?!Cursor Models|Grok Bot)[\s\S]){0,60}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
     if (cm != null || om != null) {
       const resets = g(/Usage limits reset on\s+([^\n(]+)/i), dl = g(/Usage limits reset on[^\n]*?(\d+)\s*days? left/i);
       const rt = resets ? resets + (dl ? ` (${dl} days)` : '') : null;
       a.limits = [];
-      if (cm != null) a.limits.push({ label: 'Cursor Models', percent_left: 100 - cm, resets_text: rt });
-      if (om != null) a.limits.push({ label: 'Other Models', percent_left: 100 - om, resets_text: rt, pool: 'alt' });
+      if (cm != null) a.limits.push({ label: 'Cursor Models', percent_left: quotaPctLeft(cm), resets_text: rt });
+      if (om != null) a.limits.push({ label: 'Other Models', percent_left: quotaPctLeft(om), resets_text: rt, pool: 'alt' });
       a.plan = g(/CURRENT PLAN[\s\S]{0,30}?([A-Za-z+]+\s+\$\d+\/mo)/i);
     }
     const tt = num(g(/Total tokens[\s\S]{0,25}?([\d.]+\s*[KMB万]?)/i));
@@ -184,10 +186,10 @@ function makeAgents() {
     // 同一页下面的 "Grok Bot › Weekly usage · 13% used · Resets 9月3日 (23 hours and 4 minutes left)"
     // 区块标题已经出现但百分比还没渲染 → waiting，等它出来再关页
     const gbHead = /Grok Bot[\s\S]{0,120}?Weekly usage/i.test(T);
-    const gb = pct(/Grok Bot[\s\S]{0,120}?Weekly usage[\s\S]{0,60}?(\d+)%\s*used/i);
+    const gb = pct(/Grok Bot[\s\S]{0,120}?Weekly usage[\s\S]{0,60}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
     if (gb != null) {
       out.push({ id: 'grok-bot', name: 'Grok Bot', color: '#F49AC1',
-        limits: [{ label: 'Weekly', percent_left: 100 - gb, resets_text: g(/Grok Bot[\s\S]{0,300}?Resets\s+([^\n]+)/i) }] });
+        limits: [{ label: 'Weekly', percent_left: quotaPctLeft(gb), resets_text: g(/Grok Bot[\s\S]{0,300}?Resets\s+([^\n]+)/i) }] });
     }
     return { agents: out, waiting: gbHead && gb == null, cursorDefaultUnread: cm == null && /Cursor Models/i.test(T) };
   }
@@ -528,7 +530,7 @@ function grokAgentFromApi(read) {
     source: 'api',
     limits: [{
       label: 'Weekly (SuperGrok)',
-      percent_left: 100 - read.used,
+      percent_left: quotaPctLeft(read.used),
       resets_text: read.resetAt != null ? grokFormatReset(read.resetAt) : null,
       resets_at: read.resetAt != null ? read.resetAt : null,
     }],
@@ -1080,6 +1082,7 @@ function findSendButton(el) {
   // ancestors (sometimes inside a shadow root). Search the whole document and
   // shadow DOM, but only for genuinely send-labelled buttons.
   const hits = [];
+  const iconHosts = new Set();
   const collect = (root) => {
     if (!root || !root.querySelectorAll) return;
     const found = root.querySelectorAll(SEND_LABELLED);
@@ -1090,7 +1093,7 @@ function findSendButton(el) {
     for (let i = 0; i < icons.length; i++) {
       if (!isSendIcon(icons[i])) continue;
       const host = buttonAround(icons[i]);
-      if (host) hits.push(host);
+      if (host) { hits.push(host); iconHosts.add(host); }
     }
     const all = root.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) { if (all[i].shadowRoot) collect(all[i].shadowRoot); }
@@ -1099,6 +1102,14 @@ function findSendButton(el) {
   for (let i = 0; i < hits.length; i++) {
     if (isNamedSendControl(hits[i])) return hits[i];
     if (clickableButton(hits[i]) && isSendLabel(sendLabelOf(hits[i]))) return hits[i];
+    // Icon-only send hosts have no label. Accept the host of a send icon when
+    // the label is empty; a present decoy label still has to pass isSendLabel.
+    if (iconHosts.has(hits[i]) && clickableButton(hits[i])) {
+      const label = sendLabelOf(hits[i]).trim();
+      const testid = (hits[i].getAttribute && hits[i].getAttribute('data-testid')) || '';
+      if (/stop|feedback|resend|dictat|voice/i.test(testid)) continue;
+      if (!label || isSendLabel(label)) return hits[i];
+    }
   }
   return null;
 }

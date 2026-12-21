@@ -201,6 +201,15 @@ Resets 9月3日 (23 hours and 4 minutes left)
   check(ag.every((a) => a.capture_trigger === 'manual' && a.capture_source_url.includes('cursor.com')), 'auto-opened agents should carry trigger/source metadata');
   check(p.closed(), 'auto-opened spending page should close after both agents are saved');
 }
+{
+  const text = SPENDING.replace('96% used', '99.9% used').replace('13% used', '-10% used');
+  const p = settle(runPage({ host: 'cursor.com', search: '?cawrefresh=1', text }));
+  const ag = p.agents();
+  const cursor = ag.find((a) => a.id === 'cursor');
+  const bot = ag.find((a) => a.id === 'grok-bot');
+  check(cursor && cursor.limits[0].percent_left === 0.1, `Cursor decimal used should stay 0.1% left, got ${JSON.stringify(cursor)}`);
+  check(!bot, `Grok Bot signed used must stay unread, got ${JSON.stringify(bot)}`);
+}
 
 // --- A user-opened spending page records section_missing, not a login failure ---
 {
@@ -376,6 +385,13 @@ Resets in 6d 4h
   check(c && c.limits[1] && c.limits[1].percent_left === 100 && c.limits[1].resets_text === 'in 5h 0m',
     `new codex 5-hour row, got ${JSON.stringify(c && c.limits[1])}`);
 }
+{
+  const p = settle(runPage({ host: 'chatgpt.com', path: '/settings/usage', search: '?tab=overview', text: 'Weekly limit\n99.9% left\n5-hour limit\n-10% left' }));
+  const c = p.agents()[0];
+  check(c && c.limits[0].percent_left === 99.9, `Codex decimal remaining, got ${JSON.stringify(c)}`);
+  check(c && c.incomplete === true && !(c.limits || []).some((l) => l.label === '5-hour limit'),
+    `Codex signed remaining must stay unread, got ${JSON.stringify(c)}`);
+}
 
 {
   const busy = GEMINI.replace('Current usage\n0% used\nResets at 2:29 PM', 'Current usage\n42% used').replace('Weekly limit\nResets Sep 6 at 8:29 AM\n0% used', 'Weekly limit\nResets Sep 6 at 8:29 AM\n17% used');
@@ -383,6 +399,14 @@ Resets in 6d 4h
   check(g && g.limits[0].percent_left === 83, 'Gemini weekly 17% used → 83% left');
   check(g && g.limits[1].percent_left === 58, 'Gemini current 42% used → 58% left');
   check(g && g.limits[1].resets_text == null, 'Current usage without its own Resets line must not borrow the weekly one');
+}
+{
+  const decimal = GEMINI.replace('Weekly limit\nResets Sep 6 at 8:29 AM\n0% used', 'Weekly limit\nResets Sep 6 at 8:29 AM\n0.1% used');
+  const g = runPage({ host: 'gemini.google.com', text: decimal }).agents()[0];
+  check(g && g.limits[0].percent_left === 99.9, `Gemini decimal used should stay 99.9% left, got ${JSON.stringify(g)}`);
+  const signed = settle(runPage({ host: 'gemini.google.com', text: GEMINI.replace('0% used\nGet 5x', '-10% used\nGet 5x') })).agents()[0];
+  check(signed && signed.limits.every((l) => l.label !== 'Weekly') && signed.incomplete === true,
+    `Gemini signed weekly used must stay unread, got ${JSON.stringify(signed)}`);
 }
 {
   const p = runPage({ host: 'gemini.google.com', text: 'Hello, how can I help you today?' });

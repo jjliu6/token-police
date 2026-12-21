@@ -1,5 +1,26 @@
 // Pure text parsers for usage pages (no DOM). Loaded before content.js.
 
+// A written percentage. Reject a sign or a partial tail: "-10% left" is not 10,
+// and "99.9% left" is not 9. Keep two decimal places so 99.9% used stays 0.1% left.
+function parseQuotaPct(raw) {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100) return null;
+    return Math.round(raw * 100) / 100;
+  }
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
+  const v = Number(s);
+  if (!Number.isFinite(v) || v < 0 || v > 100) return null;
+  return Math.round(v * 100) / 100;
+}
+
+function quotaPctLeft(used) {
+  const n = parseQuotaPct(used);
+  if (n == null) return null;
+  return Math.round((100 - n) * 100) / 100;
+}
+
 // The usage dialog can show up twice in T: once in innerText (where Grok's
 // animated NumberFlow digits are invisible, so the big "0%" is missing) and
 // once in the Shadow-DOM walk (where they are present). Try every copy.
@@ -26,19 +47,22 @@ function grokCategories(section) {
   const bd = [];
   const taken = [];
   for (const nm of GROK_CATEGORY_NAMES) {
-    const re = new RegExp('(^|[\\n•·\\s])' + nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\n?\\s*(\\d+)\\s*%', 'i');
+    const re = new RegExp('(^|[\\n•·\\s])' + nm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\n?\\s*(?<![-.\\d])(\\d+(?:\\.\\d+)?)\\s*%', 'i');
     const m = section.match(re);
-    if (m) { bd.push({ name: nm, percent: parseInt(m[2], 10) }); taken.push(m.index); }
+    const pct = m ? parseQuotaPct(m[2]) : null;
+    if (pct != null) { bd.push({ name: nm, percent: pct }); taken.push(m.index); }
   }
   // Generic "Name N%" lines the list above does not know yet (new slices).
-  const generic = /(^|\n)\s*[•·]?\s*([A-Z][A-Za-z][A-Za-z &]{1,24}?)\s*\n?\s*(\d{1,3})\s*%\s*(?=\n|$)/g;
+  const generic = /(^|\n)\s*[•·]?\s*([A-Z][A-Za-z][A-Za-z &]{1,24}?)\s*\n?\s*(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*(?=\n|$)/g;
   let g;
   while ((g = generic.exec(section))) {
     const name = g[2].trim();
     if (/used|usage|limit|total|reset|credit|supergrok/i.test(name)) continue;
     if (bd.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue;
     if (taken.some((i) => Math.abs(i - g.index) < 3)) continue;
-    bd.push({ name, percent: parseInt(g[3], 10) });
+    const pct = parseQuotaPct(g[3]);
+    if (pct == null) continue;
+    bd.push({ name, percent: pct });
   }
   return bd;
 }
@@ -72,25 +96,25 @@ function grokIsSlicePrefix(s, index) {
 
 function grokHeadlineUsed(section) {
   const s = grokJoinUsedDigits(section);
-  const total = s.match(/Total Usage\s+(\d{1,3})\s*%/i);
+  const total = s.match(/Total Usage\s+(?<![-.\d])(\d+(?:\.\d+)?)\s*%/i);
   if (total && !/^\s*(?:remaining|left)\b/i.test(s.slice(total.index + total[0].length))) {
-    const n = parseInt(total[1], 10);
-    if (n >= 0 && n <= 100) return n;
+    const n = parseQuotaPct(total[1]);
+    if (n != null) return n;
   }
-  const usedRe = /(\d{1,3})\s*%\s*used\b/gi;
+  const usedRe = /(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*used\b/gi;
   let m;
   while ((m = usedRe.exec(s))) {
-    const n = parseInt(m[1], 10);
-    if (n < 0 || n > 100) continue;
+    const n = parseQuotaPct(m[1]);
+    if (n == null) continue;
     if (grokIsSlicePrefix(s, m.index)) continue;
     return n;
   }
-  const leftRe = /(\d{1,3})\s*%\s*(?:remaining|left)\b/gi;
+  const leftRe = /(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*(?:remaining|left)\b/gi;
   while ((m = leftRe.exec(s))) {
-    const n = parseInt(m[1], 10);
-    if (n < 0 || n > 100) continue;
+    const n = parseQuotaPct(m[1]);
+    if (n == null) continue;
     if (grokIsSlicePrefix(s, m.index)) continue;
-    return 100 - n;
+    return quotaPctLeft(n);
   }
   return null;
 }
@@ -147,10 +171,7 @@ function parseGrokUsage(T) {
 // same-origin, cookie session, no extra permissions. Parse that payload into
 // the same shape the DOM scraper emits.
 function cursorClampPct(n) {
-  if (typeof n !== 'number' && !(typeof n === 'string' && /^\d+(?:\.\d+)?$/.test(n.trim()))) return null;
-  const v = Number(n);
-  if (!Number.isFinite(v) || v < 0 || v > 100) return null;
-  return Math.round(v);
+  return parseQuotaPct(typeof n === 'string' ? n.trim() : n);
 }
 
 function cursorTimestampMs(raw) {
@@ -228,8 +249,8 @@ function parseCursorDashboard(usage, plan, sand, now) {
     const rt = cursorDaysLeftText(endMs, t0);
     // resets_at: the exact cycle end, for analytics (the text is rounded to days).
     const limits = [];
-    if (auto != null) limits.push({ label: 'Cursor Models', percent_left: 100 - auto, resets_text: rt, resets_at: endMs });
-    if (api != null) limits.push({ label: 'Other Models', percent_left: 100 - api, resets_text: rt, resets_at: endMs, pool: 'alt' });
+    if (auto != null) limits.push({ label: 'Cursor Models', percent_left: quotaPctLeft(auto), resets_text: rt, resets_at: endMs });
+    if (api != null) limits.push({ label: 'Other Models', percent_left: quotaPctLeft(api), resets_text: rt, resets_at: endMs, pool: 'alt' });
     cursor = { limits, plan: cursorPlanLabel(plan) };
   }
 
@@ -241,7 +262,7 @@ function parseCursorDashboard(usage, plan, sand, now) {
       grokBot = {
         limits: [{
           label: 'Weekly',
-          percent_left: 100 - used,
+          percent_left: quotaPctLeft(used),
           resets_text: cursorLeftText(cursorTimestampMs(sand.nextResetTimestampUtc), t0),
           resets_at: cursorTimestampMs(sand.nextResetTimestampUtc),
         }],
@@ -256,11 +277,9 @@ function parseCursorDashboard(usage, plan, sand, now) {
 function codexPctRemaining(block) {
   if (!block) return null;
   // 旧版 "44% remaining"，2026-10 新版 "97% left"
-  const m = block.match(/(\d+)\s*%\s*(?:remaining|left)/i);
+  const m = block.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*(?:remaining|left)/i);
   if (!m) return null;
-  const n = parseInt(m[1], 10);
-  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
-  return n;
+  return parseQuotaPct(m[1]);
 }
 
 function codexResetsText(block) {
@@ -268,7 +287,7 @@ function codexResetsText(block) {
   const m = block.match(/\bResets\s+(?:on\s+|at\s+)?([^\n]+)/i);
   if (!m) return null;
   // 新版有时 innerText 把 "Resets in 6d 4h" 和 "97% left" 拼在同一行，砍掉百分比尾巴
-  const s = m[1].replace(/\s*\d+\s*%\s*(?:remaining|left)\b.*$/i, '').trim().replace(/\s+/g, ' ');
+  const s = m[1].replace(/\s*\d+(?:\.\d+)?\s*%\s*(?:remaining|left)\b.*$/i, '').trim().replace(/\s+/g, ' ');
   if (!s || /^use\b/i.test(s)) return null;
   return s;
 }
@@ -282,17 +301,12 @@ function codexBlock(T, startRe, endRe) {
   return rest.slice(0, end);
 }
 
-function claudeClampPct(n) {
-  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
-  return n;
-}
-
 function claudePctUsed(block) {
   if (!block) return null;
   // "8% used" or "6% of your weekly limit used" (Fresh week headline).
-  const m = String(block).match(/(\d+)\s*%\s*(?:of\s+your\s+weekly\s+limit\s+)?used/i);
+  const m = String(block).match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*(?:of\s+your\s+weekly\s+limit\s+)?used/i);
   if (!m) return null;
-  return claudeClampPct(parseInt(m[1], 10));
+  return parseQuotaPct(m[1]);
 }
 
 function claudeBarePct(block) {
@@ -300,9 +314,9 @@ function claudeBarePct(block) {
   // 2026-12 rows dropped "used" next to the bar ("This week 6%", "Current session 38%").
   // Never take Fable's "8% of Fable limit" or the "Up to 50% of your weekly limit" cap.
   const cleaned = String(block).replace(/up to\s+\d+\s*%[^\n]*/ig, '');
-  const m = cleaned.match(/(\d+)\s*%(?!\s*of\s+Fable)/i);
+  const m = cleaned.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%(?!\s*of\s+Fable)/i);
   if (!m) return null;
-  return claudeClampPct(parseInt(m[1], 10));
+  return parseQuotaPct(m[1]);
 }
 
 function claudeRowUsed(block) {
@@ -354,8 +368,8 @@ function parseClaudeUsage(T) {
   T = claudeUsageSlice(T);
   if (!claudeLooksLikeUsage(T)) return null;
 
-  const headline = T.match(/(\d+)\s*%\s*of\s+your\s+weekly\s+limit\s+used/i);
-  const headlineWeekly = headline ? claudeClampPct(parseInt(headline[1], 10)) : null;
+  const headline = T.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*of\s+your\s+weekly\s+limit\s+used/i);
+  const headlineWeekly = headline ? parseQuotaPct(headline[1]) : null;
 
   const weeklyBlock = codexBlock(T, CLAUDE_WEEKLY_START, CLAUDE_WEEKLY_END);
   const weeklyRow = claudeParentRow(weeklyBlock);
@@ -363,8 +377,8 @@ function parseClaudeUsage(T) {
   if (weekly == null) weekly = claudeRowUsed(weeklyRow);
   // A product may render before the total. Never substitute its percentage.
   if (weekly == null) {
-    const available = T.match(/(\d+)\s*%\s*of\s+your\s+weekly\s+limit\s+is\s+available/i);
-    if (available && Number(available[1]) <= 100) weekly = 100 - Number(available[1]);
+    const available = T.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*of\s+your\s+weekly\s+limit\s+is\s+available/i);
+    if (available) weekly = quotaPctLeft(available[1]);
   }
   const sessionBlock = codexBlock(T, /Current session/i, CLAUDE_SESSION_END);
   const session = claudeRowUsed(claudeParentRow(sessionBlock));
@@ -489,8 +503,8 @@ function grokUsedFromKind(value, kind) {
   else if (kind === 'usedFraction') used = value * 100;
   else if (kind === 'remainingFraction') used = (1 - value) * 100;
   else return null;
-  used = Math.round(used);
-  if (used < 0 || used > 100) return null;
+  used = parseQuotaPct(used);
+  if (used == null) return null;
   return used;
 }
 

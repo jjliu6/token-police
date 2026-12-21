@@ -100,6 +100,24 @@ check(findSendButton(composerWith([geminiSend], [])) === geminiSend, 'Gemini .se
 const stop = btn({ testid: 'stop-button', aria: 'Stop streaming' });
 check(findSendButton(composerWith([stop], [])) === null, 'stop button must not be treated as send');
 
+// Gemini/Grok can keep an unlabeled send icon outside the composer. Tier 3
+// must return that host; a decoy label on the same icon still loses.
+{
+  const iconBtn = btn({});
+  const icon = {
+    tagName: 'MAT-ICON',
+    getAttribute: (n) => (n === 'fonticon' ? 'send' : null),
+    parentElement: iconBtn,
+  };
+  const outside = { closest: () => null, parentElement: null, isContentEditable: true, textContent: '' };
+  const prev = ctxObj.document.querySelectorAll;
+  ctxObj.document.querySelectorAll = (sel) => (String(sel).includes('mat-icon') ? [icon] : []);
+  check(findSendButton(outside) === iconBtn, 'unlabeled send-icon host outside the composer must be usable');
+  iconBtn.getAttribute = (n) => (n === 'aria-label' ? 'Send feedback' : null);
+  check(findSendButton(outside) === null, 'send icon on a feedback button must not be clicked');
+  ctxObj.document.querySelectorAll = prev;
+}
+
 check(!composerHasPrompt({ isContentEditable: true, textContent: 'x'.repeat(200) }, 'x'.repeat(200) + ' final answer'), 'matching prefix cannot certify a full answer');
 check(composerHasPrompt({ isContentEditable: true, textContent: 'line one\n\nline two' }, 'line one\nline two'), 'whitespace-normalized multiline prompt still matches');
 

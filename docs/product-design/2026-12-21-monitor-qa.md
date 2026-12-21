@@ -30,7 +30,7 @@ Code and synthetic fixtures only. Plan names are optional display metadata, **no
 
 Independent review on 2026-12-21 used separate models for quota selection, UI layout, Analytics boundaries and Cross-check/Grok regressions. Accepted fixes: late sibling windows, tokens-only reactivation, late writes across a tracking period, expired known constraints, cross-reset burn/alerts, Grok headline vs slice sum, short-panel Settings scroll, and stale badge copy. Remaining gaps stay in P0-08.
 
-For an internal trial, unzip `dist/token_police-1.9.0.zip` and load the directory containing `manifest.json` in `chrome://extensions` → Developer mode → Load unpacked. Use a separate, signed-out profile for preview; the normal hourly auto-check is unchanged. Disable it in settings before signing in. Do not install over a working profile without a backup. Rollback: disable the preview, return to the original profile and prior build. No public release or hosted deployment is part of this check.
+For an internal trial, unzip `dist/token_police-1.9.1.zip` and load the directory containing `manifest.json` in `chrome://extensions` → Developer mode → Load unpacked. Use a separate, signed-out profile for preview; the normal hourly auto-check is unchanged. Disable it in settings before signing in. Do not install over a working profile without a backup. Rollback: disable the preview, return to the original profile and prior build. No public release or hosted deployment is part of this check.
 
 ## P0-08 — only after consent
 

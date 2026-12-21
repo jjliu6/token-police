@@ -269,6 +269,32 @@ if (three[1].top === three[2].top) problems.push('3-tile right pair must be stac
 // A missing/garbage screen must not crash — fall back to a sane full rect.
 if (tileRects(2, null).length !== 2) problems.push('tileRects must tolerate a missing screen');
 
+// Quota-window foundation: retain exact observation metadata, distinguish
+// zero from unavailable, and let future callers classify eligibility explicitly.
+const limitingQuotaWindow = vm.runInContext('limitingQuotaWindow', ctx);
+const quotaRemaining = vm.runInContext('quotaRemaining', ctx);
+const shortWindow = Object.freeze({ label: '5 hours', percent_left: 75, resets_at: 1234, scope: 'shared' });
+const weekWindow = Object.freeze({ label: 'Weekly', percent_left: 30, resets_at: 5678, scope: 'shared' });
+const extraWindow = Object.freeze({ label: 'Other models', percent_left: 1, resets_at: 9999, pool: 'alt', scope: 'other' });
+const unknownWindow = Object.freeze({ label: 'Unknown', percent_left: 2 });
+const known = (limit) => limit.scope === 'shared';
+const windows = Object.freeze({ limits: Object.freeze([shortWindow, weekWindow, extraWindow]) });
+if (limitingQuotaWindow(windows) !== weekWindow || quotaRemaining(windows) !== 30) problems.push('select actual limiting standard window and preserve reset metadata');
+if (limitingQuotaWindow({ limits: [weekWindow, shortWindow] }) !== weekWindow) problems.push('limiting window must not depend on array order for unequal percentages');
+if (limitingQuotaWindow({ limits: [shortWindow] }, known) !== shortWindow) problems.push('single-window accounts retain their real window');
+if (limitingQuotaWindow({ limits: [weekWindow] }, known) !== weekWindow) problems.push('weekly-only account needs no invented 5h limit');
+if (limitingQuotaWindow(windows, (limit) => limit.scope === 'other') !== extraWindow) problems.push('explicit other-pool activity can use its own window');
+if (limitingQuotaWindow({ limits: [unknownWindow, weekWindow] }, known) !== weekWindow) problems.push('unknown scope must not become primary in scope-aware selection');
+if (limitingQuotaWindow({ limits: [weekWindow] }, () => 'unknown') !== null) problems.push('classification must return exactly true');
+const zeroWindow = { label: 'Weekly', percent_left: 0 };
+if (limitingQuotaWindow({ limits: [shortWindow, zeroWindow] }) !== zeroWindow || quotaRemaining({ limits: [zeroWindow] }) !== 0) problems.push('zero is a real observed exhaustion');
+const invalid = { limits: [null, {}, { percent_left: NaN }, { percent_left: Infinity }, { percent_left: -1 }, { percent_left: 101 }, { percent_left: '5' }] };
+for (const row of [null, {}, { limits: [] }, invalid, { limits: [extraWindow] }]) {
+  if (limitingQuotaWindow(row) !== null || quotaRemaining(row) !== null) problems.push('invalid, absent or alternate-only default windows must remain unavailable');
+}
+const tied = { label: 'Another period', percent_left: 30 };
+if (limitingQuotaWindow({ limits: [weekWindow, tied] }) !== weekWindow) problems.push('tie retains first observation deterministically');
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);

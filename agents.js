@@ -128,15 +128,26 @@ function leftoverOf(agent, map) {
   return quotaRemaining(row);
 }
 
-// Shared by the floating badge, Cross-check and Dispatch.
-function quotaRemaining(row) {
+// Return the observation (including its window label and reset metadata), not
+// merely the percentage. The default preserves legacy dispatch/badge/review
+// behavior. Future scope-aware callers must supply a classifier that returns
+// exactly true for an applicable window; unknown scope must not be inferred.
+function limitingQuotaWindow(row, isApplicable = (limit) => limit.pool !== 'alt') {
   const limits = row && Array.isArray(row.limits) ? row.limits : [];
-  let left = null;
-  limits.forEach((l) => {
-    if (!l || l.pool === 'alt' || !Number.isFinite(l.percent_left) || l.percent_left < 0 || l.percent_left > 100) return;
-    if (left == null || l.percent_left < left) left = l.percent_left;
-  });
-  return left;
+  let selected = null;
+  for (const limit of limits) {
+    if (!limit || !Number.isFinite(limit.percent_left) || limit.percent_left < 0 || limit.percent_left > 100) continue;
+    if (isApplicable(limit) !== true) continue;
+    if (selected === null || limit.percent_left < selected.percent_left) selected = limit;
+  }
+  return selected;
+}
+
+// Shared by the floating badge, Cross-check and Dispatch. Keep the existing
+// numeric contract while scope-aware display work is developed separately.
+function quotaRemaining(row) {
+  const selected = limitingQuotaWindow(row);
+  return selected === null ? null : selected.percent_left;
 }
 
 function isDispatchReady(agent, map) {

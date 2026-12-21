@@ -593,6 +593,150 @@ Available 3
   check('single slice: reset', p && p.reset, 'October 29, 2026 at 11:20 AM');
 }
 
+// --- PR #76 regressions: explicit weekly headline must never be overridden by slice sum ---
+{
+  const GROK_OCT_2026 = `
+Usage
+Weekly limit reached
+You hit your weekly limit. Switch to SuperGrok Plus for more usage.
+Weekly SuperGrok Limit
+100% used
+Resets October 8, 2026 at 11:20 AM
+Chat 41%
+Grok Build 38%
+Automations 12%
+App Builder 9%
+Extra Usage Credits
+$0.00
+Additional Credits
+Auto Top-Up
+`;
+  const p = parseGrokUsage(GROK_OCT_2026);
+  check('2026-10 modal: weekly headline is 100% used', p && p.used, 100);
+  check('2026-10 modal: leftover is 0, not Grok Build 38', p && leftover(p.used), 0);
+  check('2026-10 modal: slices keep Chat / Grok Build / Automations / App Builder', p && p.breakdown.map((x) => x.name + ' ' + x.percent), [
+    'Chat 41', 'Grok Build 38', 'App Builder 9', 'Automations 12',
+  ]);
+
+  const noisyUsed = `chat history\nGrok Build 38%\nYour disk is 9% used\n${GROK_OCT_2026}`;
+  const n = parseGrokUsage(noisyUsed);
+  check('chat-history percents cannot override weekly headline', n && leftover(n.used), 0);
+
+  // Explicit headline smaller than slice sum (e.g. slices sum to 100% share of usage):
+  // headline MUST win instead of being overridden by catSum.
+  const headlineBelowSlices = `
+Weekly SuperGrok Limit
+20% used
+Resets October 8, 2026 at 11:20 AM
+Chat 41%
+Grok Build 38%
+Automations 12%
+App Builder 9%
+Extra Usage Credits
+`;
+  const h = parseGrokUsage(headlineBelowSlices);
+  check('explicit 20% headline is not overridden by 100% slice sum', h && h.used, 20);
+  check('explicit 20% headline keeps 80% leftover', h && leftover(h.used), 80);
+
+  // Explicit 0% used with non-zero slices must stay 0% used (100% left).
+  const zeroWithSlices = `
+Weekly SuperGrok Limit
+0% used
+Resets October 8, 2026 at 11:20 AM
+Chat 16%
+App Builder 10%
+Extra Usage Credits
+`;
+  const z = parseGrokUsage(zeroWithSlices);
+  check('explicit 0% headline is not overridden by stale slices', z && z.used, 0);
+
+  // Explicit "remaining" headline must not be overridden by slices summing higher.
+  const remainingWithSlices = `
+SuperGrok Weekly Limit
+93% remaining
+Resets October 8, 2026 at 11:20 AM
+Chat 41%
+Grok Build 38%
+Extra Usage Credits
+`;
+  const r = parseGrokUsage(remainingWithSlices);
+  check('explicit 93% remaining headline is not overridden by slices', r && r.used, 7);
+
+  // Split NumberFlow digits must resolve from the headline even when slices disagree.
+  const splitDisagree = `
+Weekly SuperGrok Limit SuperGrok
+Resets October 8, 2026 at 11:20 AM
+Total Usage
+3
+3
+%
+used
+Chat 16%
+Imagine 1%
+Extra Usage Credits
+`;
+  const sd = parseGrokUsage(splitDisagree);
+  check('split headline digits (33%) beat incomplete slice sum (17%)', sd && sd.used, 33);
+
+  const split100 = `
+Weekly SuperGrok Limit
+1
+0
+0
+%
+used
+Resets October 8, 2026 at 11:20 AM
+Chat 41%
+Extra Usage Credits
+`;
+  const s100 = parseGrokUsage(split100);
+  check('split 3-digit headline (100% used) resolves directly', s100 && s100.used, 100);
+
+  // Preceding multi-digit number (e.g. year) must not glue onto a following headline.
+  const yearBefore = `
+Weekly SuperGrok Limit
+2026
+33% used
+Extra Usage Credits
+`;
+  const yb = parseGrokUsage(yearBefore);
+  check('preceding year does not glue onto 33% used headline', yb && yb.used, 33);
+
+  // Slice aria-labels before an explicit headline must not hijack the headline.
+  const ariaThenHeadline = `
+Weekly SuperGrok Limit
+App Builder 10% used
+Automations 6% used
+Chat 16% used
+40% used
+Extra Usage Credits
+`;
+  const ah = parseGrokUsage(ariaThenHeadline);
+  check('slice aria-labels before headline do not hijack 40% used', ah && ah.used, 40);
+
+  // Unknown slice does not distort leftover and stays in breakdown.
+  const unknownSlice = `
+Weekly SuperGrok Limit SuperGrok
+Resets October 8, 2026 at 11:20 AM
+40% used
+Chat 21%
+Widgets 11%
+Automations 8%
+Extra Usage Credits
+`;
+  const u = parseGrokUsage(unknownSlice);
+  check('unknown slice does not distort explicit 40% headline', u && leftover(u.used), 60);
+  check('unknown slice stays in breakdown', u && u.breakdown.find((x) => x.name === 'Widgets')?.percent, 11);
+
+  // Multi-section innerText + Shadow DOM deep copy: explicit headline in deep copy
+  // must beat slice fallback in innerText while keeping breakdown.
+  const innerSlicesOnly = `Usage\nWeekly SuperGrok Limit\nused\nResets October 29, 2026 at 11:20 AM\n•\nChat\n1%\nExtra Usage Credits`;
+  const deepHeadlineOnly = `Usage\nWeekly SuperGrok Limit\n44%\nused\nResets October 29, 2026 at 11:20 AM\nExtra Usage Credits`;
+  const ms = parseGrokUsage(innerSlicesOnly + '\n' + deepHeadlineOnly);
+  check('deep copy explicit headline beats innerText slice fallback', ms && ms.used, 44);
+  check('deep copy headline still preserves innerText breakdown', ms && ms.breakdown.map((x) => x.name + ':' + x.percent), ['Chat:1']);
+}
+
 if (failed) {
   console.error(`\n${failed} test(s) failed`);
   process.exit(1);

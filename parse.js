@@ -35,7 +35,7 @@ function grokCategories(section) {
   let g;
   while ((g = generic.exec(section))) {
     const name = g[2].trim();
-    if (/used|usage|limit|total|reset|credit/i.test(name)) continue;
+    if (/used|usage|limit|total|reset|credit|supergrok/i.test(name)) continue;
     if (bd.some((x) => x.name.toLowerCase() === name.toLowerCase())) continue;
     if (taken.some((i) => Math.abs(i - g.index) < 3)) continue;
     bd.push({ name, percent: parseInt(g[3], 10) });
@@ -48,41 +48,94 @@ function grokReset(T) {
   return m ? m[1].trim() : null;
 }
 
+// NumberFlow can split a 2-3 digit weekly percentage across lines ("3\n3\n%\nused").
+// Stitch single-digit lines before "%" without gluing preceding multi-digit numbers.
+function grokJoinUsedDigits(section) {
+  return String(section).replace(
+    /(^|[^\d])(\d)(?:[\t ]*\n[\t ]*(\d)){1,2}[\t ]*(?:\n[\t ]*)*%(?:[\t ]*(?:\n[\t ]*)*(used|remaining|left)\b)?/gi,
+    (full, pre, _d1, _d2, word) => {
+      const digits = full.slice(pre.length).replace(/\D+/g, '');
+      if (Number(digits) > 100) return full;
+      return pre + digits + '%' + (word ? ' ' + word : '');
+    }
+  );
+}
+
+// Slice aria labels ("App Builder 10% used") are category slices, not the weekly headline.
+function grokIsSlicePrefix(s, index) {
+  const tail = (s.slice(Math.max(0, index - 80), index).split(/\n/).pop() || '')
+    .trim()
+    .replace(/^[•·\-*]\s*/, '');
+  return /^[A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z][A-Za-z0-9]*){0,4}$/.test(tail)
+    && !/^(?:total\s+usage|weekly\s+supergrok\s+limit(?:\s+supergrok)?|supergrok\s+weekly\s+limit|supergrok|weekly\s+limit)$/i.test(tail);
+}
+
+function grokHeadlineUsed(section) {
+  const s = grokJoinUsedDigits(section);
+  const total = s.match(/Total Usage\s+(\d{1,3})\s*%/i);
+  if (total && !/^\s*(?:remaining|left)\b/i.test(s.slice(total.index + total[0].length))) {
+    const n = parseInt(total[1], 10);
+    if (n >= 0 && n <= 100) return n;
+  }
+  const usedRe = /(\d{1,3})\s*%\s*used\b/gi;
+  let m;
+  while ((m = usedRe.exec(s))) {
+    const n = parseInt(m[1], 10);
+    if (n < 0 || n > 100) continue;
+    if (grokIsSlicePrefix(s, m.index)) continue;
+    return n;
+  }
+  const leftRe = /(\d{1,3})\s*%\s*(?:remaining|left)\b/gi;
+  while ((m = leftRe.exec(s))) {
+    const n = parseInt(m[1], 10);
+    if (n < 0 || n > 100) continue;
+    if (grokIsSlicePrefix(s, m.index)) continue;
+    return 100 - n;
+  }
+  return null;
+}
+
 function grokTotalUsed(section, catSum, catCount) {
-  let used = null;
-  const total = section.match(/Total Usage[\s\S]{0,200}?(\d+)\s*%/i);
-  if (total && !/^\s*(?:remaining|left)\b/i.test(section.slice(total.index + total[0].length))) used = parseInt(total[1], 10);
-  if (used == null) {
-    const m = section.match(/(\d+)\s*%\s*used/i);
-    if (m) used = parseInt(m[1], 10);
+  let used = grokHeadlineUsed(section);
+  // Never override an explicit weekly headline with the category slice sum.
+  // Fall back to slices only when the big NumberFlow headline is absent.
+  if (used == null && catCount >= 1 && catSum >= 0 && catSum <= 100) {
+    used = catSum;
   }
-  if (used == null) {
-    const left = section.match(/(\d{1,3})\s*%\s*(?:remaining|left)\b/i);
-    if (left && Number(left[1]) <= 100) used = 100 - Number(left[1]);
-  }
-  // Category slices on this page always add up to the weekly total. Prefer
-  // that sum when the first "N% used" is a red herring or a mid-animation frame.
-  if (catCount >= 2 && catSum >= 0 && catSum <= 100) {
-    if (used == null || used < catSum - 1) used = catSum;
-  }
-  // Early in the week there is often a single slice ("Chat 1%"). The big
-  // "N% used" is drawn so innerText cannot see it, so one slice is all we have.
-  if (used == null && catCount === 1 && catSum >= 0 && catSum <= 100) used = catSum;
   if (used == null || used < 0 || used > 100) return null;
   return used;
 }
 
 function parseGrokUsage(T) {
   if (!T || !/SuperGrok/i.test(T)) return null;
-  for (const section of grokUsageSections(T)) {
+  const sections = grokUsageSections(T);
+  const parsed = sections.map((section) => {
     const breakdown = grokCategories(section);
     const catSum = breakdown.reduce((s, x) => s + x.percent, 0);
-    const used = grokTotalUsed(section, catSum, breakdown.length);
+    return {
+      section,
+      breakdown,
+      headline: grokHeadlineUsed(section),
+      catSum,
+    };
+  });
+  const anyBreakdown = (parsed.find((p) => p.breakdown.length) || {}).breakdown || [];
+  for (const item of parsed) {
+    if (item.headline != null) {
+      return {
+        used: item.headline,
+        reset: grokReset(item.section) || grokReset(T),
+        breakdown: item.breakdown.length ? item.breakdown : anyBreakdown,
+      };
+    }
+  }
+  for (const item of parsed) {
+    const used = grokTotalUsed(item.section, item.catSum, item.breakdown.length);
     if (used == null) continue;
     return {
       used,
-      reset: grokReset(section) || grokReset(T),
-      breakdown,
+      reset: grokReset(item.section) || grokReset(T),
+      breakdown: item.breakdown,
     };
   }
   return null;

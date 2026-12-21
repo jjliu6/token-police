@@ -2195,7 +2195,7 @@ function runCrosscheck() {
   }
   chrome.runtime.sendMessage({ type: 'reviewOpen', job, windowId: crosscheckSourceWindowId }, (opened) => {
     if (chrome.runtime.lastError) {
-      if (note) note.textContent = t('crosscheckError');
+      if (note) note.textContent = crosscheckNamed('crosscheckError', 'crosscheckErrorGeneric');
       return;
     }
     const one = (opened && opened[0]) || job;

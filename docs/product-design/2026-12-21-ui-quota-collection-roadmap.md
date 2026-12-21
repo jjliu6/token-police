@@ -122,7 +122,7 @@ Effort estimates are focused developer/agent hours plus real elapsed observation
 
 ## 6. Branching, coordination and status
 
-- Source-of-truth: this doc (proposed PR from main) and the latest test/report in each working PR. Use stable task IDs above in commit/PR descriptions. Do not duplicate a task already underway; report owner/branch/head and completed gates.
+- Source-of-truth for current execution status: [`docs/ROADMAP.md`](../ROADMAP.md) and the latest verified evidence in linked working PRs. This dated document preserves product decisions, design rationale and acceptance details. Use stable task IDs above in commit/PR descriptions. Do not duplicate a task already underway; report owner/branch/head and completed gates. Follow the collaboration rules in [`AGENTS.md`](../../AGENTS.md).
 - Recommended integration branch from #89 pinned head; use #94 as visual source, not wholesale merge. Code-only foundation can land on this draft with harmless tests before any UI changes; visual changes get preview evidence. Reconcile latest main before final final-release candidate.
 - Background collection work on dedicated experiment branch after P1-01, no release-version bump and never enable broad live capture by default. No new manifests/permissions without review.
 - Initial status on 2026-12-21: design and schedule drafted; earlier HTML mock reviewed; prior independent prototype passed mock Chromium checks. #89 and #94 remain open. New implementation tasks not assumed complete merely because discussed. All production releases and Pages deployments remain unapproved.
@@ -140,3 +140,25 @@ Product owner confirmed overall dashboard direction on 2026-12-21. Proposed scop
 | P1/P2 | 待实验 / 研究 | No resident tabs, new permissions or live collection enabled yet. |
 
 #96 builds on #89 only, so it must not be merged independently into main. The selector preserves the legacy numeric contract; it explicitly supports a caller-supplied eligibility predicate but does not yet classify each platform or check freshness. No UI was changed; full regression/real-account QA is still pending. No merge, release or deployment authorized.
+
+
+## 7. Product positioning follow-up (2026-12-21)
+
+Product owner explicitly clarified the target group: **non-programmers / AI-native knowledge workers**, especially product managers, researchers, founders and other people working with multiple AI products. The Orca comparison is a useful conceptual reference, not a goal of cloning its UI or feature set. Orca is oriented around developers and coding workspaces; Token Police should provide analogous AI-management visibility without demanding knowledge of terminals, Git worktrees or coding-specific infrastructure. See [Orca product documentation](https://orca.dev/docs) and [usage documentation](https://orca.dev/docs/agents/usage-tracking).
+
+The near-term product remains *AI Usage Analytics*: understand AI consumption and usage behavior across providers. Dispatch and Cross-check support existing multi-AI workflows; new orchestration and advanced task-management features are not required for v1.9.0 and must not compete with core monitoring/analytics reliability. Design for natural language, clear explanations and low setup friction. Product/agent/workspace expansion is a research direction, not an already delivered capability.
+
+### 7.1 Browser extension, account-level observation, cross-device coverage
+
+The extension observes the provider's signed-in account quota/usage display rather than logging all activity on the browser or inspecting users' desktop/mobile applications. For usage that actually shares the same account, workspace and allowance, requests originating from a desktop app, phone, CLI/IDE, or cloud-delegated task can change the same observed meter. Provider surface and plan differences must be verified, not assumed:
+
+- [Claude usage limits](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) explicitly describe shared account limits across Claude surfaces, with exceptions such as proactive Duet work affecting weekly rather than five-hour quota.
+- [Codex usage with ChatGPT plans](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) describes plan-dependent shared allowance and separate API-key billing. Quota/account/workspace differences and reporting latency must be tested.
+- Other providers: record verified source, plan, scope, coverage and refresh lag in P0-03/P1-01 capability matrix. Do not generalize the above evidence to all providers.
+- Label account observations as aggregate usage, not device attribution. A delta is not a precise per-request token count, device event, active human time or proof of which application generated it. Do not infer sources without additional authorized evidence.
+- Current extension background collection requires a running browser, valid signed-in session and reachable provider; browser sleep/closure, outages, auth failures and machine shutdown are coverage gaps. A resident browser tab is not a hosted cloud service. No hosted sessions, credentials, desktop agents, cross-device identity service, or server-side collection are approved by this direction. Real hosted collection would need separate design/consent/security review.
+- Acceptance: with owner-approved same-account desktop/CLI/mobile tests, take a baseline provider observation, perform a small normal task on the other surface, observe the account's reported change and refresh lag, and verify that only the actual observable quota pool changes. Test separate accounts/API usage where practical, no-change/rounding cases, stale/gap states and manual refresh. Label inconclusive evidence as such; do not consume substantial allowance or access other accounts without authorization. Keep test evidence anonymized. Add these cases to P0-03/P0-08/P1-01/P1-03.
+
+### 7.2 Development coordination
+
+Owner approved a stable shared roadmap (`docs/ROADMAP.md`) and mandatory read/update instructions in `AGENTS.md`. All planning, implementation, experiment evidence, and unresolved decisions must survive session handoffs; use the repository, not only chat history. The current docs PR is #95 and the quota foundation PR is #96. No formal code release, merge, or deployment is approved in this session; main automation remains a separate release/deployment gate.

@@ -14,6 +14,7 @@ const check = (cond, msg) => { if (!cond) problems.push(msg); };
 
 // --- float.js helpers ---
 const fctx = vm.createContext({ Math, Number, String, Object, Array, isFinite });
+vm.runInContext(readFileSync(resolve(root, 'analytics-normalize.js'), 'utf8'), fctx);
 vm.runInContext(readFileSync(resolve(root, 'agents.js'), 'utf8'), fctx);
 vm.runInContext(readFileSync(resolve(root, 'float.js'), 'utf8'), fctx, { filename: 'float.js' });
 const F = vm.runInContext('globalThis.TPFloat', fctx);
@@ -42,6 +43,18 @@ check(F.ringColor(null) === '#8e98a8', 'unknown remaining uses muted gray');
 check(F.ringColor(12) === '#f07a7a', 'low remaining uses rose');
 check(F.ringColor(32) === '#e7b85a', 'mid remaining uses amber');
 check(F.ringColor(72) === '#45d6a4', 'healthy remaining uses mint');
+const cached = fctx.quotaMapForView({
+  agents: {
+    'claude-code': { scraped_at: Date.now(), limits: [{ label: 'Session (5h)', percent_left: 0 }] },
+    codex: { scraped_at: Date.now() - 3 * 3600000, limits: [{ label: 'Weekly', percent_left: 78 }] },
+    cursor: { scraped_at: Date.now(), limits: [{ label: 'Other Models', percent_left: 91 }] },
+    gemini: { scraped_at: Date.now(), limits: [{ label: 'Current usage', percent_left: 70 }] },
+    'grok-build': { scraped_at: Date.now(), limits: [{ label: 'Weekly (SuperGrok)', percent_left: 80 }] },
+  },
+  analyticsCtl: { seg: { 'grok-build': 1 } },
+});
+const fresh = F.quotaRows(cached, {});
+check(fresh.length === 1 && fresh[0].pct === 0, 'float skips prior accounts, stale, unknown and independent-only meters, not zero');
 
 const floatSource = readFileSync(resolve(root, 'float.js'), 'utf8');
 check(/svg:rect/.test(floatSource) && /core-pct/.test(floatSource), 'badge uses a rounded-square ring with an inset percentage');

@@ -102,7 +102,7 @@
   function ringColor(pct) {
     if (pct == null) return '#8e98a8';
     if (pct < 20) return '#f07a7a';
-    if (pct < 40) return '#e7b85a';
+    if (pct <= 50) return '#e7b85a';
     return '#45d6a4';
   }
 
@@ -537,13 +537,16 @@
     }
   });
 
-  const KEYS = ['uiTheme', 'floatBadge', 'floatPos', 'agents', 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
+  const quotaKeys = ['agents', 'analyticsCtl', 'latestAttempts'];
+  const readings = {};
+  const KEYS = ['uiTheme', 'floatBadge', 'floatPos', ...quotaKeys, 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
   chrome.storage.local.get(KEYS, (res) => {
     res = res || {};
     state.theme = res.uiTheme;
     state.hidden = res.floatBadge === false;
     state.pos = res.floatPos || null;
-    state.agents = res.agents || {};
+    for (const k of quotaKeys) readings[k] = res[k];
+    state.agents = quotaMapForView(readings);
     state.enabled = res.enabledAgents || {};
     state.lang = langOf(res.uiLang);
     state.nudge = res.moveNudge || null;
@@ -558,7 +561,11 @@
       let dirty = false;
       if (changes.uiTheme) { state.theme = changes.uiTheme.newValue; dirty = true; }
       if (changes.floatBadge) { state.hidden = changes.floatBadge.newValue === false; dirty = true; }
-      if (changes.agents) { state.agents = changes.agents.newValue || {}; dirty = true; }
+      if (quotaKeys.some(k => changes[k])) {
+        for (const k of quotaKeys) if (changes[k]) readings[k] = changes[k].newValue;
+        state.agents = quotaMapForView(readings);
+        dirty = true;
+      }
       if (changes.enabledAgents) { state.enabled = changes.enabledAgents.newValue || {}; dirty = true; }
       if (changes.uiLang) { state.lang = langOf(changes.uiLang.newValue); dirty = true; }
       if (changes.moveNudge) { state.nudge = changes.moveNudge.newValue || null; dirty = true; }
@@ -587,6 +594,6 @@
     lastHref = location.href;
     const lost = state.built && host && !host.isConnected;
     if (lost) state.built = false;
-    if (moved || lost || (ticks % 20 === 0 && !state.menu)) render();
+    if (moved || lost || (ticks % 20 === 0 && !drag)) render();
   }, 3000);
 })();

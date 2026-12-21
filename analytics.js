@@ -235,7 +235,7 @@
     state.overview = overview;
     const t1 = performance.now();
     state.data = data;
-    state.model = analyticsBuildModel(data, { now, rangeDays: state.rangeDays, agents: AGENTS });
+    state.model = analyticsBuildModel(data, { now, rangeDays: state.rangeDays, agents: AGENTS, ctl: state.demo ? null : state.ctl });
     // Keep an explicit choice. Re-pick only when nothing valid is selected, or
     // when "All quotas" was merely the fallback of an empty first run.
     if ((state.sel !== 'all' && !selectedSeries()) || (state.sel === 'all' && state.selAuto)) {
@@ -545,9 +545,12 @@
           onclick: (e) => { e.stopPropagation(); state.expanded[agentId] = !open; renderTable(); },
         }));
       }
+      const per = m.periods && m.periods[agentId];
+      if (per && per.pending) who.appendChild(h('span', { class: 'fail', style: 'color:var(--muted)', text: per.since ? t('anPeriodPendingSince', { when: fDateTime(per.since) }) : t('anPeriodPending') }));
+      else if (per && (per.earlierReadings || per.earlierDefinition)) who.appendChild(h('span', { class: 'fail', style: 'color:var(--muted)', title: t('anPeriodEarlierTip'), text: t('anPeriodEarlier', { n: fNum(per.earlierReadings + per.earlierDefinition) }) }));
       body.appendChild(h('tr', { class: 'agent' }, h('td', { colspan: 7 }, who)));
       if (!rows.length) {
-        body.appendChild(h('tr', null, h('td', { colspan: 7, class: 'muted', style: 'padding-left:29px', text: t('anNoReadings') })));
+        body.appendChild(h('tr', null, h('td', { colspan: 7, class: 'muted', style: 'padding-left:29px', text: per && per.pending ? t('anPeriodWaiting') : t('anNoReadings') })));
         return;
       }
       rows.filter((x) => open || needs(x)).forEach((sr) => {
@@ -727,7 +730,7 @@
       else { flush(); span = [from, iv.b]; }
     }
     flush();
-    const fails = ((state.data.events && state.data.events[sr.agentId]) || []).filter((e) => e.t >= m.range.from && e.t <= m.range.to);
+    const fails = ((m.events && m.events[sr.agentId]) || []).filter((e) => e.t >= m.range.from && e.t <= m.range.to);
     const showFails = fails.length > 0 && fails.length <= 160;
     if (showFails) fails.forEach((e) => {
       const fx = x(e.t);
@@ -1194,17 +1197,14 @@
       dlg.appendChild(h('div', { class: 'acts' },
         h('button', { class: 'btn', type: 'button', text: t('anCancel'), onclick: close }),
         h('button', { class: 'btn primary', type: 'button', text: t('anDlgPeriodGo'), onclick: async () => {
-          const ctl = Object.assign({}, state.ctl);
-          const seg = Object.assign({}, ctl.seg);
           const ids = one && one.checked ? [sr.agentId] : AGENTS.map((a) => a.id);
-          ids.forEach((id) => { seg[id] = (Number(seg[id]) || 0) + 1; });
-          ctl.seg = seg;
-          ctl.segAt = Date.now();
+          const ctl = analyticsAdvanceSeg(state.ctl, ids, Date.now());
           state.ctl = ctl;
           await setLocal({ analyticsCtl: ctl });
           if (one && one.checked) note(sr.agentId, 'period'); else note('_', 'period');
           close();
           toast(t('anPeriodStarted'));
+          load();
         } })));
     });
   }
@@ -1272,7 +1272,13 @@
         render();
       }
       if (changes.analyticsHealth) { state.health = changes.analyticsHealth.newValue || null; if (!state.demo) render(); }
-      if (changes.analyticsCtl) { state.ctl = changes.analyticsCtl.newValue || {}; if (!state.demo) render(); }
+      if (changes.analyticsCtl) {
+        const before = JSON.stringify([(state.ctl || {}).seg, (state.ctl || {}).segTimes]);
+        state.ctl = changes.analyticsCtl.newValue || {};
+        // A new tracking period (from here or from the background) changes
+        // what the current view may show.
+        if (!state.demo) { if (JSON.stringify([state.ctl.seg, state.ctl.segTimes]) !== before) load(); else render(); }
+      }
       // A new reading (or a failed one) landed: pick it up, without scraping.
       if (!state.demo && (changes.agents || changes.latestAttempts)) {
         clearTimeout(reloadTimer);

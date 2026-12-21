@@ -64,6 +64,12 @@ const analyticsClipData = g('analyticsClipData');
 const analyticsDefinitions = g('analyticsDefinitions');
 const ANALYTICS_AI_PROMPT = g('ANALYTICS_AI_PROMPT');
 const analyticsExportParts = g('analyticsExportParts');
+const analyticsAdvanceSeg = g('analyticsAdvanceSeg');
+const analyticsCurrentSeg = g('analyticsCurrentSeg');
+const analyticsWindowScope = g('analyticsWindowScope');
+const analyticsIsDefaultScope = g('analyticsIsDefaultScope');
+const analyticsPeriodStarts = g('analyticsPeriodStarts');
+const analyticsScopeToCurrentPeriod = g('analyticsScopeToCurrentPeriod');
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -1087,5 +1093,200 @@ section = 'local midnight';
   eq('the decrease belongs to today', a.summary.daily.slice(-2).map((d) => d.confirmed), [0, 10]);
 }
 done('Local samples across midnight in one compressed UTC run');
+
+
+// ===========================================================================
+// Tracking periods: switching account or plan
+// ===========================================================================
+const modelAt = async (store, nowStr, ctl, extra) => {
+  const now = typeof nowStr === 'number' ? nowStr : T(nowStr);
+  const data = await store.query(0, now);
+  return analyticsBuildModel(data, Object.assign({ now, rangeDays: 30, agents: AGENTS, ctl }, extra));
+};
+const rowOf = (model, agentId, key) => model.series.find((x) => x.agentId === agentId && x.limitKey === key);
+
+section = 'seg helper';
+{
+  const base = { paused: false, seg: { codex: 2 }, segTimes: { codex: 500 }, retentionDays: 90 };
+  const frozen = JSON.stringify(base);
+  const next = analyticsAdvanceSeg(base, ['codex', 'cursor'], 1000);
+  eq('the input is not changed', JSON.stringify(base), frozen);
+  eq('named products move by one, others stay', [next.seg.codex, next.seg.cursor, next.seg['claude-code']], [3, 1, undefined]);
+  eq('the time is kept for each', [next.segTimes.codex, next.segTimes.cursor, next.segAt], [1000, 1000, 1000]);
+  eq('other settings are carried over', [next.paused, next.retentionDays], [false, 90]);
+  eq('a clock that went backwards never moves the boundary back', analyticsAdvanceSeg(base, ['codex'], 100).segTimes.codex, 500);
+  eq('works from nothing', analyticsAdvanceSeg(undefined, ['codex'], 7).seg, { codex: 1 });
+  eq('a junk counter counts as 0', [analyticsCurrentSeg({ seg: { codex: -3 } }, 'codex'), analyticsCurrentSeg({ seg: { codex: 'x' } }, 'codex'), analyticsCurrentSeg(null, 'codex'), analyticsCurrentSeg({ seg: { codex: 2.9 } }, 'codex')], [0, 0, 0, 2]);
+}
+
+section = 'seg time';
+{
+  const { store } = newStore();
+  // The new period began at 10:00; a reading taken at 09:58 reaches the queue
+  // at 10:02 and is written with the new counter. It still belongs to the old period.
+  const ctl = analyticsAdvanceSeg({}, ['codex'], T('2026-12-10 10:00'));
+  await feed(store, 'codex', 'weekly', [['2026-12-10 09:58', 70]], ctl);
+  await feed(store, 'codex', 'weekly', [['2026-12-10 10:05', 30]], ctl);
+  const runs = (await store.query(0, T('2026-12-10 12:00'))).series['codex|weekly'].runs;
+  eq('a reading from before the boundary stays in the earlier period', runs.map((r) => [r.pct, r.seg]), [[70, 0], [30, 1]]);
+  // …but only for the period that began at that moment: nothing is rewritten
+  // when no boundary time is known (older settings).
+  const { store: s2 } = newStore();
+  await feed(s2, 'codex', 'weekly', [['2026-12-10 09:58', 70]], { seg: { codex: 1 } });
+  eq('no recorded boundary time: the counter alone decides, as before', (await s2.query(0, T('2026-12-10 12:00'))).series['codex|weekly'].runs.map((r) => r.seg), [1]);
+}
+
+section = 'switch account';
+{
+  const { store } = newStore();
+  // Account A: five-hour and weekly. Account B has only a weekly bar.
+  await feed(store, 'codex', 'weekly', [['2026-12-08 09:00', 90], ['2026-12-08 09:40', 80], ['2026-12-09 09:00', 60]]);
+  await feed(store, 'codex', 'five_hour', [['2026-12-09 08:00', 40], ['2026-12-09 08:30', 20]]);
+  await feed(store, 'claude-code', 'weekly', [['2026-12-08 09:00', 90], ['2026-12-09 09:00', 70]]);
+  const before = await modelAt(store, '2026-12-09 10:00', {});
+  eq('before any change both windows show', before.series.filter((x) => x.agentId === 'codex').map((x) => x.limitKey).sort(), ['five_hour', 'weekly']);
+
+  const ctl = analyticsAdvanceSeg({}, ['codex'], T('2026-12-09 12:00'));
+  const pending = await modelAt(store, '2026-12-09 12:05', ctl);
+  eq('after the switch, before any new reading: nothing of the old account is current', pending.series.filter((x) => x.agentId === 'codex').length, 0);
+  eq('…it says why', [pending.periods.codex.pending, pending.periods.codex.since, pending.periods.codex.earlierReadings], [true, T('2026-12-09 12:00'), 5]);
+  eq('another product is untouched', rowOf(pending, 'claude-code', 'weekly').summary.latest.pct, 70);
+  eq('…and is not pending', pending.periods['claude-code'].pending, false);
+  eq('"recording since" still means the first reading ever', pending.overview.firstT, T('2026-12-08 09:00'));
+
+  await feed(store, 'codex', 'weekly', [['2026-12-09 12:10', 30], ['2026-12-09 12:50', 20]], ctl);
+  const now = await modelAt(store, '2026-12-09 19:00', ctl);
+  const wk = rowOf(now, 'codex', 'weekly');
+  eq('only the new account is current', [wk.summary.latest.pct, wk.analysis.runs.map((r) => r.pct)], [20, [30, 20]]);
+  eq('the old account\'s five-hour window is not shown for the new one', rowOf(now, 'codex', 'five_hour'), undefined);
+  eq('the fall from the old account\'s 60% to the new 30% is not consumption', wk.summary.totals.confirmedPp, 10);
+  eq('what was left out is counted', [now.periods.codex.pending, now.periods.codex.earlierReadings, now.periods.codex.earlierUntil], [false, 5, T('2026-12-09 09:00')]);
+  eq('the period started with the first reading of the new account', now.periods.codex.since, T('2026-12-09 12:10'));
+
+  // The old account's failed reads and notes do not follow into the new period.
+  const { store: s2 } = newStore();
+  await feed(s2, 'codex', 'weekly', [['2026-12-09 09:00', 60]]);
+  await s2.event('codex', T('2026-12-09 09:30'), 'fail', 'tab_timeout');
+  const c2 = analyticsAdvanceSeg({}, ['codex'], T('2026-12-09 12:00'));
+  await s2.event('codex', T('2026-12-09 12:30'), 'fail', 'not_signed_in');
+  const m2 = await modelAt(s2, '2026-12-09 13:00', c2);
+  eq('a failure from the old account is not the new period\'s', [m2.failures.codex.count, m2.failures.codex.last.code], [1, 'not_signed_in']);
+  eq('the events the dashboard draws are scoped the same way', m2.events.codex.map((e) => e.code), ['not_signed_in']);
+  const c3 = analyticsAdvanceSeg({}, ['codex'], T('2026-12-09 12:40'));
+  const m3 = await modelAt(s2, '2026-12-09 13:00', c3);
+  eq('a new period with no reading and no failure shows no old failure, event or reading', [m3.failures.codex, m3.events.codex, m3.series.filter((x) => x.agentId === 'codex').length], [undefined, undefined, 0]);
+}
+
+section = 'counter lost';
+{
+  const { store } = newStore();
+  // 0 → 1 → back to 0 (settings were cleared): the second 0 is a new period.
+  await feed(store, 'codex', 'weekly', [['2026-12-01 09:00', 90], ['2026-12-01 09:40', 80]], { seg: { codex: 0 } });
+  await feed(store, 'codex', 'weekly', [['2026-12-03 09:00', 50], ['2026-12-03 09:40', 40]], { seg: { codex: 1 } });
+  await feed(store, 'codex', 'weekly', [['2026-12-05 09:00', 95], ['2026-12-05 09:40', 85]], { seg: { codex: 0 } });
+  const data = await store.query(0, T('2026-12-06 00:00'));
+  eq('three periods, told apart where the number changes', analyticsPeriodStarts(data).codex.map((p) => [p.seg, p.from]), [[0, T('2026-12-01 09:00')], [1, T('2026-12-03 09:00')], [0, T('2026-12-05 09:00')]]);
+  const m = await modelAt(store, '2026-12-06 00:00', {});
+  const wk = rowOf(m, 'codex', 'weekly');
+  eq('only the last stretch is current, although its number equals the first', wk.analysis.runs.map((r) => r.pct), [95, 85]);
+  eq('its one fall is the only consumption', wk.summary.totals.confirmedPp, 10);
+  eq('four earlier readings are left out', m.periods.codex.earlierReadings, 4);
+  // And when the counter is lost AND no ctl is given at all, the data still decides.
+  const { store: s2 } = newStore();
+  await feed(s2, 'codex', 'weekly', [['2026-12-01 09:00', 90]], { seg: { codex: 3 } });
+  const m2 = await modelAt(s2, '2026-12-02 00:00', {});
+  eq('a counter that is behind the stored data changes nothing', [rowOf(m2, 'codex', 'weekly').summary.latest.pct, m2.periods.codex.pending], [90, false]);
+}
+
+section = 'definition change';
+{
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-01 09:00', 90], ['2026-12-02 09:00', 80], ['2026-12-03 09:00', 70], ['2026-12-04 09:00', 60]]);
+  const data = await store.query(0, T('2026-12-05 00:00'));
+  const runs = data.series['codex|weekly'].runs;
+  runs[0].rev = 1; runs[1].rev = 1; runs[2].rev = 2; runs[3].rev = 2;
+  const r = analyticsScopeToCurrentPeriod(data, {});
+  eq('readings under an older definition are not part of the current view', [r.data.series['codex|weekly'].runs.length, r.periods.codex.earlierDefinition, r.periods.codex.earlierReadings], [2, 2, 0]);
+  eq('the stored data was not changed by looking', runs.length, 4);
+}
+
+section = 'scope and coverage';
+{
+  eq('default windows', [analyticsWindowScope('codex', 'weekly'), analyticsWindowScope('claude-code', 'session_5h'), analyticsWindowScope('cursor', 'cursor_models')], ['default', 'default', 'default']);
+  eq('a separate pool is independent', analyticsWindowScope('cursor', 'other_models'), 'independent');
+  eq('an unknown window is never guessed', [analyticsWindowScope('gemini', 'current'), analyticsWindowScope('codex', 'x_new_bar'), analyticsWindowScope('nobody', 'weekly')], ['unknown', 'unknown', 'unknown']);
+  const isDefault = (agentId, label, pool) => analyticsIsDefaultScope(agentId, { label, pool });
+  eq('only a known default window limits normal activity', [isDefault('cursor', 'Cursor Models'), isDefault('cursor', 'Other Models'), isDefault('codex', 'Weekly'), isDefault('codex', 'Weekly', 'alt'), isDefault('codex', 'Brand new bar'), isDefault('gemini', 'Current usage')], [true, false, true, false, false, false]);
+  eq('…and always returns a real boolean', [analyticsIsDefaultScope('codex', null), analyticsIsDefaultScope('codex', {}), analyticsIsDefaultScope('codex', { label: 'Weekly' })], [false, false, true]);
+  const defs = analyticsDefinitions();
+  ok('every definition says scope, coverage and whether raw amounts exist', defs.every((d) => ['default', 'independent', 'unknown'].includes(d.scope) && d.account_coverage && d.coverage_verified === 'not_live_tested' && d.raw_amount === 'not_exposed'));
+  eq('documented shared allowances are labelled as such, the rest are not claimed', Object.fromEntries(['claude-code', 'codex', 'grok-build', 'cursor', 'grok-bot', 'gemini'].map((id) => [id, defs.find((d) => d.agent_id === id).account_coverage])),
+    { 'claude-code': 'shared_documented', codex: 'shared_plan_dependent', 'grok-build': 'unverified', cursor: 'unverified', 'grok-bot': 'unverified', gemini: 'unverified' });
+  ok('nothing is marked as verified on a live account', defs.every((d) => d.coverage_verified !== 'verified'));
+}
+
+section = 'raw amounts and unknown windows';
+{
+  const at = T('2026-12-10 09:00');
+  const tokensOnly = analyticsObservations({ id: 'codex', scraped_at: at, limits: [{ label: 'Weekly', tokens_used: 1200, percent_left: null }] }, { now: at }).obs;
+  eq('a window with only a raw amount and no percentage is not turned into a percentage', tokensOnly, []);
+  const bad = analyticsObservations({ id: 'codex', scraped_at: at, limits: [{ label: 'Weekly', percent_left: 140 }, { label: 'Five hour', percent_left: -3 }] }, { now: at }).obs;
+  eq('out-of-range percentages are refused, not clamped to 0 or 100', bad, []);
+  const snap = analyticsObservations({ id: 'codex', scraped_at: at, limits: [{ label: 'Mystery bar', percent_left: 33, used: 5, limit: 15 }] }, { now: at }).obs[0];
+  eq('an unknown window is a snapshot with no definition revision', [snap.limitKey, snap.pct, analyticsWindowDef('codex', snap.limitKey)], ['x_mystery_bar', 33, null]);
+  ok('raw numbers the page gave are not copied into the record', !JSON.stringify(snap).includes('"used"') && !JSON.stringify(snap).includes('"limit"'));
+  const { store } = newStore();
+  await store.write([snap], {});
+  await store.write([snap], {});
+  const a = await analyse(store, 'codex', snap.limitKey, '2026-12-10 12:00');
+  eq('a snapshot window never produces consumption or cycles', [a.summary.totals.confirmedPp, a.summary.zero.identified], [0, 0]);
+}
+
+section = 'export per revision';
+{
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-08 09:00', 90], ['2026-12-08 09:40', 80], ['2026-12-08 10:20', 70], ['2026-12-08 11:00', 60]]);
+  const data = await store.query(0, T('2026-12-10 00:00'));
+  const runs = data.series['codex|weekly'].runs;
+  runs.forEach((r, i) => { r.rev = i < 2 ? 1 : 2; });
+  const json = JSON.parse(analyticsExportJson(data, { now: T('2026-12-10 00:00') }));
+  const rows = json.summary.filter((x) => x.limit_key === 'weekly');
+  eq('a definition change inside one period is a separate summary', rows.map((x) => [x.tracking_period, x.definition_rev, x.definition_index, x.definitions_in_period, x.readings]), [[0, 1, 1, 2, 2], [0, 2, 2, 2, 2]]);
+  eq('each revision counts only its own decrease', rows.map((x) => x.daily.reduce((n, d) => n + d.confirmed_pp, 0)), [10, 10]);
+  runs.forEach((r, i) => { r.rev = i === 1 ? null : 1; });
+  const json2 = JSON.parse(analyticsExportJson(data, { now: T('2026-12-10 00:00') }));
+  eq('readings with no recorded revision stay with their neighbours', json2.summary.filter((x) => x.limit_key === 'weekly').map((x) => [x.definition_rev, x.readings]), [[1, 4]]);
+}
+
+section = 'export per period';
+{
+  const { store } = newStore();
+  await feed(store, 'codex', 'weekly', [['2026-12-08 09:00', 90], ['2026-12-08 09:40', 80]], { seg: { codex: 0 } });
+  await feed(store, 'codex', 'weekly', [['2026-12-09 09:00', 30], ['2026-12-09 09:40', 20]], { seg: { codex: 1 }, segTimes: { codex: T('2026-12-09 08:00') } });
+  const data = await store.query(0, T('2026-12-10 00:00'));
+  const json = JSON.parse(analyticsExportJson(data, { now: T('2026-12-10 00:00') }));
+  const rows = json.summary.filter((x) => x.agent_id === 'codex' && x.limit_key === 'weekly');
+  eq('one summary entry per tracking period', rows.map((x) => [x.tracking_period, x.period_index, x.periods_for_product, x.readings]), [[0, 1, 2, 2], [1, 2, 2, 2]]);
+  eq('each period counts only its own decrease', rows.map((x) => x.daily.reduce((n, d) => n + d.confirmed_pp, 0)), [10, 10]);
+  ok('the observations carry the counter', json.observations.map((o) => o.tracking_period).join() === '0,0,1,1');
+  ok('the dictionary explains periods and the definitions say coverage', !!json.data_dictionary.summary && JSON.stringify(json.data_dictionary).includes('period_index') && json.product_definitions.every((d) => 'account_coverage' in d));
+  ok('the limitations warn that the meter is the account\'s, not the device\'s', json.read_this_first.some((l) => /account/.test(l) && /device/.test(l)));
+  const text = analyticsExportParts(data, { now: T('2026-12-10 00:00') }).join('');
+  ok('no address, token or secret shape in the export', !/https?:\/\//i.test(text.replace(/"\$schema"[^\n]*/, '')) && !/@[a-z0-9-]+\.[a-z]{2,}/i.test(text) && !/bearer|cookie|authorization/i.test(text));
+}
+
+section = 'retention across a boundary';
+{
+  const { store } = newStore();
+  const now = T('2026-12-20 12:00');
+  await feed(store, 'codex', 'weekly', [['2026-09-01 09:00', 90], ['2026-09-01 21:00', 80]], { seg: { codex: 0 } });
+  await feed(store, 'codex', 'weekly', [['2026-12-19 09:00', 40], ['2026-12-19 21:00', 30]], { seg: { codex: 1 } });
+  await store.prune(now, 30);
+  const m = await modelAt(store, now, { seg: { codex: 1 } });
+  eq('after the old period ages out only the current one remains', [rowOf(m, "codex", "weekly").analysis.runs.map((r) => r.pct), m.periods.codex.earlierReadings, m.periods.codex.pending], [[40, 30], 0, false]);
+  const m2 = await modelAt(store, now, { seg: { codex: 2 } });
+  eq('a later boundary with nothing yet read is still pending after pruning', [m2.series.filter((x) => x.agentId === 'codex').length, m2.periods.codex.pending], [0, true]);
+}
+done('Tracking periods: account switch, pending, lost counter, definition change, scope, raw amounts, per-period export, retention');
 
 console.log('\nAnalytics test passed.');

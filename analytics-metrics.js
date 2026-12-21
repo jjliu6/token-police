@@ -580,13 +580,142 @@ function analyticsCompare(analysis, now, cfgOverride) {
   return out;
 }
 
+// ---- Tracking periods ----------------------------------------------------
+//
+// A tracking period is a stretch of one product's readings (all of its quota
+// windows together) that share one tracking-period number — the counter in
+// analyticsCtl.seg, raised when the account or plan changed. Periods are told
+// apart by where the number CHANGES between consecutive readings, never by the
+// number alone: if the counter was lost and starts again from 0, the new 0 is
+// still a different period from the old 0. Different periods are never
+// compared, summed or averaged.
+
+// agentId -> [{ seg, from }], oldest first. `from` is the time of the first
+// reading of that period.
+function analyticsPeriodStarts(data) {
+  const byAgent = {};
+  Object.keys((data && data.series) || {}).forEach((id) => {
+    const sr = data.series[id];
+    (byAgent[sr.agentId] || (byAgent[sr.agentId] = [])).push(sr.runs);
+  });
+  const out = {};
+  Object.keys(byAgent).forEach((agentId) => {
+    const lists = byAgent[agentId];
+    let first = null;
+    let mixed = false;
+    let any = false;
+    for (let i = 0; i < lists.length && !mixed; i++) {
+      const runs = lists[i];
+      for (let k = 0; k < runs.length; k++) {
+        if (!any) { first = runs[k].seg; any = true; } else if (runs[k].seg !== first) { mixed = true; break; }
+      }
+    }
+    if (!any) return;
+    let from = Infinity;
+    lists.forEach((runs) => { if (runs.length && runs[0].t0 < from) from = runs[0].t0; });
+    if (!mixed) { out[agentId] = [{ seg: first, from }]; return; }
+    const all = [].concat.apply([], lists);
+    all.sort((a, b) => a.t0 - b.t0);
+    const starts = [];
+    all.forEach((r) => { if (!starts.length || starts[starts.length - 1].seg !== r.seg) starts.push({ seg: r.seg, from: r.t0 }); });
+    out[agentId] = starts;
+  });
+  return out;
+}
+
+// The part of `data` that belongs to each product's CURRENT tracking period,
+// and what was left out.
+//   ctl (optional) — analyticsCtl. When its counter for a product is ahead of
+//   every stored reading, a new period has begun and has no reading yet: that
+//   product shows nothing until its first reading, instead of the old account's
+//   last numbers.
+// A window whose definition revision changed is cut the same way: readings
+// under a different definition are not part of the current view.
+// Returns { data, periods } with periods[agentId] =
+//   { seg, since, pending, startedAt, earlierReadings, earlierUntil, earlierDefinition }
+function analyticsScopeToCurrentPeriod(data, ctl) {
+  const starts = analyticsPeriodStarts(data);
+  const periods = {};
+  const series = {};
+  let runCount = 0;
+  let sampleCount = 0;
+  Object.keys(starts).forEach((agentId) => {
+    const last = starts[agentId][starts[agentId].length - 1];
+    const counter = analyticsCurrentSeg(ctl, agentId);
+    const times = ctl && ctl.segTimes ? Number(ctl.segTimes[agentId]) : 0;
+    // The counter is ahead of the newest stored period: the new period exists
+    // but nothing has been read in it yet. (A counter that is behind means the
+    // setting was lost; the stored readings alone decide then.)
+    const pending = !!ctl && counter > last.seg;
+    periods[agentId] = {
+      seg: pending ? counter : last.seg, pending,
+      since: pending ? (times > 0 ? times : null) : last.from,
+      startedAt: pending ? (times > 0 ? times : null) : (times > 0 && counter === last.seg && times < last.from ? times : last.from),
+      earlierReadings: 0, earlierUntil: null, earlierDefinition: 0,
+    };
+  });
+  Object.keys((data && data.series) || {}).forEach((id) => {
+    const sr = data.series[id];
+    const p = periods[sr.agentId];
+    let runs = sr.runs;
+    let cut = 0;
+    if (p.pending) cut = runs.length;
+    else if (starts[sr.agentId].length > 1) cut = taLowerBound(runs, 't0', p.since);
+    let earlierN = 0;
+    for (let i = 0; i < cut; i++) earlierN += runs[i].n;
+    if (cut) {
+      const lastOld = runs[cut - 1].t1;
+      if (p.earlierUntil == null || lastOld > p.earlierUntil) p.earlierUntil = lastOld;
+      p.earlierReadings += earlierN;
+      runs = runs.slice(cut);
+    }
+    // Definition revision: keep only the newest run of unchanged meaning.
+    let revCut = 0;
+    let curRev = null;
+    for (let i = runs.length - 1; i >= 0; i--) {
+      const r = runs[i].rev;
+      if (r == null) continue;
+      if (curRev == null) curRev = r; else if (r !== curRev) { revCut = i + 1; break; }
+    }
+    if (revCut) {
+      for (let i = 0; i < revCut; i++) p.earlierDefinition += runs[i].n;
+      runs = runs.slice(revCut);
+    }
+    if (!runs.length) return;
+    series[id] = { agentId: sr.agentId, limitKey: sr.limitKey, runs };
+    runCount += runs.length;
+    runs.forEach((r) => { sampleCount += r.n; });
+  });
+  const events = {};
+  Object.keys((data && data.events) || {}).forEach((agentId) => {
+    const list = data.events[agentId];
+    const p = periods[agentId];
+    if (agentId === '_' || !p) { events[agentId] = list; return; }
+    // From the moment the period began; for a period with no reading yet, from
+    // the moment it was started (or, failing that, after the last old reading).
+    const from = p.startedAt != null ? p.startedAt : (p.earlierUntil != null ? p.earlierUntil + 1 : 0);
+    const kept = list.filter((e) => e.t >= from);
+    if (kept.length) events[agentId] = kept;
+  });
+  return { data: { series, events, info: (data && data.info) || null, skipped: (data && data.skipped) || 0, runCount, sampleCount }, periods };
+}
+
 // ---- Whole-dashboard model ----------------------------------------------
 
 // data:  what the store's query() returned
-// opts:  { now, rangeDays, agents: [{id}], cfg }
+// opts:  { now, rangeDays, agents: [{id}], cfg, ctl, period }
+//   Only each product's current tracking period (and definition revision) is
+//   used, so figures from before an account or plan change are never mixed in;
+//   model.periods says what was left out. Older readings stay in the store and
+//   the export.
+//   ctl: analyticsCtl, so a period that has just begun is not mistaken for the
+//   old one.
 function analyticsBuildModel(data, opts) {
   const cfg = (opts && opts.cfg) || ANALYTICS_CFG;
   const now = opts.now;
+  const scoped = analyticsScopeToCurrentPeriod(data, opts.ctl);
+  data = scoped.data;
+  const periods = scoped.periods;
   const range = analyticsRange(opts.rangeDays, now);
   const order = (opts.agents || []).map((a) => a.id);
   const series = [];
@@ -629,7 +758,7 @@ function analyticsBuildModel(data, opts) {
   dayCovered.forEach((v) => { if (v) coveredAny += 1; });
 
   const model = {
-    now, range, series, failures,
+    now, range, series, failures, periods, events: data.events || {},
     overview: {
       // firstT: the first reading ever recorded, when the store knows it;
       // otherwise the oldest reading in what was loaded for this view.
@@ -849,7 +978,7 @@ const ANALYTICS_DICTIONARY = {
     trigger: 'automatic = background auto-check; manual = the Refresh button; page = the user had the usage page open; unknown = not recorded.',
     expected_interval_min: 'The auto-check interval configured at that moment (0 = off, null = not recorded). It decides how far apart two readings may be and still be compared.',
     utc_offset_min: 'Minutes east of UTC on the device at that moment.',
-    tracking_period: 'Increases when the user starts a new tracking period (new account or plan). Never compare across different values.',
+    tracking_period: 'Counter that goes up when the user starts a new tracking period (new account or plan). Never compare across different values. A period is a stretch of consecutive readings with the same value: if the counter was reset, the same number can come back for a different period, so use summary[].period_index to tell them apart.',
     definition_rev: 'Revision of the window definition in force. Never compare across different values.',
     resumed_here: 'true on the first reading after recording was paused. Never bridge it to the reading before.',
     untimed_readings_between: 'Only on rows from early test builds: readings known to exist between the first and last observed_at whose times were not kept.',
@@ -860,6 +989,14 @@ const ANALYTICS_DICTIONARY = {
     'daily.hours_observed': 'Hours of that day covered by comparable readings. 0 means "not watched", not "not used".',
     'cycles.used_by_reset_pct': '100 minus the last reading before the reset. A LOWER BOUND unless used_is_lower_bound is false.',
     'cycles.note': 'Why a cycle has no used_by_reset_pct, when it has none.',
+    'period_index': 'Each summary entry covers ONE tracking period of one quota (1 = oldest in this file) under ONE definition revision (definition_index within the period). Entries of different periods or revisions are separate on purpose and must not be added, averaged or compared as if they were one account or one definition.',
+  },
+  product_definitions: {
+    scope: 'default = limits the product\'s normal activity together with its other default windows; independent = a pool of its own that does not block the default ones; unknown = not confirmed (never guessed).',
+    account_coverage: 'shared_documented / shared_plan_dependent = the provider\'s own documentation says one allowance is shared across the surfaces and devices of an account (plan or workspace may matter); unverified = not checked. A shared meter shows aggregate use, never which device or app caused it.',
+    coverage_verified: 'not_live_tested = taken from documentation or page structure only, not confirmed on a real signed-in account.',
+    raw_amount: 'not_exposed = the pages read here show only a percentage for this window. No token, request or credit amount is stored or derived from it.',
+    definition_rev: 'Readings under different revisions are never compared.',
   },
   capture_events: {
     fail: 'A read of that product failed (detail = reason). A gap, never a zero.',
@@ -878,6 +1015,8 @@ const ANALYTICS_LIMITATIONS = [
   'No readings does not mean no use. Days and hours without readings are unknown.',
   'Products, models, plans and quota rules change over time. A change in the numbers is not necessarily a change in behaviour.',
   'History starts at the first reading in this file and only exists while the browser was running.',
+  'The meter is the account\'s, not this device\'s: a fall can come from another device or app on the same account where the provider shares the allowance. Check product_definitions[].account_coverage.',
+  'Readings from before and after an account or plan change belong to different tracking periods; summary entries are split by period and must not be combined.',
   'This file contains no conversation content, prompts, token counts, model names, account details or URLs.',
 ];
 
@@ -885,43 +1024,72 @@ function analyticsExportSummary(data, from, to, now, cfgOverride) {
   const cfg = cfgOverride || ANALYTICS_CFG;
   const days = Math.max(1, Math.round((taLocalDayStart(to) - taLocalDayStart(from)) / TA_DAY) + 1);
   const range = analyticsRange(days, to);
+  const starts = analyticsPeriodStarts(data);
   const out = [];
   Object.keys(data.series || {}).sort().forEach((id) => {
     const sr = data.series[id];
     const def = analyticsWindowDef(sr.agentId, sr.limitKey);
     const fails = ((data.events && data.events[sr.agentId]) || []).filter((e) => e.type === 'fail' || e.type === 'missing').map((e) => e.t);
-    const analysis = analyticsAnalyze(sr.runs, { def, fails, cfg });
-    const sm = analyticsSummarize(analysis, range, now, cfg);
-    out.push({
-      agent_id: sr.agentId,
-      limit_key: sr.limitKey,
-      readings: sr.runs.reduce((n, r) => n + r.n, 0),
-      first_observed_at: taIso(sr.runs[0].t0),
-      last_observed_at: taIso(sr.runs[sr.runs.length - 1].t1),
-      days_with_comparable_readings: sm.coverage.coveredDays,
-      days_with_a_confirmed_decrease: sm.coverage.activeDays,
-      cycles_identified: sm.zero.identified,
-      cycles_that_reached_zero: sm.zero.cycles,
-      daily: sm.daily.filter((d) => d.samples > 0 || d.coverMs > 0 || d.unconfirmed > 0).map((d) => ({
-        date: taLocalDate(d.t),
-        confirmed_pp: Math.round(d.confirmed * 10) / 10,
-        unconfirmed_pp: Math.round(d.unconfirmed * 10) / 10,
-        hours_observed: Math.round(d.coverMs / TA_HOUR * 10) / 10,
-        readings: d.samples,
-      })),
-      decrease_across_midnight_pp: Math.round(sm.straddle.confirmed * 10) / 10,
-      cycles: sm.cycles.filter((c) => c.cycle.identified).map((c) => ({
-        reset_at: taIso(c.cycle.resetAt),
-        reset_quality: c.cycle.quality,
-        first_observed_at: taIso(c.cycle.firstT),
-        last_observed_at: taIso(c.cycle.lastT),
-        lowest_remaining_pct: c.cycle.minPct,
-        reached_zero: c.cycle.zeroAt != null,
-        used_by_reset_pct: c.util.eligible ? c.util.usedPct : null,
-        used_is_lower_bound: c.util.eligible ? !(c.util.exact || c.util.tight) : null,
-        note: c.util.eligible ? '' : c.util.why,
-      })),
-    });
+    const st = starts[sr.agentId] || [{ seg: 0, from: 0 }];
+    // One entry per tracking period AND per definition revision: figures from
+    // before and after an account, plan or definition change are never combined.
+    for (let pi = 0; pi < st.length; pi++) {
+      const lo = pi === 0 ? 0 : taLowerBound(sr.runs, 't0', st[pi].from);
+      const hi = pi + 1 < st.length ? taLowerBound(sr.runs, 't0', st[pi + 1].from) : sr.runs.length;
+      if (hi <= lo) continue;
+      const inPeriod = lo === 0 && hi === sr.runs.length ? sr.runs : sr.runs.slice(lo, hi);
+      // A run with no recorded revision (old history) stays with its neighbours.
+      const cuts = [0];
+      let rev = null;
+      inPeriod.forEach((r, i) => {
+        if (r.rev == null) return;
+        if (rev != null && r.rev !== rev) cuts.push(i);
+        rev = r.rev;
+      });
+      cuts.push(inPeriod.length);
+      for (let di = 0; di + 1 < cuts.length; di++) {
+        const runs = cuts.length === 2 ? inPeriod : inPeriod.slice(cuts[di], cuts[di + 1]);
+        const revs = runs.filter((r) => r.rev != null);
+        const analysis = analyticsAnalyze(runs, { def, fails, cfg });
+        const sm = analyticsSummarize(analysis, range, now, cfg);
+        out.push({
+          agent_id: sr.agentId,
+          limit_key: sr.limitKey,
+          tracking_period: st[pi].seg,
+          period_index: pi + 1,
+          periods_for_product: st.length,
+          definition_rev: revs.length ? revs[revs.length - 1].rev : null,
+          definition_index: di + 1,
+          definitions_in_period: cuts.length - 1,
+          readings: runs.reduce((n, r) => n + r.n, 0),
+          first_observed_at: taIso(runs[0].t0),
+          last_observed_at: taIso(runs[runs.length - 1].t1),
+          days_with_comparable_readings: sm.coverage.coveredDays,
+          days_with_a_confirmed_decrease: sm.coverage.activeDays,
+          cycles_identified: sm.zero.identified,
+          cycles_that_reached_zero: sm.zero.cycles,
+          daily: sm.daily.filter((d) => d.samples > 0 || d.coverMs > 0 || d.unconfirmed > 0).map((d) => ({
+            date: taLocalDate(d.t),
+            confirmed_pp: Math.round(d.confirmed * 10) / 10,
+            unconfirmed_pp: Math.round(d.unconfirmed * 10) / 10,
+            hours_observed: Math.round(d.coverMs / TA_HOUR * 10) / 10,
+            readings: d.samples,
+          })),
+          decrease_across_midnight_pp: Math.round(sm.straddle.confirmed * 10) / 10,
+          cycles: sm.cycles.filter((c) => c.cycle.identified).map((c) => ({
+            reset_at: taIso(c.cycle.resetAt),
+            reset_quality: c.cycle.quality,
+            first_observed_at: taIso(c.cycle.firstT),
+            last_observed_at: taIso(c.cycle.lastT),
+            lowest_remaining_pct: c.cycle.minPct,
+            reached_zero: c.cycle.zeroAt != null,
+            used_by_reset_pct: c.util.eligible ? c.util.usedPct : null,
+            used_is_lower_bound: c.util.eligible ? !(c.util.exact || c.util.tight) : null,
+            note: c.util.eligible ? '' : c.util.why,
+          })),
+        });
+      }
+    }
   });
   return out;
 }

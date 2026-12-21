@@ -116,31 +116,57 @@ const ANALYTICS_PRODUCTS = {
 // is known; `fullReset` says the window is believed to return to 100% at a
 // fixed moment, which is what cycle utilisation needs. Windows we cannot
 // vouch for (Gemini "Current usage", anything unknown) are snapshot-only.
+// `scope` says whether the window limits the product's default activity at the
+// same time as that product's other 'default' windows ('default'), draws on a
+// pool of its own that does not block them ('independent'), or is not known
+// ('unknown'). Only 'default' may ever feed a "what is left" headline; unknown
+// is never guessed. Capabilities shared by a whole product (does the provider
+// share the allowance across devices, is a raw amount exposed) live in
+// ANALYTICS_CAPABILITIES.
 const ANALYTICS_WINDOWS = {
   'claude-code': [
-    { key: 'weekly', labels: ['Weekly (All models)', 'Weekly 额度 (All models)'], i18n: 'weeklyAll', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'anthropic:claude:weekly' },
-    { key: 'session_5h', labels: ['Session (5h)', '当前会话 (5h)'], i18n: 'session5h', periodMs: 5 * TA_HOUR, fullReset: true, unit: 'percent_remaining', rev: 1, pool: 'anthropic:claude:session_5h' },
+    { key: 'weekly', labels: ['Weekly (All models)', 'Weekly 额度 (All models)'], i18n: 'weeklyAll', periodMs: 7 * TA_DAY, fullReset: true, primary: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'anthropic:claude:weekly' },
+    { key: 'session_5h', labels: ['Session (5h)', '当前会话 (5h)'], i18n: 'session5h', periodMs: 5 * TA_HOUR, fullReset: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'anthropic:claude:session_5h' },
   ],
   codex: [
-    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'openai:codex:weekly' },
-    { key: 'five_hour', labels: ['5-hour limit', '5 小时额度'], i18n: 'fiveHour', periodMs: 5 * TA_HOUR, fullReset: true, unit: 'percent_remaining', rev: 1, pool: 'openai:codex:five_hour' },
+    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'openai:codex:weekly' },
+    { key: 'five_hour', labels: ['5-hour limit', '5 小时额度'], i18n: 'fiveHour', periodMs: 5 * TA_HOUR, fullReset: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'openai:codex:five_hour' },
   ],
   'grok-build': [
-    { key: 'weekly', labels: ['Weekly (SuperGrok)', 'Weekly 额度 (SuperGrok)'], i18n: 'weeklyGrok', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'xai:supergrok:weekly' },
+    { key: 'weekly', labels: ['Weekly (SuperGrok)', 'Weekly 额度 (SuperGrok)'], i18n: 'weeklyGrok', periodMs: 7 * TA_DAY, fullReset: true, primary: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'xai:supergrok:weekly' },
   ],
   cursor: [
-    { key: 'cursor_models', labels: ['Cursor Models'], i18n: 'cursorModels', periodMs: null, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'cursor:plan:cursor_models' },
-    { key: 'other_models', labels: ['Other Models'], i18n: 'otherModels', periodMs: null, fullReset: true, unit: 'percent_remaining', rev: 1, pool: 'cursor:plan:other_models' },
+    { key: 'cursor_models', labels: ['Cursor Models'], i18n: 'cursorModels', periodMs: null, fullReset: true, primary: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'cursor:plan:cursor_models' },
+    { key: 'other_models', labels: ['Other Models'], i18n: 'otherModels', periodMs: null, fullReset: true, scope: 'independent', unit: 'percent_remaining', rev: 1, pool: 'cursor:plan:other_models' },
   ],
   'grok-bot': [
-    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'cursor:grok-bot:weekly' },
+    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'cursor:grok-bot:weekly' },
   ],
   gemini: [
-    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, unit: 'percent_remaining', rev: 1, pool: 'google:gemini:weekly' },
+    { key: 'weekly', labels: ['Weekly', 'Weekly 额度'], i18n: 'weekly', periodMs: 7 * TA_DAY, fullReset: true, primary: true, scope: 'default', unit: 'percent_remaining', rev: 1, pool: 'google:gemini:weekly' },
     // The page does not say how long this window is. Do not guess.
-    { key: 'current', labels: ['Current usage', '当前用量'], i18n: 'currentUsage', periodMs: null, fullReset: false, unit: 'percent_remaining', rev: 1, pool: 'google:gemini:current' },
+    { key: 'current', labels: ['Current usage', '当前用量'], i18n: 'currentUsage', periodMs: null, fullReset: false, scope: 'unknown', unit: 'percent_remaining', rev: 1, pool: 'google:gemini:current' },
   ],
 };
+
+// What is known about a product as a whole. `account`: does the provider's own
+// documentation say the allowance is shared across the surfaces and devices of
+// one account ('shared_documented'; 'shared_plan_dependent' when that depends
+// on the plan or workspace), or has it not been checked ('unverified'). None of
+// this has been confirmed on a real signed-in account yet (`verified`), and a
+// shared meter is never device attribution: a fall can come from any surface.
+// `raw`: no page the extension reads exposes a raw amount for a quota window
+// (tokens, requests, credits) next to the percentage, so none is stored and
+// none is ever derived from a percentage.
+const ANALYTICS_CAPABILITIES = {
+  'claude-code': { account: 'shared_documented', verified: 'not_live_tested', raw: null },
+  codex: { account: 'shared_plan_dependent', verified: 'not_live_tested', raw: null },
+  'grok-build': { account: 'unverified', verified: 'not_live_tested', raw: null },
+  cursor: { account: 'unverified', verified: 'not_live_tested', raw: null },
+  'grok-bot': { account: 'unverified', verified: 'not_live_tested', raw: null },
+  gemini: { account: 'unverified', verified: 'not_live_tested', raw: null },
+};
+const ANALYTICS_UNKNOWN_CAPABILITY = { account: 'unverified', verified: 'not_live_tested', raw: null };
 
 function analyticsWindowDefs(agentId) {
   return Object.prototype.hasOwnProperty.call(ANALYTICS_WINDOWS, agentId) ? ANALYTICS_WINDOWS[agentId] : null;
@@ -150,6 +176,50 @@ function analyticsWindowDef(agentId, limitKey) {
   const defs = analyticsWindowDefs(agentId) || [];
   for (let i = 0; i < defs.length; i++) { if (defs[i].key === limitKey) return defs[i]; }
   return null;
+}
+
+// How a window may be used: 'default' (limits the product's normal activity
+// along with its other default windows), 'independent' (its own pool) or
+// 'unknown'. A window with no definition (an "x_" key, an unknown product) is
+// 'unknown' — never guessed.
+function analyticsWindowScope(agentId, limitKey) {
+  const def = analyticsWindowDef(agentId, limitKey);
+  return def && def.scope ? def.scope : 'unknown';
+}
+
+// Predicate for a scope-aware "what is left" choice (see limitingQuotaWindow in
+// agents.js): true only for a window known to limit default activity. A limit
+// the scraper itself marked as a separate pool (pool: 'alt') never qualifies.
+function analyticsIsDefaultScope(agentId, limit) {
+  if (!limit || typeof limit !== 'object' || limit.pool === 'alt') return false;
+  const key = analyticsLimitKey(agentId, limit.label);
+  return !!key && analyticsWindowScope(agentId, key) === 'default';
+}
+
+// Tracking periods. ctl.seg[agentId] is a counter that goes up by one each time
+// a new period begins (account or plan changed); missing means 0. It covers
+// every window of that product. ctl.segTimes[agentId] (optional) is when the
+// latest period began.
+function analyticsCurrentSeg(ctl, agentId) {
+  const n = ctl && ctl.seg ? Number(ctl.seg[agentId]) : 0;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+// A copy of ctl with a new tracking period begun for the given products at
+// `at`. Pure: the caller saves it.
+function analyticsAdvanceSeg(ctl, agentIds, at) {
+  const next = Object.assign({}, ctl);
+  const seg = Object.assign({}, next.seg);
+  const times = Object.assign({}, next.segTimes);
+  const when = Number.isFinite(Number(at)) ? Number(at) : Date.now();
+  (agentIds || []).forEach((id) => {
+    seg[id] = analyticsCurrentSeg(next, id) + 1;
+    times[id] = Math.max(when, Number(times[id]) || 0);
+  });
+  next.seg = seg;
+  next.segTimes = times;
+  next.segAt = when;
+  return next;
 }
 
 // Everything a later reader needs to interpret the stored keys: one entry per
@@ -171,6 +241,10 @@ function analyticsDefinitions() {
         definition_rev: w.rev,
         nominal_period_ms: w.periodMs,
         resets_to_full: !!w.fullReset,
+        scope: w.scope || 'unknown',
+        account_coverage: (ANALYTICS_CAPABILITIES[agentId] || ANALYTICS_UNKNOWN_CAPABILITY).account,
+        coverage_verified: (ANALYTICS_CAPABILITIES[agentId] || ANALYTICS_UNKNOWN_CAPABILITY).verified,
+        raw_amount: (ANALYTICS_CAPABILITIES[agentId] || ANALYTICS_UNKNOWN_CAPABILITY).raw ? 'exposed' : 'not_exposed',
         valid_from: null,
         valid_to: null,
       });

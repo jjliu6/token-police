@@ -214,7 +214,12 @@ function analyticsCreateStore(idb, opts) {
           if (o.t === head.t && o.pct === head.pct) result.dup += 1; else result.late += 1;
           continue;
         }
-        const seg = (ctl && ctl.seg && Number(ctl.seg[o.agentId])) || 0;
+        let seg = analyticsCurrentSeg(ctl, o.agentId);
+        // A reading taken before the moment the current period began (it
+        // reached the queue after the boundary was set) belongs to the
+        // previous period.
+        const began = ctl && ctl.segTimes ? Number(ctl.segTimes[o.agentId]) : 0;
+        if (seg > 0 && began > 0 && o.t < began) seg -= 1;
         const resumedAt = (ctl && Number(ctl.resumedAt)) || 0;
         const brk = !!(head && resumedAt && head.t < resumedAt && o.t >= resumedAt);
         const day = utcDay(o.t);

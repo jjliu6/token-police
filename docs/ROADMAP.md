@@ -23,7 +23,7 @@ Last updated: 2026-12-21 (Asia/Shanghai). **This is the living execution index**
 
 ## Execution board
 
-2026-12-21 · [P0 integration #97](https://github.com/jjliu6/token-police/pull/97) · `cursor/quota-dashboard-db9c` (base #96 including #89; #94 selective port). P1-01/02 on `cursor/collection-lab-db9c` only (synthetic fixtures). This board incorporates #95 b13546f. P0-08/09 and P1-03 remain gated. No live sampling, new permissions or publication.
+2026-12-21 · [P0 integration #97](https://github.com/jjliu6/token-police/pull/97) · `cursor/quota-dashboard-db9c` (base #96 including #89; #94 selective port). P1-01/02 on [draft #98](https://github.com/jjliu6/token-police/pull/98) · `cursor/collection-lab-db9c` (synthetic fixtures only). This board incorporates #95 b13546f. P0-08/09 and P1-03 remain gated. No live sampling, new permissions or publication.
 
 States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in the intended target branch; actual release is tracked separately). Keep dates/owner/PR/evidence current. “Unassigned” means available unless other active PRs already cover it.
 
@@ -38,8 +38,8 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 | P0-07 | 12/23–24 | Regression, preview build, migration/export/retention | DRAFT-TESTED — #97 | `npm run validate`, `npm test`, `npm run test:preview` passed on v1.9.0 ZIP (39 files). Internal ZIP only; not released |
 | P0-08 | 12/24–25 | Owner-assisted real-account QA (including cross-device shared quotas) | BLOCKED — approval required | Consent, representative accounts, record observed deltas and timing, gaps/unsupported cases; actual test report |
 | P0-09 | After gates | Review ship/no-ship and one cohesive final integration PR | BLOCKED — owner decision required | Recheck latest main, all gates passed; explicit permission for merge/release separate from preview |
-| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | DRAFT-TESTED — isolated lab | Code-derived matrix in the P1 draft PR; no live requests |
-| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | DRAFT-TESTED — isolated lab | 37 synthetic tests and 48h model; not wired into the extension |
+| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | DRAFT-TESTED — [#98](https://github.com/jjliu6/token-police/pull/98) | Code-derived matrix; no live requests |
+| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | DRAFT-TESTED — [#98](https://github.com/jjliu6/token-police/pull/98) | 37 synthetic tests and 48h model; not wired into the extension |
 | P1-03 | 12/28–31 | Proposed 24–48h pilot: 60m vs 15m transient vs 15m resident | BLOCKED — approval required | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
 | P1-04 | 01/04–08 | Extended internal pilot if P1-03 passes | TODO — Cursor (planned) | Consent UI, health, retention, pause/restart and migration, no false precision |
 | P2-01 | 01/11 onward | Incremental advanced analytics/research | TODO — product owner + Cursor research | Prioritize proven data/adapter quality; longitudinal use, activity and export with confidence; avoid scope creep |

@@ -32,14 +32,14 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 | P0-01 | 12/21 | Design, branch baseline, planning and Agent handoff | REVIEW — #95; product owner approved direction; docs draft | Review and safely publish planning docs only after approval; old PR deduplication in P0-06 |
 | P0-02 | 12/21 | Shared limiting-window selection foundation | DRAFT-TESTED — #96; stacked on #89 | `node --check agents.js`, `node scripts/dispatch-test.mjs` passed; exact committed files verified; full QA later |
 | P0-03 | 12/21–22 | Capability matrix | DRAFT-TESTED — #97 | [Six product matrix and owner QA plan](product-design/2026-12-21-monitor-qa.md); simulated account periods only |
-| P0-04 | 12/22 | Direct Share + Analytics + existing tools | DRAFT-TESTED — #97 | 120 Chromium panel layouts, previews in draft PR |
-| P0-05 | 12/22–23 | Main and secondary windows | DRAFT-TESTED — #97 | Q01–Q10 rendered, keyed monitor history, expired/unknown/independent states |
-| P0-06 | 12/23 | Reconcile #90/#76/#66 | IN PROGRESS — #97 | Independent workflow and Grok review |
-| P0-07 | 12/23–24 | Regression, preview build, migration/export/retention | IN PROGRESS — #97 | Chromium ZIP smoke passed; rerun after independent reviews |
+| P0-04 | 12/22 | Direct Share + Analytics + existing tools | DRAFT-TESTED — #97 | 120 Chromium panel layouts plus 320×480 Settings scroll; previews in draft PR |
+| P0-05 | 12/22–23 | Main and secondary windows | DRAFT-TESTED — #97 | Q01–Q10 rendered; sibling-window hydration; keyed history; expired/unknown/independent states |
+| P0-06 | 12/23 | Reconcile #90/#76/#66 | DRAFT-TESTED — #97 | #90 already on main/#89; #66 theme already present; #76 headline-over-slices ported with regressions. Cross-check/Dispatch/theme suites passed |
+| P0-07 | 12/23–24 | Regression, preview build, migration/export/retention | DRAFT-TESTED — #97 | `npm run validate`, `npm test`, `npm run test:preview` passed on v1.9.0 ZIP (39 files). Internal ZIP only; not released |
 | P0-08 | 12/24–25 | Owner-assisted real-account QA (including cross-device shared quotas) | BLOCKED — approval required | Consent, representative accounts, record observed deltas and timing, gaps/unsupported cases; actual test report |
 | P0-09 | After gates | Review ship/no-ship and one cohesive final integration PR | BLOCKED — owner decision required | Recheck latest main, all gates passed; explicit permission for merge/release separate from preview |
-| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | IN PROGRESS — isolated lab | Code-derived sources and limitations, no live requests |
-| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | IN PROGRESS — isolated lab | Opt-in, lifecycle, stop/restart/backoff; synthetic only |
+| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | DRAFT-TESTED — isolated lab | Code-derived matrix in the P1 draft PR; no live requests |
+| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | DRAFT-TESTED — isolated lab | 37 synthetic tests and 48h model; not wired into the extension |
 | P1-03 | 12/28–31 | Proposed 24–48h pilot: 60m vs 15m transient vs 15m resident | BLOCKED — approval required | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
 | P1-04 | 01/04–08 | Extended internal pilot if P1-03 passes | TODO — Cursor (planned) | Consent UI, health, retention, pause/restart and migration, no false precision |
 | P2-01 | 01/11 onward | Incremental advanced analytics/research | TODO — product owner + Cursor research | Prioritize proven data/adapter quality; longitudinal use, activity and export with confidence; avoid scope creep |
@@ -56,3 +56,4 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 - Product owner approved overall UI direction, targeted non-programmers, and wanted shared development planning plus cross-device account usage insight. Important details saved in dated design.
 - #95 proposed documentation and collaboration rules; #96 tested only quota selection foundation. Neither is merged. Production code, release and Pages deployment untouched by these drafts.
 - Integration includes #89/#96 and the #95 handoff. Do not separately merge these or the UI reference. Synthetic QA is not production verification.
+- 2026-12-21 independent reviews accepted into #97: hydration of later windows, account-period write guards, cadence-aware freshness, Grok headline priority, short-panel Settings, stale badge copy. P1 remains a separate draft. Owner gates unchanged: no merge, release, extra permissions or real-account collection.

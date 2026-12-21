@@ -125,17 +125,24 @@ try {
   const short = await page.evaluate(() => {
     const stage = document.querySelector('#stage');
     const footer = document.querySelector('.bottom').getBoundingClientRect();
-    const settings = document.querySelector('#settings').getBoundingClientRect();
-    stage.scrollTop = stage.scrollHeight;
-    return {
+    const settings = document.querySelector('#settings');
+    const box = settings.getBoundingClientRect();
+    const opened = {
       stage: stage.clientHeight,
       footerVisible: footer.top >= 0 && footer.bottom <= innerHeight + 1,
-      settingsReachable: settings.bottom > 0 && settings.top < innerHeight,
+      settingsVisible: !settings.hidden && box.height > 40 && box.top >= 0 && box.top < innerHeight,
       overflowX: document.documentElement.scrollWidth > innerWidth + 1,
     };
+    stage.scrollTop = stage.scrollHeight;
+    const cardReachable = [...document.querySelectorAll('#grid .card')].some((card) => {
+      const box = card.getBoundingClientRect();
+      return box.height > 40 && box.bottom > 0 && box.top < innerHeight;
+    });
+    return { ...opened, cardReachable };
   });
-  assert(short.stage >= 80 && short.footerVisible && short.settingsReachable && !short.overflowX,
+  assert(short.stage >= 80 && short.footerVisible && short.settingsVisible && short.cardReachable && !short.overflowX,
     `short settings panel clipped: ${JSON.stringify(short)}`);
+  await page.evaluate(() => { document.querySelector('#stage').scrollTop = 0; });
   await shot(page, 'settings-fr-320x480');
   await page.click('#gear');
   await store({ uiTheme: 'system' });

@@ -33,18 +33,17 @@ it installs the same way, just with a few extra development files in the folder.
 
 ## What it does
 
-- One click shows the remaining weekly / short-term quota for all six agents, and when each one resets.
+- The ring shows the lowest remaining percentage among the known limits that apply together. Its label, reset and history follow that same window. Other limits are shown separately. Missing, failed or stale readings are not a fresh 0% or 100%. See the [provider matrix and internal preview guide](docs/product-design/2026-12-21-monitor-qa.md).
 - **Grok Bot** (the weekly Grok Bot quota included in a Cursor plan) gets its own card. It lives on the same
   `cursor.com/dashboard/spending` page as the Cursor quota, so one scrape fills both cards. If your Cursor
   plan has no Grok Bot section, the card says so — untick it in ⚙ to hide it.
-- **Gemini** reads `gemini.google.com/usage`: the weekly limit is the main ring, the short-term "Current usage"
-  window is the bar below it.
+- **Gemini** reads `gemini.google.com/usage`: the weekly limit appears when available. “Current usage” is a separate snapshot; its duration and scope are unknown.
 - Once it has a few hours of history, it estimates your burn rate and warns when you'll run out **before** the next reset. Each card also draws a 7-day sparkline of your remaining quota.
 - When a tracked agent drops below 15% (and again below 5%) remaining, you get a desktop notification — togglable in settings.
 - The toolbar icon has a decorative in-progress ring around the mascot (striped mint arc). It is static artwork, not remaining quota.
 - A tiny **hair mascot** floats on the dashboard, loses hair on the sit clock (2 hours normally, 1 hour if a tracked agent burned more than 10% in that window; remaining quota is a ceiling), and can be dragged or left to wander — togglable in settings. When the clock runs out and hair is gone, it asks you to move: a frosted veil covers the quota cards and 2–3 random rest activities appear from a pool of 100. Pick one, go do it, tap Done — the veil lifts, hair grows back, and the numbers are readable again.
 - **Move reminder** (on by default, switch in ⚙): when a tracked agent burns more than 10% of its quota within 2 hours, you get a nudge to stand up and touch some grass — at most once every 2 hours per agent. It is a nudge, not a lock: a browser extension can't stop your terminal.
-- An hourly **quiet auto-check** re-scrapes your tracked agents in background tabs without stealing focus (togglable). Pages that won't render in a background tab (can happen with Cursor) just keep their last data — click Refresh for a guaranteed update.
+- An hourly **quiet auto-check** re-reads your tracked agents in background tabs without stealing focus (togglable). If a page won't render in a background tab, the card keeps its last data. Click Refresh to retry; this may briefly bring that page to the foreground.
 - **Grok reads its own API.** The first time the Grok usage dialog is scraped successfully, the extension matches the numbers against the JSON the page itself fetched and remembers which request and fields hold them. Every later refresh replays that request directly — no dialog, no animation, no frozen-tab problem. If xAI changes the response shape the DOM scrape takes over and re-learns the map automatically.
 - **Failures say which layer broke.** A card that could not be read now tells you whether the page never rendered, asked for a sign-in, never showed its usage panel, or changed its wording — and the local log keeps a short, email-stripped text sample plus the requests seen, so a layout change can be fixed from the log instead of guesswork.
 - The ⚙ button lets you pick which agents to track — unchecked ones are skipped by Refresh and hidden from the dashboard.
@@ -52,10 +51,11 @@ it installs the same way, just with a few extra development files in the folder.
 - The bottom of the panel shows the **installed version** (e.g. `v1.2.1`). Once a day it asks GitHub which
   release is the newest; when there is a newer one, that line turns into a **"New version vX.Y.Z available — download ↗"**
   link to the [landing page](https://token-police.philosophie.ai/en/). That check is the only network request
-  the extension makes — it carries no account or usage data — and you can turn it off in ⚙.
-- No API and no account linking — it reads the numbers straight off each tool's own usage page that you're already logged into.
+  outside the supported services during normal monitoring. It carries no account or usage data, and you can turn it off in ⚙.
+- No API keys or account linking. Readings come from the provider's signed-in usage pages and their own usage requests. They may include usage from other devices sharing that allowance, but cannot identify devices.
 - Quota readings and the analytics history stay local in your browser (`chrome.storage.local`, plus an IndexedDB database for the analytics history). Your usage data is never sent to any server. Cross-check and Dispatch are the deliberate exception for *conversations*: they put the transcript or prompt you chose into the AI service you picked, in a tab of your own browser, and only when you press the button.
 - **Analytics** (footer): opens a full-tab dashboard built from your own local history — see [Usage analytics](#usage-analytics) below.
+- **Share** (footer): share the public product link; the preview uses packaged artwork, not your screen or data.
 - **Floating badge** (on by default, switch in ⚙): a small draggable shield on ChatGPT, Claude, Grok, Gemini and Cursor pages. Its ring shows the lowest remaining percentage across the current product’s shared quota windows. Open the badge for **Analytics**, **Cross-check** or **Dispatch**. Press Escape to close its menu. **Hide badge** hides it across all supported sites until you turn it back on in the side panel. **Restore badge** turns it on and resets its position near the bottom right. If a tab predates an extension update or reactivation, save your draft and use **Reload this tab** when prompted. Settings also offer light, dark and system themes. The move reminder also pops out of the badge with one concrete activity (Done / In 15 min). It lives in a closed Shadow DOM and adds no site permissions. **Alt+Shift+K** opens Cross-check from any tab (change it at `chrome://extensions/shortcuts`).
 - [Badge preview](docs/previews/badge/badge.png) · [Dark mode](docs/previews/badge/dark.png) · [Panel](docs/previews/badge/panel.png) · [Settings](docs/previews/badge/settings.png) · [Dispatch](docs/previews/badge/dispatch.png)
 - **Feature log** (local only): which features you use and how each auto-fill / auto-send ended (sent, no effect, prompt lost…). Never stores prompt or conversation text. Export it as JSON from the Logs view.
@@ -87,7 +87,8 @@ answers "how do I actually use it?" — from history that stays on your device.
   keep history (30, 90, 180 or 365 days — shortening shows exactly what would be deleted and offers an export
   first); export of a chosen range as JSON or CSV; pause and resume; a new tracking period after changing
   account or plan; delete the history. Deleting it does not touch the side panel. Diagnostic logs are a
-  separate thing and live in the side panel under **··· → Diagnostic logs**.
+  separate thing: open **Diagnostic logs** directly in the side panel footer.
+- **Switching accounts or workspaces?** Start a new tracking period in **My data** before refreshing. This separates the live cards, trends and recommendations; old periods remain exportable. The extension doesn't identify accounts automatically.
 - **Analyse with your own AI** — download the JSON export and copy a ready-made analysis prompt, then upload
   both yourself to whichever assistant you choose. The extension never calls an AI, never uploads the file and
   needs no API key. The export explains itself: every field has an entry in its data dictionary, along with
@@ -163,12 +164,13 @@ helpers for validating and packaging it (installed with `npm install`).
 - `npm run validate` — check the manifest is valid MV3, every referenced script parses, extension pages load only packaged files, and the permission list has not grown.
 - `npm test` — parser, content-script, side-panel, service-worker and analytics tests. `scripts/analytics-test.mjs` holds the analytics acceptance cases; it runs the real modules against `scripts/fake-idb.mjs`, a small in-memory IndexedDB, so no extra dependency is needed.
 - `npm run build` — package the extension into `dist/token_police-<version>.zip`.
+- `npm run test:preview` — build and load the ZIP in isolated Chromium with synthetic data. Requires `unzip` and `npx playwright install chromium --no-shell`. Screenshots go to `dist/previews/`.
 - `npm start` — launch Chrome with the extension loaded for interactive testing (uses `web-ext run -t chromium`).
 - After editing `icons/token-police.svg`, run `python3 scripts/render-icons.py`. If the mark changed, also run `python3 scripts/build-og-image.py` (both need Pillow; the icon script also needs cairosvg).
 
 ### Releasing
 
-Releases are automatic — just merge to `main`. The Release workflow
+Merging to `main` requires explicit owner approval because publication is automatic. The Release workflow
 (`.github/workflows/release.yml`) runs on every push to `main` that touches the
 extension (docs-only changes are skipped): it validates, tests, and builds the
 zip with `npm run build`, then publishes it as a GitHub Release with a

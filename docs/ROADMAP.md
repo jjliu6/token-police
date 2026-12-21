@@ -23,7 +23,7 @@ Last updated: 2026-12-21 (Asia/Shanghai). **This is the living execution index**
 
 ## Execution board
 
-2026-12-21 · Cursor claimed P0-03–07 on `cursor/quota-dashboard-db9c` (base #96 including #89; #94 selective port). P1-01/02 on `cursor/collection-lab-db9c` only (synthetic fixtures). This board incorporates #95 b13546f. P0-08/09 and P1-03 remain gated. No live sampling, new permissions or publication.
+2026-12-21 · [P0 integration #97](https://github.com/jjliu6/token-police/pull/97) · `cursor/quota-dashboard-db9c` (base #96 including #89; #94 selective port). P1-01/02 on `cursor/collection-lab-db9c` only (synthetic fixtures). This board incorporates #95 b13546f. P0-08/09 and P1-03 remain gated. No live sampling, new permissions or publication.
 
 States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in the intended target branch; actual release is tracked separately). Keep dates/owner/PR/evidence current. “Unassigned” means available unless other active PRs already cover it.
 
@@ -31,16 +31,16 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 |---|---|---|---|---|
 | P0-01 | 12/21 | Design, branch baseline, planning and Agent handoff | REVIEW — #95; product owner approved direction; docs draft | Review and safely publish planning docs only after approval; old PR deduplication in P0-06 |
 | P0-02 | 12/21 | Shared limiting-window selection foundation | DRAFT-TESTED — #96; stacked on #89 | `node --check agents.js`, `node scripts/dispatch-test.mjs` passed; exact committed files verified; full QA later |
-| P0-03 | 12/21–22 | Each provider/plan scope, reset, unit, freshness/coverage capability matrix | TODO — Cursor (planned) | Q01–Q10 fixtures; scope/independent/unknown; include cross-device account shared quota cases; do not assume coverage |
-| P0-04 | 12/22 | Merge visual strengths into #89; direct Share + Analytics + existing tools | TODO — Cursor (planned) | Narrow/wide, EN/ZH/FR, dark/light, visible change screenshots/videos; preserve v1.9 features |
-| P0-05 | 12/22–23 | Wire main and secondary quota-window UI | TODO — Cursor (planned) | Real 0 vs missing/stale, consistent reset/history, no invented 5h/weekly windows or min across unrelated pools |
-| P0-06 | 12/23 | Deduplicate/reconcile #90/#76/#66 plus existing fixes | TODO — Cursor (planned) | Full Cross-check/Dispatch/float functional regression; only port missing validated fixes |
-| P0-07 | 12/23–24 | Full regression, preview build, packaging, migration/export/retention checks | TODO — Cursor (planned) | `npm run validate`, `npm test`, installable preview, required screenshots, no regressions |
-| P0-08 | 12/24–25 | Owner-assisted real-account QA (including cross-device shared quotas) | TODO — owner + Cursor QA | Consent, representative accounts, record observed deltas and timing, gaps/unsupported cases; actual test report |
+| P0-03 | 12/21–22 | Capability matrix | DRAFT-TESTED — #97 | [Six product matrix and owner QA plan](product-design/2026-12-21-monitor-qa.md); simulated account periods only |
+| P0-04 | 12/22 | Direct Share + Analytics + existing tools | DRAFT-TESTED — #97 | 120 Chromium panel layouts, previews in draft PR |
+| P0-05 | 12/22–23 | Main and secondary windows | DRAFT-TESTED — #97 | Q01–Q10 rendered, keyed monitor history, expired/unknown/independent states |
+| P0-06 | 12/23 | Reconcile #90/#76/#66 | IN PROGRESS — #97 | Independent workflow and Grok review |
+| P0-07 | 12/23–24 | Regression, preview build, migration/export/retention | IN PROGRESS — #97 | Chromium ZIP smoke passed; rerun after independent reviews |
+| P0-08 | 12/24–25 | Owner-assisted real-account QA (including cross-device shared quotas) | BLOCKED — approval required | Consent, representative accounts, record observed deltas and timing, gaps/unsupported cases; actual test report |
 | P0-09 | After gates | Review ship/no-ship and one cohesive final integration PR | BLOCKED — owner decision required | Recheck latest main, all gates passed; explicit permission for merge/release separate from preview |
-| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | TODO — Cursor (planned) | Source/refresh/cross-device visibility matrix, data whitelist, limits, lawful/read-only access |
-| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | TODO — Cursor (planned) | Opt-in, no broad permissions, lifecycle/stop/restart/backoff, fake tests, separate PR |
-| P1-03 | 12/28–31 | Approved 24–48h pilot: 60m vs 15m transient vs 15m resident | TODO — owner + Cursor QA | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
+| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | IN PROGRESS — isolated lab | Code-derived sources and limitations, no live requests |
+| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | IN PROGRESS — isolated lab | Opt-in, lifecycle, stop/restart/backoff; synthetic only |
+| P1-03 | 12/28–31 | Proposed 24–48h pilot: 60m vs 15m transient vs 15m resident | BLOCKED — approval required | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
 | P1-04 | 01/04–08 | Extended internal pilot if P1-03 passes | TODO — Cursor (planned) | Consent UI, health, retention, pause/restart and migration, no false precision |
 | P2-01 | 01/11 onward | Incremental advanced analytics/research | TODO — product owner + Cursor research | Prioritize proven data/adapter quality; longitudinal use, activity and export with confidence; avoid scope creep |
 
@@ -55,4 +55,4 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 ### Latest handoff (2026-12-21)
 - Product owner approved overall UI direction, targeted non-programmers, and wanted shared development planning plus cross-device account usage insight. Important details saved in dated design.
 - #95 proposed documentation and collaboration rules; #96 tested only quota selection foundation. Neither is merged. Production code, release and Pages deployment untouched by these drafts.
-- Cursor is the designated implementation coordinator (not started/claimed in this planning PR). Resume at P0-03 (provider capability inventory) and then P0-04/P0-05 (combined UI/semantics) on integration workstream, after checking latest PRs. Experimental P1 is separate. Current pause is a handoff, not cancellation or a promise to run unattended.
+- Integration includes #89/#96 and the #95 handoff. Do not separately merge these or the UI reference. Synthetic QA is not production verification.

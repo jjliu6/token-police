@@ -1231,6 +1231,9 @@ if (/min-height:\s*100vh/.test(htmlCss)) {
 if (!/\.stage\{[^}]*overflow-y:\s*auto/.test(htmlCss)) {
   layoutProblems.push('quota cards should scroll inside .stage while the footer stays available');
 }
+if (!/<div class="stage" id="stage">[\s\S]*id="settings"[\s\S]*id="grid"/.test(htmlCss)) {
+  layoutProblems.push('settings must scroll with the cards so a short panel can still reach the footer');
+}
 if (!/class="bottom"/.test(htmlCss) || !/\.bottom\{/.test(htmlCss)) {
   layoutProblems.push('version + credits should sit in a .bottom footer that cannot be crushed');
 }

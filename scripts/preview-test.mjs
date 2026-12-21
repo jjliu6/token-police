@@ -118,6 +118,26 @@ try {
     }
   }
   console.log(`${count} panel layouts checked`, errors);
+  await panel('fr', 'light', 'normal');
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.click('#gear');
+  await page.waitForFunction(() => !document.querySelector('#settings').hidden);
+  const short = await page.evaluate(() => {
+    const stage = document.querySelector('#stage');
+    const footer = document.querySelector('.bottom').getBoundingClientRect();
+    const settings = document.querySelector('#settings').getBoundingClientRect();
+    stage.scrollTop = stage.scrollHeight;
+    return {
+      stage: stage.clientHeight,
+      footerVisible: footer.top >= 0 && footer.bottom <= innerHeight + 1,
+      settingsReachable: settings.bottom > 0 && settings.top < innerHeight,
+      overflowX: document.documentElement.scrollWidth > innerWidth + 1,
+    };
+  });
+  assert(short.stage >= 80 && short.footerVisible && short.settingsReachable && !short.overflowX,
+    `short settings panel clipped: ${JSON.stringify(short)}`);
+  await shot(page, 'settings-fr-320x480');
+  await page.click('#gear');
   await store({ uiTheme: 'system' });
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme });

@@ -38,6 +38,9 @@ check(rows.map((r) => r.id).join(',') === 'claude-code,gemini', 'rows skip disab
 check(rows.find((r) => r.best).id === 'gemini', 'the highest remaining quota is flagged');
 check(rows.find((r) => r.id === 'gemini').pct === 72, 'percentages are rounded');
 check(F.quotaRows({}, {}).length === 0, 'no data -> no rows');
+check(F.quotaMenuEmpty({}, {}) === 'none', 'empty badge menu says there is no quota yet');
+check(F.quotaMenuEmpty({ codex: { id: 'codex', scraped_at: Date.now() - 5 * 3600000, limits: [{ label: 'Weekly', percent_left: 40 }] } }, {}) === 'stale',
+  'cached but expired quota must not be described as missing');
 check(F.quotaRows({ gemini: agents.gemini }, {})[0].best === false, 'a single row is not flagged as "most"');
 check(F.ringColor(null) === '#8e98a8', 'unknown remaining uses muted gray');
 check(F.ringColor(12) === '#f07a7a', 'low remaining uses rose');

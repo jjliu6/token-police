@@ -277,6 +277,11 @@
     .card{padding:9px 11px}
     .bottom{padding-top:6px}
   }
+  @media (max-height:560px){
+    .credits{display:none}
+    .hint{margin-bottom:4px}
+    .footer-actions{margin-top:4px}
+  }
   .veil{position:absolute;inset:0;z-index:20;background:rgba(10,12,16,.38);backdrop-filter:blur(2.5px);-webkit-backdrop-filter:blur(2.5px);border-radius:var(--radius);pointer-events:auto}
   .stage.veiled .grid{pointer-events:none}
   [hidden]{display:none!important}
@@ -375,13 +380,13 @@
     <span class="brand"><span class="s">✦</span> <span id="brand-name">TOKEN POLICE</span></span>
     <div class="right"><span class="upd" id="upd"></span><span class="leg" id="legend">number = remaining</span><div class="langs" id="langs" role="group" aria-label="Language"><button class="btn lang" type="button" data-lang="fr" title="Français">FR</button><button class="btn lang on" type="button" data-lang="en" title="English" aria-pressed="true">EN</button><button class="btn lang" type="button" data-lang="zh" title="中文">中文</button></div><button class="btn lang" id="gear" type="button" title="Choose tracked agents">⚙</button><button class="btn" id="refresh">Refresh</button></div>
   </div>
-  <div class="badge-control">
-    <button type="button" id="badge-toggle" role="switch" aria-checked="true"><span id="badge-name">Floating badge</span><i></i></button>
-    <button class="btn" type="button" id="badge-reset">Restore badge</button>
-    <button class="btn" type="button" id="badge-reload" hidden>Reload tab</button>
-  </div>
-  <div class="settings" id="settings" hidden></div>
   <div class="stage" id="stage">
+    <div class="badge-control">
+      <button type="button" id="badge-toggle" role="switch" aria-checked="true"><span id="badge-name">Floating badge</span><i></i></button>
+      <button class="btn" type="button" id="badge-reset">Restore badge</button>
+      <button class="btn" type="button" id="badge-reload" hidden>Reload tab</button>
+    </div>
+    <div class="settings" id="settings" hidden></div>
     <div class="grid" id="grid"></div>
     <div class="veil" id="veil" hidden></div>
   </div>

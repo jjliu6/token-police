@@ -20,6 +20,7 @@
       analytics: 'Usage analytics', quota: 'Remaining quota', basis: 'Lowest active limit', check: 'Cross-check', ask: 'Dispatch', noAnalytics: 'Could not open analytics. Try the side panel.', drag: 'Drag to move',
       title: 'Token Police', close: 'Close', open: 'Open Token Police',
       most: 'most', none: 'No quota data yet. Open the full panel once to refresh.',
+      stale: 'Quota data is out of date. Open the full panel to refresh.',
       cc: 'Cross-check this conversation', ccSub: 'Pick a reviewer in the side panel{key}',
       dp: 'Ask several AIs the same thing', dpSub: 'Dispatch',
       panel: 'Open full panel', hide: 'Hide badge', hideTip: 'Turn it back on in the panel’s settings',
@@ -31,6 +32,7 @@
       analytics: 'Analyses', quota: 'Quota disponible', basis: 'Limite la plus basse', check: 'Contre-expertise', ask: 'Dispatch', noAnalytics: 'Ouvrez les analyses depuis le panneau.', drag: 'Glisser pour déplacer',
       title: 'Token Police', close: 'Fermer', open: 'Ouvrir Token Police',
       most: 'max', none: 'Pas encore de quota. Ouvre le panneau complet une fois pour actualiser.',
+      stale: 'Quota trop ancien. Ouvre le panneau complet pour actualiser.',
       cc: 'Contre-expertiser cette conversation', ccSub: 'Choisis un relecteur dans le panneau{key}',
       dp: 'Poser la même question à plusieurs IA', dpSub: 'Dispatch',
       panel: 'Ouvrir le panneau', hide: 'Masquer le badge', hideTip: 'Réactive-le dans les réglages du panneau',
@@ -42,6 +44,7 @@
       analytics: '用量分析', quota: '可用额度', basis: '取各时段最低剩余比例', check: '交叉检查', ask: '指派', noAnalytics: '未能打开用量分析，请从侧栏重试。', drag: '拖动可调整位置',
       title: 'Token Police', close: '关闭', open: '打开 Token Police',
       most: '最多', none: '还没有额度数据，打开完整面板刷新一次。',
+      stale: '额度数据已过期，请打开完整面板刷新。',
       cc: '交叉评审这段对话', ccSub: '在侧边栏里选评审 AI{key}',
       dp: '同一个问题，同时问几个 AI', dpSub: 'Dispatch',
       panel: '打开侧栏', hide: '隐藏浮标', hideTip: '可以在面板设置里重新打开',
@@ -99,6 +102,13 @@
     return rows;
   }
 
+  function quotaMenuEmpty(agents, enabled) {
+    if (quotaRows(agents, enabled).length) return null;
+    const cached = QUOTAS.some((q) => (!enabled || enabled[q.id] !== false) && agents && agents[q.id] &&
+      Array.isArray(agents[q.id].limits) && agents[q.id].limits.length);
+    return cached ? 'stale' : 'none';
+  }
+
   function ringColor(pct) {
     if (pct == null) return '#8e98a8';
     if (pct < 20) return '#f07a7a';
@@ -144,7 +154,7 @@
     return true;
   }
 
-  const api = { siteQuotaId, quotaRows, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText };
+  const api = { siteQuotaId, quotaRows, quotaMenuEmpty, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText };
   try { globalThis.TPFloat = api; } catch (e) {}
 
   // ---- page side -----------------------------------------------------------
@@ -361,7 +371,7 @@
         h('span', { class: 'bar' }, [h('i', { style: `width:${r.pct}%` })]),
         h('span', { class: 'v', title: r.best ? t('most') : null, text: r.pct + '%' }),
       ])))
-      : h('div', { class: 'muted', text: t('none') });
+      : h('div', { class: 'muted', text: t(quotaMenuEmpty(state.agents, state.enabled) || 'none') });
     return h('div', { class: 'card', role: 'dialog', 'aria-label': t('title'), style: cardStyle(p) }, [
       h('div', { class: 'hd' }, [h('b', {}, [shield(), t('title')]), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
       h('div', { class: 'cap' }, [h('b', { text: t('quota') }), h('span', { text: t('basis') })]),

@@ -368,14 +368,15 @@ function parseClaudeUsage(T) {
   }
   const sessionBlock = codexBlock(T, /Current session/i, CLAUDE_SESSION_END);
   const session = claudeRowUsed(claudeParentRow(sessionBlock));
-  // A session-only plan is valid, but a half-loaded weekly row or text
-  // from a chat sidebar must not pass as a complete usage panel.
-  if (weekly == null && (session == null || weeklyBlock || !/\bYour usage\b/i.test(T))) return null;
+  // A partial panel can supply a real session reading, but a chat sidebar
+  // alone cannot establish that the account has a session-only plan.
+  if (weekly == null && (session == null || !/\bYour usage\b/i.test(T))) return null;
   return {
     weekly,
     weeklyReset: claudeResetsText(weeklyRow) || claudeResetsText(weeklyBlock),
     session,
     sessionReset: session == null ? null : claudeResetsText(sessionBlock),
+    incomplete: (weekly == null && !!weeklyBlock) || (session == null && !!sessionBlock),
   };
 }
 
@@ -393,7 +394,7 @@ function parseCodexUsage(T) {
   const weekly = codexPctRemaining(weeklyBlock);
   const fiveBlock = codexBlock(T, FIVE, new RegExp(`${WEEKLY.source}|${END.source}`, 'im'));
   const five = codexPctRemaining(fiveBlock);
-  if (weekly == null && (weeklyBlock || five == null)) return null;
+  if (weekly == null && five == null) return null;
   const creditsM = T.match(/Credits remaining[\s\S]{0,20}?(\d[\d,]*)/i)
     || T.match(/(\d[\d,]*)\s+credits remaining/i);
   return {
@@ -402,6 +403,7 @@ function parseCodexUsage(T) {
     five,
     fiveReset: five == null ? null : codexResetsText(fiveBlock),
     credits: creditsM ? creditsM[1] : null,
+    incomplete: (weekly == null && !!weeklyBlock) || (five == null && !!fiveBlock),
   };
 }
 

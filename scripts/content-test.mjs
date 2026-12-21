@@ -83,6 +83,9 @@ function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], b
 
 const problems = [];
 const check = (cond, msg) => { if (!cond) problems.push(msg); };
+// Single-window plans wait a few existing 2s ticks so a sibling meter can
+// still appear. Complete pairs must not need this.
+const settle = (p, n = 5) => { for (let i = 0; i < n; i++) p.tick(); return p; };
 
 // Standalone meters are valid, but a loading row must not borrow the next
 // row's value. All cases are synthetic; no signed-in provider is contacted.
@@ -94,7 +97,8 @@ const check = (cond, msg) => { if (!cond) problems.push(msg); };
     ['cursor.com', '/dashboard/spending', 'Other Models\n93% used', 'Other Models', 7],
   ];
   for (const [host, path, text, label, pct] of cases) {
-    const row = runPage({ host, path, hash: host === 'claude.ai' ? '#settings/usage' : '', text }).agents()[0];
+    const page = settle(runPage({ host, path, hash: host === 'claude.ai' ? '#settings/usage' : '', text }));
+    const row = page.agents()[0];
     check(row?.limits.length === 1 && row.limits[0].label === label && row.limits[0].percent_left === pct,
       `${host} must retain its only observed window: ${JSON.stringify(row)}`);
   }
@@ -114,7 +118,7 @@ function bar(label, value, words) {
 {
   const bars = [bar('Fable', '50', '50% used'), bar('This week', '73', '73% remaining')];
   const params = { host: 'claude.ai', path: '/new', hash: '#settings/usage', text: 'Your usage', bars };
-  check(runPage(params).agents()[0]?.limits[0].percent_left === 73, 'labelled progressbar fallback');
+  check(settle(runPage(params)).agents()[0]?.limits[0].percent_left === 73, 'labelled progressbar fallback');
   check(!runPage({ ...params, bars: [bar('This week', '9', '')] }).agents().length, 'unknown bar direction fails closed');
   check(!runPage({ ...params, bars: [...bars, bar('This week', '91', '91% used')] }).agents().length, 'conflicting bars fail closed');
 }
@@ -144,11 +148,12 @@ const RESET_WEEK = 'Your usage\nMax\nNo usage yet. 100% of your weekly limit is 
   p.navigate('#settings/usage');
   check(p.agents().length === 1, 'wait for total instead of using a product percentage');
   p.setText('This week\n7%\nClaude Code\n38%\nFable');
+  settle(p);
   check(p.agents().length === 2 && p.agents()[1].limits[0].percent_left === 93 && !p.closed(), 'manual reopening after success captures fresh quota');
 }
 {
   const p = runPage({ host: 'claude.ai', path: '/new', hash: '#settings/usage', text: 'Your usage\nNo usage yet. 100% of your weekly limit is available.\nFable\n50%' });
-  check(p.agents()[0]?.limits[0].percent_left === 100, 'available headline is remaining, not used');
+  check(settle(p).agents()[0]?.limits[0].percent_left === 100, 'available headline is remaining, not used');
 }
 {
   const p = runPage({ host: 'grok.com', text: 'Ask Grok' });
@@ -686,6 +691,55 @@ function grokFetch(json, status = 200) {
   const g = p.agents().find((a) => a.id === 'grok-build');
   check(g && g.limits[0].percent_left === 56, `NumberFlow "44%" in Shadow DOM should save Grok 56% left, got ${JSON.stringify(g)}`);
   check(g && g.limits[0].resets_text === 'October 29, 2026 at 11:20 AM', `reset from the dialog, got ${JSON.stringify(g)}`);
+}
+
+{
+  const weekly = 'Weekly usage limit\n92% remaining\nResets in 6 days';
+  const both = weekly + '\n5-hour usage limit\n0% remaining\nResets in 3 hours';
+  const p = runPage({ host: 'chatgpt.com', path: '/settings/usage', text: weekly });
+  check(!p.agents().length, 'Codex must not save a weekly-only snapshot while the 5-hour row can still load');
+  p.setText(both);
+  check(p.agents()[0]?.limits.some((l) => l.label === '5-hour limit' && l.percent_left === 0),
+    'Codex must record the later exhausted 5-hour window');
+  check(p.agents().length === 1, 'Codex must not save the same product twice');
+}
+{
+  const five = '5-hour usage limit\n40% remaining\nResets in 2 hours';
+  const both = 'Weekly usage limit\n18% remaining\nResets in 4 days\n' + five;
+  const p = runPage({ host: 'chatgpt.com', path: '/settings/usage', text: five });
+  check(!p.agents().length, 'Codex must not save a 5-hour-only snapshot before weekly loads');
+  p.setText(both);
+  check(p.agents()[0]?.limits[0].percent_left === 18 && p.agents()[0].limits[1].percent_left === 40,
+    'Codex must keep weekly after it hydrates');
+}
+{
+  const session = 'Your usage\nCurrent session\nResets at 4:20 PM\n100% used';
+  const both = session + '\nThis week\nResets Saturday 5:00 PM\n8% used';
+  const p = runPage({ host: 'claude.ai', path: '/new', hash: '#settings/usage', text: session });
+  check(!p.agents().length, 'Claude must not save a session-only snapshot while weekly can still load');
+  p.setText(both);
+  check(p.agents()[0]?.limits[0].percent_left === 92 && p.agents()[0].limits[1].percent_left === 0,
+    'Claude must record the later weekly window beside an exhausted session');
+}
+{
+  const p = runPage({
+    host: 'cursor.com',
+    path: '/dashboard/spending',
+    search: '?cawrefresh=1',
+    text: 'Loading…',
+    fetch: cursorFetch({
+      'get-current-period-usage': { planUsage: { apiPercentUsed: 80 } },
+      'get-plan-info': { planInfo: { planName: 'Pro+', price: '$60/mo' } },
+      'get-sand-usage-status': { hasNonZeroIncludedLimit: false, usagePercent: 0 },
+    }),
+  });
+  await p.flush();
+  check(!p.agents().length && !p.closed(), 'Cursor Other Models-only JSON must wait for the default meter');
+  p.setText('Cursor Models\n95% used\nOther Models\n80% used');
+  const cursor = p.agents().find((a) => a.id === 'cursor');
+  check(cursor && cursor.limits.some((l) => l.label === 'Cursor Models' && l.percent_left === 5),
+    `Cursor must keep the default meter after DOM hydration, got ${JSON.stringify(cursor)}`);
+  check(p.closed(), 'spending page should close after the default Cursor meter is known');
 }
 
 if (problems.length) {

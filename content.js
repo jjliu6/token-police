@@ -85,9 +85,10 @@ function makeAgents() {
   if (h.includes('claude.ai')) {
     const usageText = claudeUsageText() || T;
     let parsed = parseClaudeUsage(usageText);
-    if (!parsed && /settings\/usage/i.test(L().hash || '')) {
+    if (parsed?.weekly == null && /settings\/usage/i.test(L().hash || '')) {
       const weekly = weeklyBarUsed('claude');
-      if (weekly != null) parsed = { weekly, weeklyReset: null };
+      if (weekly != null) parsed = { ...parsed, weekly,
+        incomplete: parsed?.session == null && /Current session/i.test(claudeUsageSlice(usageText)) };
     }
     if (parsed) {
       const limits = [];
@@ -103,7 +104,8 @@ function makeAgents() {
           resets_text: parsed.sessionReset,
         });
       }
-      return one({ id: 'claude-code', name: 'Claude Code', color: '#D97757', limits });
+      return one({ id: 'claude-code', name: 'Claude Code', color: '#D97757', limits,
+        ...(parsed.incomplete ? { incomplete: true } : {}) });
     }
     // Hash/scrape tab on /new is the chat shell until the settings overlay
     // hydrates. Keep waiting instead of parsing recents as leftover.
@@ -124,7 +126,8 @@ function makeAgents() {
     if (parsed.five != null) {
       limits.push({ label: '5-hour limit', percent_left: parsed.five, resets_text: parsed.fiveReset });
     }
-    return one({ id: 'codex', name: 'Codex', color: '#5CD6B3', limits, credits: parsed.credits });
+    return one({ id: 'codex', name: 'Codex', color: '#5CD6B3', limits, credits: parsed.credits,
+      ...(parsed.incomplete ? { incomplete: true } : {}) });
   }
 
   if (h.includes('grok.com')) {
@@ -149,9 +152,10 @@ function makeAgents() {
     // "Current usage" 后面的 Resets 只能取本区块的，别越界抓到 Weekly 的那行
     const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(?<![-.\d])(\d+)%\s*used/i);
     if (cu != null) limits.push({ label: 'Current usage', percent_left: 100 - cu, resets_text: g(/Current usage(?:(?!Weekly)[\s\S]){0,80}?Resets\s+(?:at\s+)?([^\n]+)/i) });
-    if (!limits.length || (wk == null && /Weekly limit/i.test(T))) return one(null);
+    if (!limits.length) return one(null);
     const plan = g(/Usage limits\s+([A-Z][A-Za-z]{1,10})\s*\n/);
-    return one({ id: 'gemini', name: 'Gemini', color: '#3B78E7', limits, plan });
+    return one({ id: 'gemini', name: 'Gemini', color: '#3B78E7', limits, plan,
+      ...(wk == null && /Weekly limit/i.test(T) ? { incomplete: true } : {}) });
   }
 
   if (h.includes('cursor.com')) {
@@ -159,7 +163,7 @@ function makeAgents() {
     const a = { id: 'cursor', name: 'Cursor', color: '#6E9BF5' };
     const cm = pct(/Cursor Models(?:(?!Other Models|Grok Bot)[\s\S]){0,90}?(?<![-.\d])(\d+)%\s*used/i);
     const om = pct(/Other Models(?:(?!Cursor Models|Grok Bot)[\s\S]){0,60}?(?<![-.\d])(\d+)%\s*used/i);
-    if (cm != null || (om != null && !/Cursor Models/i.test(T))) {
+    if (cm != null || om != null) {
       const resets = g(/Usage limits reset on\s+([^\n(]+)/i), dl = g(/Usage limits reset on[^\n]*?(\d+)\s*days? left/i);
       const rt = resets ? resets + (dl ? ` (${dl} days)` : '') : null;
       a.limits = [];
@@ -185,7 +189,7 @@ function makeAgents() {
       out.push({ id: 'grok-bot', name: 'Grok Bot', color: '#F49AC1',
         limits: [{ label: 'Weekly', percent_left: 100 - gb, resets_text: g(/Grok Bot[\s\S]{0,300}?Resets\s+([^\n]+)/i) }] });
     }
-    return { agents: out, waiting: gbHead && gb == null };
+    return { agents: out, waiting: gbHead && gb == null, cursorDefaultUnread: cm == null && /Cursor Models/i.test(T) };
   }
   return one(null);
 }
@@ -650,17 +654,53 @@ function startCursorApi() {
   });
 }
 
+// API data wins for a window it actually supplied. Fill gaps from the current
+// DOM, without saving a partial API payload and then a second observation.
+function reconcileCursor(api, dom, defaultUnread) {
+  if (!api && !dom) return null;
+  const row = { ...dom, ...api, plan: api?.plan ?? dom?.plan };
+  const limits = ['Cursor Models', 'Other Models'].map(label =>
+    api?.limits?.find(l => l.label === label) || dom?.limits?.find(l => l.label === label)).filter(Boolean);
+  if (limits.length || defaultUnread) row.limits = limits;
+  if (defaultUnread && !limits.some(l => l.label === 'Cursor Models')) row.incomplete = true;
+  return row;
+}
+
+// Give a single meter three existing 2-second ticks to pick up its siblings.
+// An observed but unread applicable meter gets two extra ticks. Never retain
+// an earlier DOM candidate: only the current read is committed after waiting.
+let usageWatchTicks = 0;
+const hydrationStarted = new Map();
+function waitForQuotaSiblings(id, incomplete = false) {
+  if (!hydrationStarted.has(id)) hydrationStarted.set(id, usageWatchTicks);
+  return usageWatchTicks <= USAGE_WATCH_TICKS &&
+    usageWatchTicks - hydrationStarted.get(id) < (incomplete ? 5 : 3);
+}
+
 function tryOnce() {
   if (done) return;
   startCursorApi();
   startGrokApi();
   const r = makeAgents();
   let extra = cursorApi.state === 'done' ? cursorApi.agents : [];
+  const cursor = reconcileCursor(extra.find(a => a.id === 'cursor'),
+    r.agents.find(a => a.id === 'cursor'), r.cursorDefaultUnread);
+  extra = extra.filter(a => a.id !== 'cursor');
   // 接口读到的 Grok 数字优先于 DOM（更快、更稳）；DOM 的那份用来教接口
   if (grokRest.state === 'done' && grokRest.agent) extra = [grokRest.agent].concat(extra);
-  let pending = !!r.waiting;
-  extra.concat(r.agents).forEach((a) => {
+  let settling = false;
+  let pending = false;
+  const candidates = extra.concat(r.agents.filter(a => a.id !== 'cursor'));
+  if (cursor) candidates.unshift(cursor);
+  candidates.forEach((a) => {
     if (saved[a.id]) return; // 每个产品只存一次
+    const multiWindow = ['claude-code', 'codex', 'gemini'].includes(a.id);
+    const cursorSpending = a.id === 'cursor' && /\/dashboard\/spending\b/.test(L().pathname);
+    if ((a.incomplete || ((multiWindow || cursorSpending || (a.id === 'cursor' && a.limits)) &&
+        (a.limits?.length || 0) < 2)) && waitForQuotaSiblings(a.id, a.incomplete)) {
+      settling = true;
+      return;
+    }
     if (a.id === 'grok-build' && a.source !== 'api' && !grokStable(a)) { pending = true; return; }
     saved[a.id] = true;
     if (a.id === 'grok-build' && a.source !== 'api' && grokLastParsed) {
@@ -671,12 +711,14 @@ function tryOnce() {
     const attempt = grokRest;
     save(a, () => { if (attempt === grokRest) { inflight--; maybeClose(); } });
   });
+  if (!cursor && !saved.cursor && /\/dashboard\/spending\b/.test(L().pathname) &&
+      cursorApi.state === 'pending' && waitForQuotaSiblings('cursor', r.cursorDefaultUnread)) settling = true;
   if (isGrokUsagePage() && grokRest.state === 'pending' && !saved['grok-build']) pending = true;
   const grokResolved = !!saved['grok-bot'] || cursorApi.grokMissing;
   if (grokResolved) pending = false;
   else if (r.waiting || cursorApi.grokUnknown) pending = true;
   else if (cursorApi.state === 'pending' && !saved.cursor) pending = true;
-  if (pending || !Object.keys(saved).length) return;
+  if (settling || pending || !Object.keys(saved).length) return;
   done = true;
   finish();
   maybeClose();
@@ -726,24 +768,25 @@ function waitForLatePanel() {
 }
 
 function beginUsageWatch() {
+  usageWatchTicks = 0;
+  hydrationStarted.clear();
   ensureClaudeUsageView();
   grokRestListen();
   tryOnce();
   if (!done) {
     obs = new MutationObserver(tryOnce);
     obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    let n = 0;
     iv = setInterval(() => {
-      n++;
+      usageWatchTicks++;
       // A redirect can clear the hash after document_idle. Retry once, only
       // on tabs created by the extension, never on a user's chat.
-      if (n === 3 && captureTrigger() !== 'page') ensureClaudeUsageView();
+      if (usageWatchTicks === 3 && captureTrigger() !== 'page') ensureClaudeUsageView();
       tryOnce();
-      if (!done && n > USAGE_WATCH_TICKS) {
+      if (!done && usageWatchTicks > USAGE_WATCH_TICKS) {
         done = true;
         finish();
         maybeClose();
-        waitForLatePanel();
+        if (!Object.keys(saved).length) waitForLatePanel();
       }
     }, 2000);
   }
@@ -781,6 +824,8 @@ function resetOverlayWatch() {
   closing = false;
   captureStartedAt = Date.now();
   done = false;
+  usageWatchTicks = 0;
+  hydrationStarted.clear();
 }
 
 function watchUsageNavigation() {

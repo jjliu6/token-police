@@ -128,3 +128,15 @@ Effort estimates are focused developer/agent hours plus real elapsed observation
 - Initial status on 2026-12-21: design and schedule drafted; earlier HTML mock reviewed; prior independent prototype passed mock Chromium checks. #89 and #94 remain open. New implementation tasks not assumed complete merely because discussed. All production releases and Pages deployments remain unapproved.
 
 Product owner confirmed overall dashboard direction on 2026-12-21. Proposed scope/pacing/thresholds are decision points, not commitments. Update this document as work is verified, linking PR and actual evidence.
+
+
+### Execution log / 执行记录（2026-12-21）
+
+| Task | Status | Evidence / Next step |
+|---|---|---|
+| P0-01 | 文档草案与两条主要分支基线已记录；旧 PR 去重待完成 | [#95](https://github.com/jjliu6/token-police/pull/95); P0-06 |
+| P0-02 | 基础层已提交，针对性测试通过；未合并 | [#96](https://github.com/jjliu6/token-police/pull/96), `9c151de0c1b7fd2e6a59b2cf988c885c7525d2a9` (commit 标题写 P0-03，实际对应 P0-02). `node --check agents.js` and `node scripts/dispatch-test.mjs` passed; remote file bytes matched tested source. |
+| P0-03–P0-09 | 下一阶段；未完成 | Provider capability matrix → UI integration & wiring → deduped fixes → full QA → owner gate. |
+| P1/P2 | 待实验 / 研究 | No resident tabs, new permissions or live collection enabled yet. |
+
+#96 builds on #89 only, so it must not be merged independently into main. The selector preserves the legacy numeric contract; it explicitly supports a caller-supplied eligibility predicate but does not yet classify each platform or check freshness. No UI was changed; full regression/real-account QA is still pending. No merge, release or deployment authorized.

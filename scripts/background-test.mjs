@@ -843,6 +843,33 @@ await sendFromTab({ type: 'closeMe' }, tab706);
 await tick(30);
 if (!removedTabs.includes(706)) problems.push('closeMe should still remove the sender tab after waiting for a shot');
 
+// A new tracking period is a boundary even for monitor-only data. A window
+// switch should compare against that window's last sample, not the old winner.
+store.analyticsCtl = { seg: { codex: 1, cursor: 1 } };
+const qTime = Date.now();
+const sample = (week, five, offset) => send(agentData({ id: 'codex', scraped_at: qTime + offset, limits: [
+  { label: 'Weekly', percent_left: week, resets_text: 'in 6 days' },
+  { label: '5-hour limit', percent_left: five, resets_text: 'in 3 hours' },
+]}));
+await sample(10, 80, 0);
+const baseline = lows().length;
+await sample(10, 4, 1000);
+await tick(10);
+const recent = store.history.filter(h => h.id === 'codex' && h.seg === 1);
+if (recent.map(h => `${h.key}:${h.rev}:${h.pct}`).join() !== 'weekly:1:10,five_hour:1:80,five_hour:1:4') {
+  problems.push('window keys, revisions, periods and dedupe must be independent');
+}
+if (lows().length !== baseline + 1 || !lows().at(-1).message.includes('in 3 hours')) {
+  problems.push('low alert must use the new limiting window and its own reset');
+}
+await send(agentData({ id: 'cursor', scraped_at: qTime, tokens: { total: 0 } }));
+if (store.agents.cursor.limits) problems.push('new account must not retain cached Cursor limits');
+await send(agentData({ id: 'cursor', scraped_at: qTime + 1, limits: [{ label: 'Cursor Models', percent_left: 55 }] }));
+await send(agentData({ id: 'cursor', scraped_at: qTime + 600000, tokens: { total: 912 } }));
+if (store.agents.cursor.quota_at !== qTime + 1 || store.history.filter(h => h.id === 'cursor' && h.seg === 1).length !== 1) {
+  problems.push('tokens-only read must not refresh the cached percentage or append it to history');
+}
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);

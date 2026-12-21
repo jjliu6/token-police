@@ -94,10 +94,10 @@ function parseGrokUsage(T) {
 // same-origin, cookie session, no extra permissions. Parse that payload into
 // the same shape the DOM scraper emits.
 function cursorClampPct(n) {
-  if (n == null || n === '') return null;
-  const v = Math.round(Number(n));
+  if (typeof n !== 'number' && !(typeof n === 'string' && /^\d+(?:\.\d+)?$/.test(n.trim()))) return null;
+  const v = Number(n);
   if (!Number.isFinite(v) || v < 0 || v > 100) return null;
-  return v;
+  return Math.round(v);
 }
 
 function cursorTimestampMs(raw) {
@@ -167,14 +167,15 @@ function parseCursorDashboard(usage, plan, sand, now) {
   const auto = pu ? cursorClampPct(pu.autoPercentUsed) : null;
   const api = pu ? cursorClampPct(pu.apiPercentUsed) : null;
   let cursor = null;
-  if (auto != null) {
+  if (auto != null || api != null) {
     const endMs = cursorTimestampMs(
       (plan && plan.planInfo && plan.planInfo.billingCycleEnd)
       || (usage && usage.billingCycleEnd)
     );
     const rt = cursorDaysLeftText(endMs, t0);
     // resets_at: the exact cycle end, for analytics (the text is rounded to days).
-    const limits = [{ label: 'Cursor Models', percent_left: 100 - auto, resets_text: rt, resets_at: endMs }];
+    const limits = [];
+    if (auto != null) limits.push({ label: 'Cursor Models', percent_left: 100 - auto, resets_text: rt, resets_at: endMs });
     if (api != null) limits.push({ label: 'Other Models', percent_left: 100 - api, resets_text: rt, resets_at: endMs, pool: 'alt' });
     cursor = { limits, plan: cursorPlanLabel(plan) };
   }
@@ -312,10 +313,11 @@ function parseClaudeUsage(T) {
     const available = T.match(/(\d+)\s*%\s*of\s+your\s+weekly\s+limit\s+is\s+available/i);
     if (available && Number(available[1]) <= 100) weekly = 100 - Number(available[1]);
   }
-  if (weekly == null) return null;
-
   const sessionBlock = codexBlock(T, /Current session/i, CLAUDE_SESSION_END);
   const session = claudeRowUsed(claudeParentRow(sessionBlock));
+  // A session-only plan is valid, but a half-loaded weekly row or text
+  // from a chat sidebar must not pass as a complete usage panel.
+  if (weekly == null && (session == null || weeklyBlock || !/\bYour usage\b/i.test(T))) return null;
   return {
     weekly,
     weeklyReset: claudeResetsText(weeklyRow) || claudeResetsText(weeklyBlock),
@@ -333,12 +335,12 @@ function parseCodexUsage(T) {
   const WEEKLY = /Weekly (?:usage )?limit(?!s)/i;
   const FIVE = /5[\s-]?hour (?:usage )?limit(?!s)/i;
   const END = /Usage limit resets|Credits remaining|\d[\d,]*\s+credits remaining|^\s*Credits\s*$/im;
-  if (!WEEKLY.test(T)) return null;
+  if (!WEEKLY.test(T) && !FIVE.test(T)) return null;
   const weeklyBlock = codexBlock(T, WEEKLY, new RegExp(`${FIVE.source}|${END.source}`, 'im'));
   const weekly = codexPctRemaining(weeklyBlock);
-  if (weekly == null) return null;
   const fiveBlock = codexBlock(T, FIVE, new RegExp(`${WEEKLY.source}|${END.source}`, 'im'));
   const five = codexPctRemaining(fiveBlock);
+  if (weekly == null && (weeklyBlock || five == null)) return null;
   const creditsM = T.match(/Credits remaining[\s\S]{0,20}?(\d[\d,]*)/i)
     || T.match(/(\d[\d,]*)\s+credits remaining/i);
   return {

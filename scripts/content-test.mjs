@@ -84,6 +84,28 @@ function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], b
 const problems = [];
 const check = (cond, msg) => { if (!cond) problems.push(msg); };
 
+// Standalone meters are valid, but a loading row must not borrow the next
+// row's value. All cases are synthetic; no signed-in provider is contacted.
+{
+  const cases = [
+    ['claude.ai', '/new', 'Your usage Max\nCurrent session\n38% used', 'Session (5h)', 62],
+    ['chatgpt.com', '/settings/usage', '5-hour limit\nResets in 3h\n0% left', '5-hour limit', 0],
+    ['gemini.google.com', '/usage', 'Current usage\n18% used', 'Current usage', 82],
+    ['cursor.com', '/dashboard/spending', 'Other Models\n93% used', 'Other Models', 7],
+  ];
+  for (const [host, path, text, label, pct] of cases) {
+    const row = runPage({ host, path, hash: host === 'claude.ai' ? '#settings/usage' : '', text }).agents()[0];
+    check(row?.limits.length === 1 && row.limits[0].label === label && row.limits[0].percent_left === pct,
+      `${host} must retain its only observed window: ${JSON.stringify(row)}`);
+  }
+  for (const [host, path, text] of [
+    ['gemini.google.com', '/usage', 'Weekly limit\nLoading\nCurrent usage\n18% used'],
+    ['cursor.com', '/dashboard/spending', 'Cursor Models\nLoading\nOther Models\n93% used'],
+  ]) {
+    check(!runPage({ host, path, text }).agents().length, `${host} must wait for its own value`);
+  }
+}
+
 // --- Cursor spending page from the user's screenshot: Cursor + Grok Bot on one page ---
 function bar(label, value, words) {
   const attrs = { 'aria-label': label, 'aria-valuenow': value, 'aria-valuetext': words };

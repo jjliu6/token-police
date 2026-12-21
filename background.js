@@ -229,7 +229,7 @@ let writeQueue = Promise.resolve();
 // 只在"穿越"时触发，天然去重，不会反复轰炸。
 const LOW_THRESHOLDS = [15, 5];
 
-function maybeNotify(a, oldPct, pct) {
+function maybeNotify(a, oldPct, pct, limit) {
   if (!chrome.notifications || oldPct == null || pct == null) return;
   const crossed = LOW_THRESHOLDS.filter((T) => oldPct > T && pct <= T);
   if (!crossed.length) return;
@@ -237,7 +237,7 @@ function maybeNotify(a, oldPct, pct) {
     if (res.notifyLow === false) return;
     applyStoredLang(res.uiLang);
     const meta = AGENTS.find((x) => x.id === a.id);
-    const reset = a.limits && a.limits[0] && a.limits[0].resets_text;
+    const reset = limit.resets_text;
     chrome.notifications.create('low-' + a.id + '-' + crossed[crossed.length - 1], {
       type: 'basic',
       iconUrl: 'icons/mark-128.png',
@@ -353,27 +353,37 @@ function saveAgent(a) {
   const run = () => new Promise((resolve) => {
     chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth', 'autoRefresh', 'autoRefreshInterval'], (res) => {
       const map = res.agents || {};
-      const prev = map[a.id];
-      const oldPct = prev && prev.limits && prev.limits[0] ? prev.limits[0].percent_left : null;
-      // Cursor 分两页，合并保留各自字段
-      map[a.id] = (a.id === 'cursor' && map.cursor) ? Object.assign({}, map.cursor, a) : a;
+      const timestamp = Number(a.scraped_at) || Date.now();
+      const seg = quotaSegment(res.analyticsCtl, a.id);
+      const prev = (map[a.id]?.seg || 0) === seg ? map[a.id] : null;
+      // Cursor's tokens-only page cannot refresh an older quota or re-record
+      // it in history. Never carry fields across an explicit account switch.
+      const merged = { ...(a.id === 'cursor' ? prev : null), ...a, seg };
+      merged.quota_at = Array.isArray(a.limits) ? timestamp : (prev?.quota_at ?? prev?.scraped_at ?? null);
+      map[a.id] = merged;
 
-      // 记历史：只存主额度的left%，用来算消耗速度 / 预计用完时间
-      let hist = res.history || [];
-      const merged = map[a.id];
-      const pct = merged.limits && merged.limits[0] ? merged.limits[0].percent_left : null;
-      if (pct != null) {
-        let last = null;
-        for (let i = hist.length - 1; i >= 0; i--) { if (hist[i].id === a.id) { last = hist[i]; break; } }
-        // 同一 agent：距上次超过 5 分钟、或数值变了才记一笔，避免灌水
-        if (!last || a.scraped_at - last.t > 5 * 60000 || Math.abs(last.pct - pct) >= 1) {
-          hist.push({ id: a.id, t: a.scraped_at, pct });
-          if (hist.length > 1200) hist = hist.slice(hist.length - 1200);
+      const view = quotaView(a, timestamp);
+      const main = view.live ? view.selected : null;
+      const pct = main?.percent_left ?? null;
+      const hist = Array.isArray(res.history) ? res.history.slice() : [];
+      // Keep the bounded, lightweight monitor buffer separate from Analytics.
+      // Append each known applicable window, never just the winner of the day.
+      for (const limit of view.limits) {
+        const key = analyticsLimitKey(a.id, limit.label);
+        const def = analyticsWindowDef(a.id, key);
+        if (!def || quotaScope(a.id, limit) !== 'eligible' || !analyticsValidPct(limit.percent_left)) continue;
+        const last = quotaHistory(hist, merged, limit).at(-1);
+        if (!last || timestamp - last.t > 300000 || Math.abs(last.pct - limit.percent_left) >= 1) {
+          hist.push({ id: a.id, t: timestamp, pct: limit.percent_left, key, rev: def.rev, seg });
         }
       }
-      maybeNotify(merged, oldPct, pct);
-      maybeMoveNudge(merged, hist);
-      const timestamp = Number(a.scraped_at) || Date.now();
+      if (hist.length > 1200) hist.splice(0, hist.length - 1200);
+      if (main) {
+        const same = prev?.limits?.find(l => l && quotaScope(a.id, l) === 'eligible' &&
+          analyticsLimitKey(a.id, l.label) === analyticsLimitKey(a.id, main.label));
+        maybeNotify(merged, analyticsValidPct(same?.percent_left) ? same.percent_left : null, pct, main);
+        maybeMoveNudge(merged, quotaHistory(hist, merged, main));
+      }
       const log = {
         timestamp,
         attempted_at: timestamp,
@@ -384,12 +394,12 @@ function saveAgent(a) {
         duration_ms: Math.max(0, Number(a.capture_duration_ms) || 0),
         reason: '',
         percent_left: pct,
-        limits: (merged.limits || []).map((limit) => ({
+        limits: view.limits.map((limit) => ({
           label: limit.label == null ? '' : String(limit.label),
           percent_left: limit.percent_left == null ? null : Number(limit.percent_left),
           resets_text: limit.resets_text == null ? null : String(limit.resets_text),
         })),
-        tokens_total: merged.tokens && merged.tokens.total != null ? merged.tokens.total : null,
+        tokens_total: a.tokens?.total ?? null,
         credits: merged.credits == null ? null : String(merged.credits),
         plan: merged.plan == null ? null : String(merged.plan),
         source_url: sanitizeSourceUrl(a.capture_source_url),

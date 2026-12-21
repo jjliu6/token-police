@@ -143,9 +143,79 @@ function limitingQuotaWindow(row, isApplicable = (limit) => limit.pool !== 'alt'
   return selected;
 }
 
-// Shared by the floating badge, Cross-check and Dispatch. Keep the existing
-// numeric contract while scope-aware display work is developed separately.
+// Account changes are explicit Analytics tracking periods. Never try to infer
+// an identity from a plan, URL, email or a sudden change in the meter.
+function quotaSegment(ctl, id) {
+  return Number(ctl && ctl.seg && ctl.seg[id]) || 0;
+}
+
+function quotaMapForView(res) {
+  const map = {};
+  for (const { id } of AGENTS) {
+    const row = res.agents && res.agents[id];
+    if (!row || (row.seg || 0) !== quotaSegment(res.analyticsCtl, id)) continue;
+    const attempt = res.latestAttempts && res.latestAttempts[id];
+    const failed = attempt && attempt.status !== 'success' && attempt.attempted_at >= row.scraped_at;
+    map[id] = { ...row, id, failed: !!failed };
+  }
+  return map;
+}
+
+// Share Analytics' versioned dictionary, not a second table of spellings.
+// Distinct pools can both constrain one request. Gemini's current usage is
+// observable, but its relationship to the weekly allowance is not established.
+function quotaScope(id, limit) {
+  const key = analyticsLimitKey(id, limit.label);
+  if (limit.pool === 'alt' || key === 'other_models' || limit.scope === 'independent') return 'independent';
+  if (limit.scope === 'unknown' || (limit.pool && limit.pool !== 'main')) return 'unknown';
+  if (limit.scope === 'eligible') return 'eligible';
+  const def = analyticsWindowDef(id, key);
+  return def && key !== 'current' && (!limit.rev || limit.rev === def.rev) ? 'eligible' : 'unknown';
+}
+
+function quotaReset(limit, at) {
+  if (Number.isFinite(limit.resets_at)) return limit.resets_at;
+  return analyticsParseReset(limit.resets_text, at)?.at ?? null;
+}
+
+function quotaView(row, now = Date.now()) {
+  const at = row.quota_at ?? row.scraped_at;
+  const limits = Array.isArray(row.limits) ? row.limits.filter(l => l && typeof l === 'object') : [];
+  const valid = l => quotaScope(row.id, l) === 'eligible' && analyticsValidPct(l.percent_left);
+  const expired = l => {
+    const reset = quotaReset(l, at);
+    return reset != null && reset <= now;
+  };
+  const partial = limits.some(l => quotaScope(row.id, l) !== 'independent' && (!valid(l) || expired(l)));
+  // Tie-break by permanent key, not DOM order. Never sort the stored payload.
+  const key = l => analyticsLimitKey(row.id, l.label);
+  const ordered = limits.filter(valid).sort((a, b) => key(a).localeCompare(key(b)));
+  const current = limitingQuotaWindow({ limits: ordered }, l => !expired(l));
+  const selected = current || limitingQuotaWindow({ limits: ordered });
+  const stale = !Number.isFinite(at) || at > now + 300000 || now - at > 7200000 || (!current && !!selected);
+  const live = !stale && !row.failed && !!current;
+  return { at, limits, selected, partial, stale, live };
+}
+
+// v1.8 stored only the first (dictionary primary) window. Untagged entries
+// cannot be reused by a different window, revision or tracking period.
+function quotaHistory(hist, row, limit) {
+  if (!limit) return [];
+  const key = analyticsLimitKey(row.id, limit.label);
+  const def = analyticsWindowDef(row.id, key);
+  if (!def) return [];
+  return (hist || []).filter(h => h.id === row.id && analyticsValidPct(h.pct) &&
+    (h.seg || 0) === (row.seg || 0) && (h.key == null
+      ? def.primary && def.rev === 1 : h.key === key && h.rev === def.rev));
+}
+
+// The numeric helper also serves legacy callers passing only a limits array.
+// Stored product rows always pass through quotaMapForView with their id.
 function quotaRemaining(row) {
+  if (row && row.id) {
+    const view = quotaView(row);
+    return view.live ? view.selected.percent_left : null;
+  }
   const selected = limitingQuotaWindow(row);
   return selected === null ? null : selected.percent_left;
 }

@@ -56,7 +56,7 @@
         "https://cursor.com/*",
         "https://gemini.google.com/*"
       ],
-      "js": ["agents.js", "float.js"],
+      "js": ["analytics-normalize.js", "agents.js", "float.js"],
       "run_at": "document_idle",
       "all_frames": false
     },

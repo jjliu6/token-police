@@ -79,7 +79,7 @@ function makeAgents() {
   const T = (document.body.innerText || '') + '\n' + deepText(document.body);
   const h = location.hostname;
   const g = (re) => { const m = T.match(re); return m ? m[1].trim() : null; };
-  const pct = (re) => { const m = T.match(re); return m ? parseInt(m[1], 10) : null; };
+  const pct = (re) => { const m = T.match(re); return m ? cursorClampPct(m[1]) : null; };
   const one = (a) => ({ agents: a ? [a] : [], waiting: false });
 
   if (h.includes('claude.ai')) {
@@ -90,11 +90,12 @@ function makeAgents() {
       if (weekly != null) parsed = { weekly, weeklyReset: null };
     }
     if (parsed) {
-      const limits = [{
+      const limits = [];
+      if (parsed.weekly != null) limits.push({
         label: 'Weekly (All models)',
         percent_left: 100 - parsed.weekly,
         resets_text: parsed.weeklyReset,
-      }];
+      });
       if (parsed.session != null) {
         limits.push({
           label: 'Session (5h)',
@@ -118,7 +119,8 @@ function makeAgents() {
   if (h.includes('chatgpt.com')) {
     const parsed = parseCodexUsage(T);
     if (!parsed) return one(null);
-    const limits = [{ label: 'Weekly', percent_left: parsed.weekly, resets_text: parsed.weeklyReset }];
+    const limits = [];
+    if (parsed.weekly != null) limits.push({ label: 'Weekly', percent_left: parsed.weekly, resets_text: parsed.weeklyReset });
     if (parsed.five != null) {
       limits.push({ label: '5-hour limit', percent_left: parsed.five, resets_text: parsed.fiveReset });
     }
@@ -141,12 +143,13 @@ function makeAgents() {
   // gemini.google.com/usage："Weekly limit / Resets Sep 6 at 8:29 AM / 0% used"
   // 和 "Current usage / 0% used / Resets at 2:29 PM"。Weekly 是主额度。
   if (h.includes('gemini.google.com')) {
-    const wk = pct(/Weekly limit[\s\S]{0,80}?(\d+)%\s*used/i);
-    if (wk == null) return one(null);
-    const limits = [{ label: 'Weekly', percent_left: 100 - wk, resets_text: g(/Weekly limit[\s\S]{0,40}?Resets\s+(?:at\s+)?([^\n]+)/i) }];
+    const wk = pct(/Weekly limit(?:(?!Current usage)[\s\S]){0,80}?(?<![-.\d])(\d+)%\s*used/i);
+    const limits = [];
+    if (wk != null) limits.push({ label: 'Weekly', percent_left: 100 - wk, resets_text: g(/Weekly limit(?:(?!Current usage)[\s\S]){0,40}?Resets\s+(?:at\s+)?([^\n]+)/i) });
     // "Current usage" 后面的 Resets 只能取本区块的，别越界抓到 Weekly 的那行
-    const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(\d+)%\s*used/i);
+    const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(?<![-.\d])(\d+)%\s*used/i);
     if (cu != null) limits.push({ label: 'Current usage', percent_left: 100 - cu, resets_text: g(/Current usage(?:(?!Weekly)[\s\S]){0,80}?Resets\s+(?:at\s+)?([^\n]+)/i) });
+    if (!limits.length || (wk == null && /Weekly limit/i.test(T))) return one(null);
     const plan = g(/Usage limits\s+([A-Z][A-Za-z]{1,10})\s*\n/);
     return one({ id: 'gemini', name: 'Gemini', color: '#3B78E7', limits, plan });
   }
@@ -154,13 +157,14 @@ function makeAgents() {
   if (h.includes('cursor.com')) {
     const out = [];
     const a = { id: 'cursor', name: 'Cursor', color: '#6E9BF5' };
-    const cm = pct(/Cursor Models[\s\S]{0,90}?(\d+)%\s*used/i);
-    if (cm != null) {
-      const om = pct(/Other Models[\s\S]{0,60}?(\d+)%\s*used/i);
+    const cm = pct(/Cursor Models(?:(?!Other Models|Grok Bot)[\s\S]){0,90}?(?<![-.\d])(\d+)%\s*used/i);
+    const om = pct(/Other Models(?:(?!Cursor Models|Grok Bot)[\s\S]){0,60}?(?<![-.\d])(\d+)%\s*used/i);
+    if (cm != null || (om != null && !/Cursor Models/i.test(T))) {
       const resets = g(/Usage limits reset on\s+([^\n(]+)/i), dl = g(/Usage limits reset on[^\n]*?(\d+)\s*days? left/i);
       const rt = resets ? resets + (dl ? ` (${dl} days)` : '') : null;
-      a.limits = [{ label: 'Cursor Models', percent_left: 100 - cm, resets_text: rt }];
-      if (om != null) a.limits.push({ label: 'Other Models', percent_left: 100 - om, resets_text: rt });
+      a.limits = [];
+      if (cm != null) a.limits.push({ label: 'Cursor Models', percent_left: 100 - cm, resets_text: rt });
+      if (om != null) a.limits.push({ label: 'Other Models', percent_left: 100 - om, resets_text: rt, pool: 'alt' });
       a.plan = g(/CURRENT PLAN[\s\S]{0,30}?([A-Za-z+]+\s+\$\d+\/mo)/i);
     }
     const tt = num(g(/Total tokens[\s\S]{0,25}?([\d.]+\s*[KMB万]?)/i));

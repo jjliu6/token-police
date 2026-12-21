@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { checkQuotaCards } from './quota-cases.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const parseCtx = {};
@@ -701,7 +702,7 @@ if (newCards.length) {
 const cx = {
   id: 'codex', name: 'Codex', scraped_at: Date.now(),
   limits: [
-    { label: 'Weekly', percent_left: 44, resets_text: 'Sep 26, 2026 at 3:00 AM PT' },
+    { label: 'Weekly', percent_left: 44, resets_text: 'in 5 days' },
     { label: '5-hour limit', percent_left: 100, resets_text: '8:12 PM' },
   ],
 };
@@ -718,7 +719,9 @@ if (!r6 || r6.getMonth() !== 8 || r6.getDate() !== 26) {
   newCards.push(`Codex "Sep 26, 2026 at 3:00 AM PT" should parse to Sep 26, got ${r6}`);
 }
 
-console.log('ok  Grok Bot and Gemini cards render with parsed reset countdowns');
+if (newCards.length) throw Error(newCards.join('\n'));
+console.log('ok  Grok Bot, Codex and Gemini cards render with parsed reset countdowns');
+checkQuotaCards(ctx);
 
 // --- 7-day sparkline ---
 const sparkProblems = [];

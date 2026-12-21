@@ -280,7 +280,7 @@ function avgPct(map, ids) {
   let sum = 0, n = 0;
   ids.forEach((id) => {
     const a = map[id];
-    const p = a && a.limits && a.limits[0] ? a.limits[0].percent_left : null;
+    const p = quotaRemaining(a);
     if (p != null) { sum += p; n++; }
   });
   return n ? Math.round(sum / n) : null;
@@ -521,10 +521,10 @@ function startHairRegrow(box) {
 
 function completeActivity() {
   hairRegrowFx = true;
-  chrome.storage.local.get(['agents', 'enabledAgents'], (res) => {
+  chrome.storage.local.get(['agents', 'enabledAgents', 'analyticsCtl', 'latestAttempts'], (res) => {
     const en = res.enabledAgents || {};
     const shown = ORDER.filter((id) => en[id] !== false);
-    const avg = avgPct(res.agents || {}, shown);
+    const avg = avgPct(quotaMapForView(res), shown);
     chrome.storage.local.set({
       activityPick: null,
       activityDoneAt: Date.now(),
@@ -929,37 +929,51 @@ function failShotButton(id, fail, failureShot) {
   return ` <button type="button" class="fail-shot-btn" data-fail-shot="${esc(id)}">${t('viewFailShot')}</button>`;
 }
 
+function secondaryQuota(id, limit, at, now) {
+  const scope = quotaScope(id, limit);
+  const label = limit.label ? limLabel(limit.label) : t('quotaUnknown');
+  const note = scope === 'eligible' ? '' : ` · ${t(scope === 'independent' ? 'quotaSeparate' : 'quotaUnknown')}`;
+  const valid = analyticsValidPct(limit.percent_left);
+  const reset = quotaReset(limit, at);
+  const when = reset == null ? esc(limit.resets_text || '') :
+    reset <= now ? t('quotaCached') : untilText(reset, now);
+  const value = valid ? t('pctLeft', { n: limit.percent_left }) : t('quotaNA');
+  return `<div class="barwrap secondary"><div class="t"><span>${label}${note}</span><span>${value}</span></div>
+    ${valid ? `<div class="bar"><i style="width:${limit.percent_left}%;background:${META[id].color}"></i></div>` : ''}
+    ${when ? `<div class="quota-note">${when}</div>` : ''}</div>`;
+}
+
 function card(id, a, hist, fail, latestAttempt, failureShot) {
   const meta = META[id];
   if (!a) {
-    return `<div class="card">
+    return `<div class="card ${fail ? 'failed' : 'empty'}">
       <div class="chead"><div class="name">${logo(id, meta.color)}${meta.name}</div></div>
       <div class="empty">${t('empty')} ${openLink(id)}</div>
       ${fail ? `<div class="fail">⚠ ${failText(fail, latestAttempt)}${failShotButton(id, fail, failureShot)}</div>` : ''}
     </div>`;
   }
-  const L = a.limits || [], p0 = L[0], p1 = L[1];
-  const pct = p0 ? p0.percent_left : null;
   const now = Date.now();
-  const stale = staleLevel(a.scraped_at, now);
-  // Countdowns refer to the time of observation, not this repaint.
-  const resetDate = p0 && Number.isFinite(p0.resets_at) ? new Date(p0.resets_at)
-    : p0 ? parseReset(p0.resets_text, a.scraped_at || now) : null;
-  const resetLabel = untilText(resetDate, now) || (p0 && p0.resets_text && esc(p0.resets_text)) || '';
-  const est = pct != null && stale === 0 ? verdict(hist, resetDate > now ? resetDate : null, now) : null;
+  const view = quotaView(a, now);
+  const p0 = view.selected;
+  const pct = p0 ? p0.percent_left : null;
+  const stale = staleLevel(view.at, now) || (view.stale ? 2 : 0);
+  const live = view.live && !fail;
+  const resetDate = p0 && quotaReset(p0, view.at);
+  const resetLabel = resetDate != null ? (resetDate > now ? untilText(resetDate, now) : '') : esc(p0?.resets_text || '');
+  const series = quotaHistory(hist, a, p0);
+  const est = live ? verdict(series, resetDate, now) : null;
   const plan = a.plan ? esc(a.plan) : null;
   const foot = [];
-  if (a.tokens && a.tokens.total != null) foot.push(t('tokens', { n: fmtTok(a.tokens.total) }));
-  if (a.credits && a.credits !== '0' && a.credits !== '$0.00') foot.push(t('credits', { n: esc(a.credits) }));
-  else if (plan) foot.push(plan);
+  const tokens = Number.isFinite(a.tokens?.total) && a.tokens.total >= 0 ? fmtTok(a.tokens.total) : '';
+  if (tokens && p0) foot.push(t('tokens', { n: tokens }));
+  if (a.credits != null && a.credits !== '') foot.push(t('credits', { n: esc(a.credits) }));
 
   const center = pct != null
-    ? `<b style="color:${health(pct)}">${pct}%</b><span>${t('left')}</span>`
-    : `<b style="font-size:13px">${fmtTok(a.tokens && a.tokens.total)}</b><span>TOKENS</span>`;
-  const sec = p1
-    ? `<div class="barwrap"><div class="t"><span>${limLabel(p1.label)}</span><span>${t('pctLeft', { n: p1.percent_left })}</span></div>
-    <div class="bar"><i style="width:${p1.percent_left}%;background:${meta.color}"></i></div></div>`
-    : breakdownBar(a.breakdown);
+    ? `<b style="color:${live ? health(pct) : 'var(--muted)'}">${pct}%</b><span>${t('left')}</span>`
+    : tokens ? `<b style="font-size:13px">${tokens}</b><span>TOKENS</span>` : '<b>—</b>';
+  const sec = view.limits.filter(l => l !== p0).map(l => secondaryQuota(id, l, view.at, now)).join('');
+  const title = p0 ? limLabel(p0.label) : tokens ? t('thisPeriod') :
+    t(a.noPublishedLimit === true ? 'quotaUnpublished' : 'quotaNA');
 
   let burn = '';
   if (est && est.text !== t('burnCollecting')) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
@@ -974,24 +988,26 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
     ? `<div class="attempt">${t('lastAttempt', { time: ago(latestAttempt.attempted_at) })}</div>`
     : '';
 
-  return `<div class="card${stale ? ' stale' : ''}">
+  return `<div class="card${stale ? ' stale' : fail ? ' failed' : ''}">
     <div class="chead">
       <div class="name">${logo(id, meta.color)}${a.name ? esc(a.name) : meta.name}</div>
       ${plan ? `<span class="plan">${plan}</span>` : ''}
     </div>
     <div class="mid">
-      <div class="ring">${ring(pct == null ? 0 : pct, meta.color)}<div class="c">${center}</div></div>
+      <div class="ring">${ring(pct, live ? meta.color : 'var(--muted)')}<div class="c">${center}</div></div>
       <div class="stats">
-        <div class="l0"><span>${p0 ? limLabel(p0.label) : (a.tokens ? t('thisPeriod') : '')}</span>${resetLabel ? `<span class="r">${resetLabel}</span>` : ''}</div>
-        ${sec}
+        <div class="l0"><span>${title}</span>${resetLabel ? `<span class="r">${resetLabel}</span>` : ''}</div>
+        ${sec}${breakdownBar(a.breakdown)}
+        ${view.partial && p0 && !stale ? `<div class="quota-note">${t('quotaPartial')}</div>` : ''}
+        ${fail && !stale ? `<div class="quota-note">${t('quotaCached')}</div>` : ''}
       </div>
     </div>
     ${burn}
-    ${sparkline(hist, meta.color)}
+    ${sparkline(series, meta.color)}
     ${freshness}
     ${failLine}
     ${lastAttempt}
-    <div class="foot"><span>${foot.filter(Boolean).join(' · ')}</span><span>${t('lastSuccess', { time: ago(a.scraped_at) })}</span></div>
+    <div class="foot"><span>${foot.filter(Boolean).join(' · ')}</span><span>${view.at ? t('lastSuccess', { time: ago(view.at) }) : ''}</span></div>
   </div>`;
 }
 
@@ -1023,7 +1039,8 @@ function renderSettings(en, prefs) {
   box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}
     <label>${t('theme')}<select data-pref="uiTheme">${options}</select></label>
     <span class="brk"></span>${toggles}
-    <span class="badge-help">${t('badgeHelp')}</span>`;
+    <span class="badge-help">${t('badgeHelp')}</span>
+    <span class="badge-help">${t('quotaAccount')}</span>`;
 }
 
 // 面板底部的版本行：
@@ -1329,8 +1346,8 @@ function clearFailShot() {
 }
 
 function render() {
-  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'uiTheme', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
-    const map = res.agents || {};
+  chrome.storage.local.get(['agents', 'analyticsCtl', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'uiTheme', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
+    const map = quotaMapForView(res);
     const hist = res.history || [];
     const en = res.enabledAgents || {};
     const shown = ORDER.filter((id) => en[id] !== false);
@@ -1375,7 +1392,8 @@ function render() {
       lastMoved = Date.now();
       chrome.storage.local.set({ lastMovedAt: lastMoved });
     }
-    const interval = sitIntervalMs(hist, shown, Date.now());
+    const activeHistory = shown.flatMap(id => map[id] ? quotaHistory(byId[id], map[id], quotaView(map[id]).selected) : []);
+    const interval = sitIntervalMs(activeHistory, shown, Date.now());
     const hairPct = displayHairPct(pct, boost, lastMoved, interval);
     renderHair(hairPct, res.showHair);
     if (showMascot) scheduleHairTick(lastMoved, interval);

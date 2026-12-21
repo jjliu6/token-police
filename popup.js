@@ -961,7 +961,7 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
   const resetDate = p0 && quotaReset(p0, view.at);
   const resetLabel = resetDate != null ? (resetDate > now ? untilText(resetDate, now) : '') : esc(p0?.resets_text || '');
   const series = quotaHistory(hist, a, p0);
-  const est = live ? verdict(series, resetDate, now) : null;
+  const est = live && !stale ? verdict(quotaCycle(series, now), resetDate, now) : null;
   const plan = a.plan ? esc(a.plan) : null;
   const foot = [];
   const tokens = Number.isFinite(a.tokens?.total) && a.tokens.total >= 0 ? fmtTok(a.tokens.total) : '';
@@ -984,7 +984,7 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
     ? `<div class="freshness${stale === 2 ? ' cache' : ''}">⚠ ${t(stale === 2 ? 'stale24h' : 'stale2h')}</div>`
     : '';
   const lastAttempt = latestAttempt && latestAttempt.status !== 'success' &&
-    latestAttempt.attempted_at > a.scraped_at
+    latestAttempt.attempted_at >= view.at
     ? `<div class="attempt">${t('lastAttempt', { time: ago(latestAttempt.attempted_at) })}</div>`
     : '';
 
@@ -1395,15 +1395,18 @@ function render() {
     const failed = (id) => {
       const st = !running && rf.results && rf.results[id];
       if (st !== 'fail' && st !== 'missing') return false;
-      return (map[id] && rf.started && map[id].scraped_at >= rf.started) ? false : st;
+      if (rf.started < res.analyticsCtl?.segTimes?.[id]) return false;
+      return (map[id] && rf.started && (map[id].quota_at ?? map[id].scraped_at) >= rf.started) ? false : st;
     };
     document.getElementById('grid').innerHTML =
       shown.map((id) => {
-        const attempt = (res.latestAttempts || {})[id];
-        const attemptFail = attempt && attempt.status !== 'success' && attempt.attempted_at > ((map[id] && map[id].scraped_at) || 0)
+        const attempt = quotaAttempt(res, id);
+        const attemptFail = attempt && attempt.status !== 'success' && attempt.attempted_at >= (map[id]?.quota_at ?? map[id]?.scraped_at ?? 0)
           ? attempt.status
           : false;
-        return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
+        const fail = failed(id) || attemptFail;
+        if (fail && map[id]) map[id].failed = true;
+        return card(id, map[id], byId[id], fail, attempt, cachedFailureShot);
       }).join('');
     renderBadgeControl(res.floatBadge !== false);
     renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, uiTheme: res.uiTheme, checkUpdates: res.checkUpdates });
@@ -1419,7 +1422,7 @@ function render() {
       lastMoved = Date.now();
       chrome.storage.local.set({ lastMovedAt: lastMoved });
     }
-    const activeHistory = shown.flatMap(id => map[id] ? quotaHistory(byId[id], map[id], quotaView(map[id]).selected) : []);
+    const activeHistory = shown.flatMap(id => map[id] ? quotaCycle(quotaHistory(byId[id], map[id], quotaView(map[id]).selected), Date.now()) : []);
     const interval = sitIntervalMs(activeHistory, shown, Date.now());
     const hairPct = displayHairPct(pct, boost, lastMoved, interval);
     renderHair(hairPct, res.showHair);

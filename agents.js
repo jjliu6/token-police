@@ -145,17 +145,18 @@ function limitingQuotaWindow(row, isApplicable = (limit) => limit.pool !== 'alt'
 
 // Account changes are explicit Analytics tracking periods. Never try to infer
 // an identity from a plan, URL, email or a sudden change in the meter.
-function quotaSegment(ctl, id) {
-  return Number(ctl && ctl.seg && ctl.seg[id]) || 0;
+function quotaAttempt(res, id) {
+  const attempt = res.latestAttempts?.[id];
+  return attempt && (attempt.seg || 0) === analyticsCurrentSeg(res.analyticsCtl, id) ? attempt : null;
 }
 
 function quotaMapForView(res) {
   const map = {};
   for (const { id } of AGENTS) {
     const row = res.agents && res.agents[id];
-    if (!row || (row.seg || 0) !== quotaSegment(res.analyticsCtl, id)) continue;
-    const attempt = res.latestAttempts && res.latestAttempts[id];
-    const failed = attempt && attempt.status !== 'success' && attempt.attempted_at >= row.scraped_at;
+    if (!row || (row.seg || 0) !== analyticsCurrentSeg(res.analyticsCtl, id)) continue;
+    const attempt = quotaAttempt(res, id);
+    const failed = attempt && attempt.status !== 'success' && attempt.attempted_at >= (row.quota_at ?? row.scraped_at);
     map[id] = { ...row, id, failed: !!failed };
   }
   return map;
@@ -166,11 +167,11 @@ function quotaMapForView(res) {
 // observable, but its relationship to the weekly allowance is not established.
 function quotaScope(id, limit) {
   const key = analyticsLimitKey(id, limit.label);
-  if (limit.pool === 'alt' || key === 'other_models' || limit.scope === 'independent') return 'independent';
-  if (limit.scope === 'unknown' || (limit.pool && limit.pool !== 'main')) return 'unknown';
-  if (limit.scope === 'eligible') return 'eligible';
   const def = analyticsWindowDef(id, key);
-  return def && key !== 'current' && (!limit.rev || limit.rev === def.rev) ? 'eligible' : 'unknown';
+  if (limit.pool === 'alt' || def?.scope === 'independent' || limit.scope === 'independent') return 'independent';
+  if ((limit.scope && limit.scope !== 'eligible') || (limit.pool && limit.pool !== 'main') ||
+      (def && limit.rev != null && limit.rev !== def.rev)) return 'unknown';
+  return analyticsIsDefaultScope(id, limit) || (!def && key && limit.scope === 'eligible') ? 'eligible' : 'unknown';
 }
 
 function quotaReset(limit, at) {
@@ -186,14 +187,18 @@ function quotaView(row, now = Date.now()) {
     const reset = quotaReset(l, at);
     return reset != null && reset <= now;
   };
-  const partial = limits.some(l => quotaScope(row.id, l) !== 'independent' && (!valid(l) || expired(l)));
+  // A known constraint that just expired might still be exhausted. We can
+  // show a different observed meter but must wait for a read before Auto.
+  const blocked = !!row.incomplete || limits.some(l => quotaScope(row.id, l) === 'eligible' && (!valid(l) || expired(l)));
+  const partial = blocked || limits.some(l => quotaScope(row.id, l) === 'unknown');
   // Tie-break by permanent key, not DOM order. Never sort the stored payload.
   const key = l => analyticsLimitKey(row.id, l.label);
   const ordered = limits.filter(valid).sort((a, b) => key(a).localeCompare(key(b)));
   const current = limitingQuotaWindow({ limits: ordered }, l => !expired(l));
   const selected = current || limitingQuotaWindow({ limits: ordered });
-  const stale = !Number.isFinite(at) || at > now + 300000 || now - at > 7200000 || (!current && !!selected);
-  const live = !stale && !row.failed && !!current;
+  const maxAge = Math.max(2 * 3600000, analyticsGapLimit(row.quota_interval));
+  const stale = !Number.isFinite(at) || at > now + 300000 || now - at > maxAge || (!current && !!selected);
+  const live = !stale && !blocked && !row.failed && !!current;
   return { at, limits, selected, partial, stale, live };
 }
 
@@ -203,10 +208,17 @@ function quotaHistory(hist, row, limit) {
   if (!limit) return [];
   const key = analyticsLimitKey(row.id, limit.label);
   const def = analyticsWindowDef(row.id, key);
-  if (!def) return [];
+  if (!def || (limit.rev != null && def.rev !== limit.rev)) return [];
   return (hist || []).filter(h => h.id === row.id && analyticsValidPct(h.pct) &&
     (h.seg || 0) === (row.seg || 0) && (h.key == null
       ? def.primary && def.rev === 1 : h.key === key && h.rev === def.rev));
+}
+
+// A reset may have happened even when the next percentage is lower. Do not
+// interpret two different allowance cycles as one burst of activity.
+function quotaCycle(hist, at) {
+  const start = hist.findLastIndex(h => h.resetAt != null && h.resetAt <= at);
+  return hist.slice(start + 1);
 }
 
 // The numeric helper also serves legacy callers passing only a limits array.

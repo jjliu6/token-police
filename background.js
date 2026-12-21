@@ -354,12 +354,22 @@ function saveAgent(a) {
     chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth', 'autoRefresh', 'autoRefreshInterval'], (res) => {
       const map = res.agents || {};
       const timestamp = Number(a.scraped_at) || Date.now();
-      const seg = quotaSegment(res.analyticsCtl, a.id);
+      const seg = analyticsCurrentSeg(res.analyticsCtl, a.id);
+      const started = timestamp - Math.max(0, Number(a.capture_duration_ms) || 0);
+      const boundary = res.analyticsCtl?.segTimes?.[a.id] || 0;
+      if (started < boundary) return resolve();
       const prev = (map[a.id]?.seg || 0) === seg ? map[a.id] : null;
+      const hasMeter = Array.isArray(a.limits);
+      const previousAt = prev?.quota_at ?? prev?.scraped_at;
+      if (timestamp < (hasMeter ? previousAt : prev?.scraped_at)) return resolve();
       // Cursor's tokens-only page cannot refresh an older quota or re-record
       // it in history. Never carry fields across an explicit account switch.
       const merged = { ...(a.id === 'cursor' ? prev : null), ...a, seg };
-      merged.quota_at = Array.isArray(a.limits) ? timestamp : (prev?.quota_at ?? prev?.scraped_at ?? null);
+      merged.quota_at = hasMeter ? timestamp : (previousAt ?? null);
+      if (hasMeter) {
+        merged.incomplete = !!a.incomplete;
+        merged.quota_interval = resolveAutoRefreshMinutes(res);
+      }
       map[a.id] = merged;
 
       const view = quotaView(a, timestamp);
@@ -373,16 +383,20 @@ function saveAgent(a) {
         const def = analyticsWindowDef(a.id, key);
         if (!def || quotaScope(a.id, limit) !== 'eligible' || !analyticsValidPct(limit.percent_left)) continue;
         const last = quotaHistory(hist, merged, limit).at(-1);
-        if (!last || timestamp - last.t > 300000 || Math.abs(last.pct - limit.percent_left) >= 1) {
-          hist.push({ id: a.id, t: timestamp, pct: limit.percent_left, key, rev: def.rev, seg });
+        if (!last || timestamp - last.t > 300000 || Math.abs(last.pct - limit.percent_left) >= 1 ||
+            (last.resetAt != null && last.resetAt <= timestamp)) {
+          hist.push({ id: a.id, t: timestamp, pct: limit.percent_left, key, rev: def.rev, seg, resetAt: quotaReset(limit, timestamp) });
         }
       }
       if (hist.length > 1200) hist.splice(0, hist.length - 1200);
       if (main) {
         const same = prev?.limits?.find(l => l && quotaScope(a.id, l) === 'eligible' &&
           analyticsLimitKey(a.id, l.label) === analyticsLimitKey(a.id, main.label));
-        maybeNotify(merged, analyticsValidPct(same?.percent_left) ? same.percent_left : null, pct, main);
-        maybeMoveNudge(merged, quotaHistory(hist, merged, main));
+        const priorReset = same && quotaReset(same, previousAt);
+        if (analyticsValidPct(same?.percent_left) && (priorReset == null || priorReset > timestamp)) {
+          maybeNotify(merged, same.percent_left, pct, main);
+        }
+        maybeMoveNudge(merged, quotaCycle(quotaHistory(hist, merged, main), timestamp));
       }
       const log = {
         timestamp,
@@ -406,15 +420,11 @@ function saveAgent(a) {
         extension_version: chrome.runtime.getManifest().version,
       };
       const logs = pruneCaptureLogs([...(res.captureLogs || []), log], timestamp);
-      const latestAttempts = Object.assign({}, res.latestAttempts, {
-        [a.id]: {
-          status: 'success',
-          attempted_at: timestamp,
-          duration_ms: log.duration_ms,
-          reason: '',
-          trigger: log.trigger,
-        },
-      });
+      const latestAttempts = { ...res.latestAttempts };
+      if (hasMeter && !(quotaAttempt(res, a.id)?.attempted_at > timestamp)) {
+        latestAttempts[a.id] = { status: 'success', attempted_at: timestamp, duration_ms: log.duration_ms,
+          reason: '', trigger: log.trigger, seg };
+      }
       chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, () => {
         // Cards are saved; analytics follows and can only ever resolve.
         recordAnalytics(a, res.analyticsCtl, res.analyticsHealth, resolveAutoRefreshMinutes(res)).then(resolve, resolve);
@@ -450,6 +460,9 @@ function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, d
   const run = () => new Promise((resolve) => {
     chrome.storage.local.get(['captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth'], (res) => {
       const timestamp = Date.now();
+      const boundary = res.analyticsCtl?.segTimes?.[agent.id] || 0;
+      const last = quotaAttempt(res, agent.id);
+      if (started < boundary || (last?.status === 'success' && last.attempted_at > started && last.attempted_at <= timestamp)) return resolve();
       const log = {
         timestamp,
         attempted_at: timestamp,
@@ -471,6 +484,7 @@ function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, d
       const logs = pruneCaptureLogs([...(res.captureLogs || []), log], timestamp);
       const latestAttempts = Object.assign({}, res.latestAttempts, {
         [agent.id]: {
+          seg: analyticsCurrentSeg(res.analyticsCtl, agent.id),
           status: log.status,
           attempted_at: timestamp,
           duration_ms: log.duration_ms,
@@ -586,11 +600,13 @@ async function maybeCaptureFailureShot(tab, info) {
 // 刷新结束后对账。页面自己已经报过失败（带原因和样本）的就不再重复记；
 // 一声不吭就被杀掉的标签页（页面压根没加载到 content.js 运行）记成 tab_timeout。
 async function recordRefreshFailures(list, started, trigger) {
-  const res = await getLocal(['agents', 'latestAttempts']);
-  const map = res.agents || {};
-  const attempts = res.latestAttempts || {};
-  const fresh = (id) => !!(map[id] && map[id].scraped_at >= started);
-  const reported = (id) => !!(attempts[id] && attempts[id].status !== 'success' && attempts[id].attempted_at >= started);
+  const res = await getLocal(['agents', 'latestAttempts', 'analyticsCtl']);
+  const map = quotaMapForView(res);
+  const fresh = (id) => !!(map[id]?.limits && (map[id].quota_at ?? map[id].scraped_at) >= started);
+  const reported = (id) => {
+    const attempt = quotaAttempt(res, id);
+    return attempt && attempt.status !== 'success' && attempt.attempted_at >= started;
+  };
   const statuses = {};
   for (const agent of list) {
     if (fresh(agent.id)) {

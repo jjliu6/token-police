@@ -41,6 +41,15 @@ export function checkQuotaCards(ctx) {
   const snapshot = row(week(40));
   assert.equal(ctx.quotaRemaining({ ...snapshot, scraped_at: at - 3 * 3600000 }), null, 'Q09 stale');
   assert.equal(ctx.quotaRemaining(row({ ...week(55), resets_at: at - 1 })), null, 'Q09 passed reset');
+  const uncertain = row(week(90), { ...short(0), resets_at: at - 1 });
+  assert.match(render(uncertain), /Some limits are unknown/);
+  for (const a of [uncertain, row(week(90), short(null)), { ...snapshot, incomplete: true }]) {
+    assert.equal(ctx.pickAutoDispatch('code', { codex: a }), null, 'unconfirmed known constraint blocks Auto');
+    assert.equal(ctx.pickCrosscheckReviewer({ codex: a }, { kind: 'code' }), null, 'unconfirmed known constraint blocks review recommendation');
+  }
+  assert.equal(ctx.quotaRemaining({ ...snapshot, quota_interval: 240, scraped_at: at - 121 * 60000 }), 40, 'allow 4h cadence within grace');
+  assert.equal(ctx.quotaRemaining({ ...snapshot, quota_interval: 240, scraped_at: at - 306 * 60000 }), null, '4h cadence beyond grace');
+  assert.equal(ctx.quotaRemaining(row({ ...week(55), scope: 'eligible', rev: 2 })), null, 'revision mismatch overrides eligibility');
   const res = { agents: { codex: snapshot }, latestAttempts: { codex: { attempted_at: at + 1, status: 'failed' } } };
   assert.equal(ctx.quotaRemaining(ctx.quotaMapForView(res).codex), null, 'Q09 failed read is not actionable');
   assert(!ctx.quotaMapForView({ ...res, analyticsCtl: { seg: { codex: 1 } } }).codex, 'Q09 account boundary');

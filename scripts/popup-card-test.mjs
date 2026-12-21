@@ -249,6 +249,7 @@ vm.runInContext(readFileSync(resolve(root, 'update.js'), 'utf8'), ctx, { filenam
 vm.runInContext(readFileSync(resolve(root, 'capture-logs.js'), 'utf8'), ctx, { filename: 'capture-logs.js' });
 vm.runInContext(readFileSync(resolve(root, 'i18n.js'), 'utf8'), ctx, { filename: 'i18n.js' });
 vm.runInContext(readFileSync(resolve(root, 'analytics-normalize.js'), 'utf8'), ctx, { filename: 'analytics-normalize.js' });
+vm.runInContext(readFileSync(resolve(root, 'review.js'), 'utf8'), ctx, { filename: 'review.js' });
 vm.runInContext(readFileSync(resolve(root, 'popup.js'), 'utf8'), ctx, { filename: 'popup.js' });
 
 const problems = [];

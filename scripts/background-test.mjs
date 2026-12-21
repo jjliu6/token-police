@@ -870,6 +870,26 @@ if (store.agents.cursor.quota_at !== qTime + 1 || store.history.filter(h => h.id
   problems.push('tokens-only read must not refresh the cached percentage or append it to history');
 }
 
+await ctx.saveFailedAttempt({ id: 'cursor' }, 'failed', 'read_failed', 'manual', qTime + 2);
+await send(agentData({ id: 'cursor', scraped_at: qTime + 601000, tokens: { total: 913 } }));
+if (ctx.quotaRemaining(ctx.quotaMapForView(store).cursor) !== null || store.latestAttempts.cursor.status !== 'failed') {
+  problems.push('token totals cannot undo a failed spending check');
+}
+await sample(99, 91, 500);
+if (ctx.quotaRemaining(ctx.quotaMapForView(store).codex) !== 4) problems.push('older arrival replaced newer exhaustion');
+store.analyticsCtl = { seg: { codex: 2 }, segTimes: { codex: qTime + 2000 } };
+await send(agentData({ id: 'codex', scraped_at: qTime + 3000, capture_duration_ms: 1500, limits: [{ label: 'Weekly', percent_left: 90 }] }));
+await ctx.saveFailedAttempt({ id: 'codex' }, 'failed', 'read_failed', 'manual', qTime);
+if (ctx.quotaMapForView(store).codex || ctx.quotaAttempt(store, 'codex') || store.history.some(h => h.id === 'codex' && h.seg === 2)) {
+  problems.push('in-flight success or failure from previous account reached current period');
+}
+const beforeReset = notifications.length;
+for (const [offset, pct, reset] of [[4000, 90, 4500], [5000, 4, 7200000]]) {
+  await send(agentData({ id: 'codex', scraped_at: qTime + offset, limits: [{ label: 'Weekly', percent_left: pct, resets_at: qTime + reset }] }));
+}
+await tick(10);
+if (notifications.length !== beforeReset) problems.push('a reset between readings is not a threshold crossing or burn');
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);

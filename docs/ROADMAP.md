@@ -17,6 +17,10 @@ Last updated: 2026-12-21 (Asia/Shanghai). **This is the living execution index**
 - [#95](https://github.com/jjliu6/token-police/pull/95): design/roadmap/Agent rules draft, no merge.
 - [#96](https://github.com/jjliu6/token-police/pull/96): quota selection foundation draft stacked on #89, `9c151de0c1b7fd2e6a59b2cf988c885c7525d2a9`. No UI changes; targeted Node tests passed, full QA pending.
 
+## Execution ownership (owner decision, 2026-12-21)
+
+**Cursor is the primary and sole development coordinator for this iteration.** The product owner can choose/switch models or run independent reviews inside Cursor; there is no requirement to involve separate external coding-agent services. Keep one coherent implementation workstream for P0; use independent model review and tests before owner acceptance. If Cursor runs parallel model sessions, use distinct worktrees/branches for competing implementations or the isolated P1 experiment, then let the primary Cursor session integrate reviewed changes. Do not concurrently edit the same working tree or blindly merge overlapping branches. The product owner retains authorization for real-account experiments, permission changes, main merge and publication. A planned assignment to Cursor below does not indicate that a Cursor session has started or claimed a specific branch.
+
 ## Execution board
 
 States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in the intended target branch; actual release is tracked separately). Keep dates/owner/PR/evidence current. “Unassigned” means available unless other active PRs already cover it.
@@ -25,18 +29,18 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 |---|---|---|---|---|
 | P0-01 | 12/21 | Design, branch baseline, planning and Agent handoff | REVIEW — #95; product owner approved direction; docs draft | Review and safely publish planning docs only after approval; old PR deduplication in P0-06 |
 | P0-02 | 12/21 | Shared limiting-window selection foundation | DRAFT-TESTED — #96; stacked on #89 | `node --check agents.js`, `node scripts/dispatch-test.mjs` passed; exact committed files verified; full QA later |
-| P0-03 | 12/21–22 | Each provider/plan scope, reset, unit, freshness/coverage capability matrix | TODO — unassigned | Q01–Q10 fixtures; scope/independent/unknown; include cross-device account shared quota cases; do not assume coverage |
-| P0-04 | 12/22 | Merge visual strengths into #89; direct Share + Analytics + existing tools | TODO — unassigned | Narrow/wide, EN/ZH/FR, dark/light, visible change screenshots/videos; preserve v1.9 features |
-| P0-05 | 12/22–23 | Wire main and secondary quota-window UI | TODO — unassigned | Real 0 vs missing/stale, consistent reset/history, no invented 5h/weekly windows or min across unrelated pools |
-| P0-06 | 12/23 | Deduplicate/reconcile #90/#76/#66 plus existing fixes | TODO — unassigned | Full Cross-check/Dispatch/float functional regression; only port missing validated fixes |
-| P0-07 | 12/23–24 | Full regression, preview build, packaging, migration/export/retention checks | TODO — unassigned | `npm run validate`, `npm test`, installable preview, required screenshots, no regressions |
-| P0-08 | 12/24–25 | Owner-assisted real-account QA (including cross-device shared quotas) | TODO — owner/QA | Consent, representative accounts, record observed deltas and timing, gaps/unsupported cases; actual test report |
+| P0-03 | 12/21–22 | Each provider/plan scope, reset, unit, freshness/coverage capability matrix | TODO — Cursor (planned) | Q01–Q10 fixtures; scope/independent/unknown; include cross-device account shared quota cases; do not assume coverage |
+| P0-04 | 12/22 | Merge visual strengths into #89; direct Share + Analytics + existing tools | TODO — Cursor (planned) | Narrow/wide, EN/ZH/FR, dark/light, visible change screenshots/videos; preserve v1.9 features |
+| P0-05 | 12/22–23 | Wire main and secondary quota-window UI | TODO — Cursor (planned) | Real 0 vs missing/stale, consistent reset/history, no invented 5h/weekly windows or min across unrelated pools |
+| P0-06 | 12/23 | Deduplicate/reconcile #90/#76/#66 plus existing fixes | TODO — Cursor (planned) | Full Cross-check/Dispatch/float functional regression; only port missing validated fixes |
+| P0-07 | 12/23–24 | Full regression, preview build, packaging, migration/export/retention checks | TODO — Cursor (planned) | `npm run validate`, `npm test`, installable preview, required screenshots, no regressions |
+| P0-08 | 12/24–25 | Owner-assisted real-account QA (including cross-device shared quotas) | TODO — owner + Cursor QA | Consent, representative accounts, record observed deltas and timing, gaps/unsupported cases; actual test report |
 | P0-09 | After gates | Review ship/no-ship and one cohesive final integration PR | BLOCKED — owner decision required | Recheck latest main, all gates passed; explicit permission for merge/release separate from preview |
-| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | TODO — unassigned | Source/refresh/cross-device visibility matrix, data whitelist, limits, lawful/read-only access |
-| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | TODO — unassigned | Opt-in, no broad permissions, lifecycle/stop/restart/backoff, fake tests, separate PR |
-| P1-03 | 12/28–31 | Approved 24–48h pilot: 60m vs 15m transient vs 15m resident | TODO — owner/QA | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
-| P1-04 | 01/04–08 | Extended internal pilot if P1-03 passes | TODO — unassigned | Consent UI, health, retention, pause/restart and migration, no false precision |
-| P2-01 | 01/11 onward | Incremental advanced analytics/research | TODO — product research | Prioritize proven data/adapter quality; longitudinal use, activity and export with confidence; avoid scope creep |
+| P1-01 | 12/23–24 | Platform collection research, Cursor/Grok first | TODO — Cursor (planned) | Source/refresh/cross-device visibility matrix, data whitelist, limits, lawful/read-only access |
+| P1-02 | 12/25–28 | Resident vs transient tab collection mock prototype | TODO — Cursor (planned) | Opt-in, no broad permissions, lifecycle/stop/restart/backoff, fake tests, separate PR |
+| P1-03 | 12/28–31 | Approved 24–48h pilot: 60m vs 15m transient vs 15m resident | TODO — owner + Cursor QA | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
+| P1-04 | 01/04–08 | Extended internal pilot if P1-03 passes | TODO — Cursor (planned) | Consent UI, health, retention, pause/restart and migration, no false precision |
+| P2-01 | 01/11 onward | Incremental advanced analytics/research | TODO — product owner + Cursor research | Prioritize proven data/adapter quality; longitudinal use, activity and export with confidence; avoid scope creep |
 
 ## Update protocol / Agent handoff
 
@@ -49,4 +53,4 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 ### Latest handoff (2026-12-21)
 - Product owner approved overall UI direction, targeted non-programmers, and wanted shared development planning plus cross-device account usage insight. Important details saved in dated design.
 - #95 proposed documentation and collaboration rules; #96 tested only quota selection foundation. Neither is merged. Production code, release and Pages deployment untouched by these drafts.
-- Resume at P0-03 (provider capability inventory) and then P0-04/P0-05 (combined UI/semantics) on integration workstream, after checking latest PRs. Experimental P1 is separate. Current pause is a handoff, not cancellation or a promise to run unattended.
+- Cursor is the designated implementation coordinator (not started/claimed in this planning PR). Resume at P0-03 (provider capability inventory) and then P0-04/P0-05 (combined UI/semantics) on integration workstream, after checking latest PRs. Experimental P1 is separate. Current pause is a handoff, not cancellation or a promise to run unattended.

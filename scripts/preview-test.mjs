@@ -162,11 +162,17 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'share');
   for (const tool of ['crosscheck', 'dispatch', 'logs']) {
+    // Cross-check and Dispatch now sit behind Ask AIs; diagnostics stay a direct link.
+    if (tool !== 'logs') await page.click('#ask-open');
     await page.click(tool === 'logs' ? '#logs' : `#${tool}-toggle`);
     await page.click(`#${tool}-close`);
     await page.waitForSelector(`#${tool}-close`, { state: 'hidden' });
   }
   const opened = context.waitForEvent('page');
+  // Insights holds the activity view; the full quota analytics page is one button further.
+  await page.click('#insights-open');
+  await page.waitForSelector('#ins-grid');
+  await shot(page, 'insights-zh');
   await page.click('#analytics-open');
   const analytics = await opened;
   await analytics.waitForURL(url('analytics.html'));
@@ -196,13 +202,16 @@ try {
   await tab.keyboard.press('Escape');
   assert.equal((await controls()).length, 1);
   await tab.keyboard.press('Enter');
-  assert((await controls()).some(name => name.includes('交叉检查')), 'keyboard must open the menu');
+  assert((await controls()).some(name => name.includes('同时问多个 AI')), 'keyboard must open the menu, with what fits a blank page');
   await tab.keyboard.press('Escape');
   await tab.mouse.move(370, 464);
   await tab.mouse.down();
   await tab.mouse.move(210, 400, { steps: 10 });
   await tab.mouse.up();
   await page.waitForFunction(async () => (await chrome.storage.local.get('floatPos')).floatPos?.right > 120);
+  // Back to Quotas: the Insights sheet was left open above.
+  await page.click('#nav-quotas');
+  await page.waitForSelector('#insights-view', { state: 'hidden' });
   await page.click('#badge-toggle');
   await tab.waitForSelector('#token-police-float', { state: 'detached' });
   await page.click('#badge-reset');

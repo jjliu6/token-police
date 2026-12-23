@@ -9,6 +9,10 @@ const rtUi = {
   mode: '', custom: '', wholeAnswer: false, keep: null, backEdited: false, arrived: false, doneTab: null,
   manual: { endpointId: '', question: '', answer: '' }, paste: '', back: null,
   busy: '', ending: false, note: '', noteBad: false, done: null, windowId: null, drawn: '', phase: '', titles: {},
+  // Whole-conversation tasks: which one, what it sends (all | brief | file), the
+  // message it stops at, the user's edits per range, and their word that a
+  // partly loaded conversation may go as it is.
+  task: '', ctx: 'all', end: 0, edits: {}, ack: false, want: '', aside: [], picked: false,
 };
 
 function rtPanelOn() { return rtUi.on || !!rtUi.run; }
@@ -58,7 +62,8 @@ const rtText = (label, text, id) => rtNode('div', { class: 'rt-block' }, rtNode(
 function rtSay(text, bad) { rtUi.note = text || ''; rtUi.noteBad = !!bad; }
 
 function rtForgetText() {
-  Object.assign(rtUi, { body: '', bodyEdited: false, instruction: '', paste: '', back: null, target: '', custom: '', mode: '', wholeAnswer: false, keep: null, backEdited: false });
+  Object.assign(rtUi, { body: '', bodyEdited: false, instruction: '', paste: '', back: null, target: '', custom: '', mode: '', wholeAnswer: false, keep: null, backEdited: false,
+    task: '', ctx: 'all', end: 0, edits: {}, ack: false, picked: false });
   rtUi.manual = { endpointId: rtUi.manual.endpointId, question: '', answer: '' };
 }
 
@@ -71,11 +76,15 @@ function rtAdopt(run) {
   if (!before || before.runId !== run.runId) {
     rtForgetText();
     rtUi.done = null;
+    rtUi.task = run.thread ? ((run.options && run.options.task) || (rtIsTask(rtUi.want) ? rtUi.want : 'second')) : '';
+    rtUi.ctx = (run.thread && run.options && run.options.ctx) || 'all';
+    rtUi.end = run.thread ? ((run.options && run.options.end) || run.thread.messages.length) : 0;
     rtUi.target = run.target ? run.target.endpointId : rtDefaultTarget(run);
-    rtUi.mode = (run.options && run.options.mode) || rtWorkflow(run.workflowId).defaultMode;
+    rtUi.mode = (run.options && run.options.mode) || (rtWorkflow(run.workflowId).modes.includes(rtUi.want) ? rtUi.want : rtWorkflow(run.workflowId).defaultMode);
+    rtUi.want = '';
     rtUi.wholeAnswer = !!(run.selection && run.options && run.options.scope === 'pair');
     rtUi.body = run.outbound || '';
-    rtUi.bodyEdited = !!run.outbound && run.outbound !== rtBuilt(run);
+    rtUi.bodyEdited = !run.thread && !!run.outbound && run.outbound !== rtBuilt(run);
     if (!run.outbound) rtBuildBody();
   }
   if (run.phase !== 'deciding') { rtUi.back = null; rtUi.keep = null; rtUi.backEdited = false; }
@@ -87,9 +96,27 @@ function rtPairFor(run) {
   return { question: run.question, answer: run.answer, selection: rtUi.wholeAnswer ? null : run.selection };
 }
 function rtScope(run) { return rtWorkflow(run.workflowId).scope(rtUi.mode, rtPairFor(run)); }
+// A whole-conversation task: the message it stops at, the part the user can
+// edit (the conversation text, or their brief), and the full text made from it.
+function rtStop(run) { const n = run.thread.messages.length; return rtUi.end > 0 && rtUi.end <= n ? rtUi.end : n; }
+const rtCtxKey = (run) => (rtUi.ctx === 'brief' ? 'brief' : 'all') + ':' + rtStop(run);
+function rtContext(run) {
+  const mine = rtUi.edits[rtCtxKey(run)];
+  if (mine != null) return mine;
+  return rtUi.ctx === 'brief' ? '' : rtThreadBody(run.thread.messages, rtStop(run), rtLang());
+}
+const rtPartial = (run) => run.thread.coverage.start !== 'reached';
+const rtNeedsAck = (run) => !!run.thread && rtUi.ctx !== 'brief' && (rtPartial(run) || run.thread.coverage.truncated > 0);
 function rtBuilt(run) {
+  if (run.thread) {
+    return rtComposeThread({ task: rtUi.task, lang: rtLang(), sourceName: rtName(run.source.endpointId), end: rtStop(run), ctx: rtUi.ctx,
+      body: rtContext(run), partial: rtPartial(run) });
+  }
   return rtWorkflow(run.workflowId).request(rtPairFor(run), rtLang(), rtUi.mode === 'custom' ? rtUi.custom : '', { mode: rtUi.mode });
 }
+const rtOptionsNow = (run) => (run.thread ? { task: rtUi.task, ctx: rtUi.ctx, end: rtStop(run) } : { mode: rtUi.mode, scope: rtScope(run) });
+const rtReturnText = (run, text) => (run.thread && rtUi.task ? rtThreadReturn(rtUi.task, text, rtLang(), rtName(run.target.endpointId))
+  : rtWorkflow(run.workflowId).returnDraft(text, rtLang()));
 
 // Which quota card speaks for an endpoint. ChatGPT chat has none.
 const RT_QUOTA_OF = { 'claude-chat': 'claude-code', 'claude-code': 'claude-code', 'grok-build': 'grok-build', 'grok-build-code': 'grok-build',
@@ -102,11 +129,13 @@ function rtQuota(id) {
 
 // The reviewer offered first: the one used last in Cross-check when it fits,
 // otherwise the first of the same kind as the source.
-function rtDefaultTarget(run) {
-  const all = rtReviewerGroups(run.source.endpointId).flatMap((g) => g.agents).map((a) => a.id);
+// The AI offered first. A suggestion only: the others sit next to it, one
+// tap away, and what the user picks stays picked for this task.
+function rtSuggest(run) {
   const last = typeof crosscheckReviewer === 'string' ? crosscheckReviewer : '';
-  return all.includes(last) ? last : (all[0] || '');
+  return rtRecommend(run.source.endpointId, rtUi.task === 'code' ? 'code' : null, (a) => rtQuota(a.id), { last });
 }
+function rtDefaultTarget(run) { return rtSuggest(run).pick; }
 
 function rtRefresh() {
   return rtCall('status').then((res) => {
@@ -114,6 +143,7 @@ function rtRefresh() {
     rtAdopt(res.run);
     if (res.ended) rtUi.done = res.ended;
     renderRoundtrip();
+    return rtCall('aside').then((a) => { rtUi.aside = a.ok ? a.tasks : []; renderRoundtrip(); });
   });
 }
 
@@ -151,14 +181,17 @@ async function rtLoadSources() {
 }
 
 async function rtReadSource() {
-  const args = { tabId: Number(rtUi.pick), lang: rtLang() };
+  const task = rtIsTask(rtUi.want) ? rtUi.want : (rtUi.want ? '' : rtUi.task);
+  const args = { tabId: Number(rtUi.pick), lang: rtLang(), thread: !!task };
   if (rtUi.run) args.replaceRunId = rtUi.run.runId;
-  const keep = { target: rtUi.target, mode: rtUi.mode, custom: rtUi.custom };
+  const keep = { target: rtUi.picked ? rtUi.target : '', mode: rtUi.want && !task ? rtUi.want : rtUi.mode, custom: rtUi.custom, task };
+  if (task) rtUi.want = task;
   await rtDo('start', args, (res) => { if (!res.ok && rtUi.run && rtUi.run.phase === 'preview') rtUi.stalePair = true; else rtUi.stalePair = false; });
   if (!rtUi.run || rtUi.run.phase !== 'preview') return;
   // The check and reviewer already chosen carry over to the new reading.
-  if (keep.mode) { rtUi.mode = keep.mode; rtUi.custom = keep.custom; }
-  if (keep.target && keep.target !== rtUi.run.source.endpointId) rtUi.target = keep.target;
+  if (keep.mode && rtWorkflow(rtUi.run.workflowId).modes.includes(keep.mode)) { rtUi.mode = keep.mode; rtUi.custom = keep.custom; }
+  if (rtUi.run.thread && keep.task) rtUi.task = keep.task;
+  if (keep.target && keep.target !== rtUi.run.source.endpointId) { rtUi.target = keep.target; rtUi.picked = true; }
   rtUi.bodyEdited = false;
   await rtChooseTarget(rtUi.target);
 }
@@ -166,7 +199,7 @@ async function rtReadSource() {
 // The badge, an answer's entry or the shortcut sent the user here. A task
 // that is already under way is shown as it is; otherwise read again, because
 // what they pointed at may not be what was read before.
-function rtArrive() { rtUi.arrived = true; }
+function rtArrive(want) { rtUi.arrived = true; rtUi.want = typeof want === 'string' ? want : ''; }
 
 // Open the experiment: resume the running task, or read the current conversation.
 async function rtEnter() {
@@ -176,6 +209,7 @@ async function rtEnter() {
   rtUi.arrived = false;
   const here = rtUi.sources.find((s) => s.here && s.ready);
   if (rtUi.run && !(arrived && here && rtUi.run.phase === 'preview')) {
+    rtUi.want = '';
     const from = rtUi.run.source;
     rtUi.pick = from.basis === 'user' ? 'manual' : String(from.tabId);
     renderRoundtrip();
@@ -217,8 +251,7 @@ function rtFreeze() {
     rtFreezing = (async () => {
       try {
         while (due()) {
-          const res = await rtCall('prepare', Object.assign(rtAt(), { targetId: rtUi.target, body: rtUi.body,
-            options: { mode: rtUi.mode, scope: rtScope(rtUi.run) } }));
+          const res = await rtCall('prepare', Object.assign(rtAt(), { targetId: rtUi.target, body: rtUi.body, options: rtOptionsNow(rtUi.run) }));
           if (res.run !== undefined) rtAdopt(res.run);
           if (!res.ok && res.reason !== 'stale') { rtSay(rtReason(res.reason), true); break; }
         }
@@ -238,7 +271,7 @@ function rtFreezeSoon() {
 }
 
 function rtBuildBody() {
-  if (rtUi.run && !rtUi.bodyEdited) rtUi.body = rtBuilt(rtUi.run);
+  if (rtUi.run && (!rtUi.bodyEdited || rtUi.run.thread)) rtUi.body = rtBuilt(rtUi.run);
 }
 
 async function rtChooseTarget(id) {
@@ -250,6 +283,7 @@ async function rtChooseTarget(id) {
 
 async function rtConfirm(handoff) {
   if (rtUi.busy || !rtUi.body.trim()) return;
+  if (rtUi.run && rtNeedsAck(rtUi.run) && !rtUi.ack) return;
   if (!rtFrozen() && !(await rtFreeze())) return;
   await rtDo('confirmFill', Object.assign(rtAt(), { targetId: rtUi.target, text: rtUi.body, handoff, windowId: rtUi.windowId }));
 }
@@ -344,6 +378,7 @@ const RT_ICONS = {
   logic: 'M4 19h16 M6 15l4-5 4 2 6-8 M15 4h5v5', fact: 'M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M16 15l5 6 M8 10l2 2 4-4',
   bug: 'm7 6-6 6 6 6 M17 6l6 6-6 6 M14 4l-4 16', other: 'M4 4h16v12H10l-6 4z M8 9h8 M8 12h4', vs: 'M4 6h15l-4-4 M20 18H5l4 4 M4 6v5 M20 18v-5',
   custom: 'M12 20h9 M15 5l4 4 M4 16 18 2l4 4L8 20l-5 1z', go: 'M4 12h16 M14 6l6 6-6 6',
+  second: 'M4 4h16v12H10l-6 4z M8 9h8 M8 12h4', cont: 'M4 12h12 M12 6l6 6-6 6 M20 5v14', code: 'm8 7-5 5 5 5 M16 7l5 5-5 5 M13 5l-2 14',
 };
 function rtIcon(name) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -360,7 +395,24 @@ const rtFold = (id, summary, open, onToggle, ...kids) => rtNode('details', { id,
   typeof summary === 'string' ? rtNode('summary', { text: summary }) : rtNode('summary', {}, summary), ...kids);
 
 function rtSetMode(mode) {
-  if (rtUi.mode === mode) return;
+  const run = rtUi.run;
+  const task = rtIsTask(mode) ? mode : '';
+  if (task ? rtUi.task === task : (!rtUi.task && rtUi.mode === mode)) return;
+  if (run && !!run.thread !== !!task) {
+    // The other kind of material: read the page again, as that kind.
+    rtUi.want = mode;
+    rtUi.task = task;
+    rtUi.drawn = '';
+    if (run.source.basis === 'page') { rtUi.pick = String(run.source.tabId); rtReadSource(); }
+    return;
+  }
+  if (task) {
+    rtUi.task = task;
+    if (!rtUi.picked) rtUi.target = rtDefaultTarget(run);
+    rtSay(''); rtBuildBody(); rtUi.drawn = '';
+    if (rtUi.target && rtUi.body.trim()) rtFreeze(); else renderRoundtrip();
+    return;
+  }
   rtUi.mode = mode;
   rtSay('');
   // Text the user rewrote by hand is theirs; it is replaced only when asked.
@@ -372,12 +424,18 @@ function rtSetMode(mode) {
 
 function rtModes(run) {
   const wf = rtWorkflow(run.workflowId);
-  const grid = rtNode('div', { class: 'rt-modes', role: 'group', 'aria-label': t('rtAsk') }, wf.modes.map((m) => {
-    const b = rtNode('button', { type: 'button', id: 'rt-mode-' + m, class: 'rt-mode' + (m === rtUi.mode ? ' on' : ''), 'aria-pressed': String(m === rtUi.mode),
-      on: { click: () => rtSetMode(m) } });
-    b.append(rtIcon(m), rtNode('span', { text: wf.modeName(m, rtLang()) }));
+  // One list of things to ask for. An independent view is now the whole
+  // conversation (Second opinion); the question-only variant is no longer offered.
+  const page = run.source.basis === 'page';
+  const items = ['fact', 'logic', 'bug', 'vs'].concat(page ? RT_TASKS : [], ['custom']);
+  const now = run.thread ? rtUi.task : rtUi.mode;
+  const grid = rtNode('div', { class: 'rt-modes', role: 'group', 'aria-label': t('rtAsk') }, items.map((m) => {
+    const b = rtNode('button', { type: 'button', id: 'rt-mode-' + m, class: 'rt-mode' + (m === now ? ' on' : ''), 'aria-pressed': String(m === now),
+      disabled: !!rtUi.busy, on: { click: () => rtSetMode(m) } });
+    b.append(rtIcon(m), rtNode('span', { text: rtIsTask(m) ? rtTaskName(m, rtLang()) : wf.modeName(m, rtLang()) }));
     return b;
   }));
+  if (run.thread) return rtNode('div', { class: 'rt-block' }, grid);
   const detail = rtUi.mode === 'custom'
     ? rtNode('textarea', { id: 'rt-custom', rows: '3', value: rtUi.custom, 'aria-label': t('rtCustomLabel'), placeholder: t('rtCustomHint'),
       on: { input: (e) => { rtUi.custom = e.target.value; if (!rtUi.bodyEdited) { rtBuildBody(); rtTypedBody(); } } } })
@@ -403,27 +461,172 @@ function rtTypedBody() {
 }
 
 function rtReviewerRow(run) {
-  let keyAt = 0;
-  const label = (a) => { const pct = rtQuota(a.id); return `${a.name} · ${pct == null ? t('rtQuotaUnknown') : t('rtQuotaLeft', { n: pct })}`; };
-  const select = rtNode('select', { id: 'rt-target', 'aria-label': t('rtReviewer'), on: {
-    keydown: () => { keyAt = Date.now(); },
-    change: () => {
-      rtUi.target = select.value;
-      // The button still names the previous reviewer until the card is redrawn.
-      document.querySelectorAll('#rt-fill, #rt-byhand').forEach((b) => { b.disabled = true; });
-      rtUi.drawn = 'choosing';
-      clearTimeout(rtPickTimer);
-      rtPickTimer = setTimeout(() => { rtPickTimer = null; rtChooseTarget(rtUi.target); }, Date.now() - keyAt < 1000 ? 700 : 0);
-    },
-  } },
-    rtUi.target ? null : rtNode('option', { value: '', text: t('rtPickReviewer') }),
-    rtReviewerGroups(run.source.endpointId).map((g) => rtNode('optgroup', { label: t(g.kind === 'chat' ? 'dispatchChat' : 'dispatchCode') },
-      g.agents.map((a) => rtNode('option', { value: a.id, text: label(a) })))));
-  select.value = rtUi.target;
+  // Every AI this could go to, in the open: the suggestion first and marked,
+  // the others next to it. One tap changes the choice; nothing is opened or
+  // written until the main button is pressed, and that button names the choice.
+  const rec = rtSuggest(run);
+  const chip = (c) => {
+    const on = c.id === rtUi.target;
+    const b = rtNode('button', { type: 'button', id: 'rt-to-' + c.id, class: 'rt-chip' + (on ? ' on' : '') + (c.left != null && c.left <= 10 ? ' low' : ''), 'data-id': c.id,
+      'aria-pressed': String(on), title: c.id === rec.pick ? t('rtSuggestWhy_' + rec.reason) : null,
+      on: { click: () => {
+        if (rtUi.target === c.id) return;
+        rtUi.picked = true;
+        rtUi.target = c.id;
+        rtUi.drawn = '';
+        rtChooseTarget(c.id);
+      } } },
+    rtNode('span', { text: c.name }), rtNode('em', { text: c.left == null ? '—' : c.left + '%' }),
+    c.id === rec.pick ? rtNode('i', { class: 'rt-tag', text: t('rtSuggested') }) : null);
+    return b;
+  };
+  const same = rec.candidates.filter((c) => c.kind === rec.kind);
+  const other = rec.candidates.filter((c) => c.kind !== rec.kind);
   const low = rtUi.target && rtQuota(rtUi.target) != null && rtQuota(rtUi.target) <= 10;
+  const cross = rtUi.target && other.some((c) => c.id === rtUi.target);
   return rtNode('div', { class: 'rt-block rt-rule' },
-    rtNode('div', { class: 'rt-field' }, rtNode('b', { text: t('rtGiveTo') }), select),
+    rtNode('b', { class: 'rt-label', id: 'rt-target-label', text: t('rtGiveTo') }),
+    rtNode('div', { class: 'rt-chips', id: 'rt-target', role: 'group', 'aria-labelledby': 'rt-target-label' }, same.map(chip),
+      other.length ? rtNode('span', { class: 'rt-chipsep', text: t(rec.kind === 'chat' ? 'dispatchCode' : 'dispatchChat') }) : null, other.map(chip)),
+    rtNode('p', { class: 'rt-hint', id: 'rt-target-hint', text: same.length + other.length > 1 ? t('rtTargetHint') : t('rtTargetOnly') }),
+    cross ? rtNode('p', { class: 'rt-hint warn', id: 'rt-cross', text: t('rtCrossKind') }) : null,
     low ? rtNode('p', { class: 'rt-hint warn', id: 'rt-low', text: t('rtQuotaLow', { name: rtName(rtUi.target) }) }) : null);
+}
+
+// --- Whole-conversation card -----------------------------------------------------
+
+// What was seen of the conversation, said plainly: how many messages, whether
+// its beginning was reached, and what could not travel.
+function rtCoverage(run) {
+  const cov = run.thread.coverage;
+  const n = run.thread.messages.length;
+  const lines = [];
+  if (cov.start !== 'reached') lines.push(t('rtCov_' + (cov.why || 'unverified')));
+  if (cov.truncated) lines.push(t('rtCovTruncated', { n: cov.truncated }));
+  if (cov.tail) lines.push(t('rtCovTail'));
+  if (cov.files) lines.push(t('rtCovFiles', { n: cov.files }));
+  if (cov.later) lines.push(t('rtCovLater', { n: cov.later }));
+  const out = [rtNode('p', { class: 'rt-hint', id: 'rt-range', text: t(rtUi.ctx === 'brief' ? 'rtRangeBrief' : 'rtRange', { n: rtStop(run), all: n }) })];
+  if (lines.length) out.push(rtNode('ul', { class: 'rt-cov', id: 'rt-coverage' }, lines.map((text) => rtNode('li', { text }))));
+  if (rtNeedsAck(run)) {
+    out.push(rtNode('label', { class: 'rt-opt', id: 'rt-ack-box' },
+      rtNode('input', { type: 'checkbox', id: 'rt-ack', checked: rtUi.ack ? '' : null, on: { change: (e) => { rtUi.ack = e.target.checked; rtUi.drawn = ''; renderRoundtrip(); } } }),
+      rtNode('span', { text: t('rtAck', { n: rtStop(run) }) })),
+    rtButton('rt-reload', t('rtReloadEarlier'), rtReadSource, { props: { disabled: !!rtUi.busy } }));
+  }
+  return out;
+}
+
+function rtThreadTyped(run) {
+  rtBuildBody();
+  const max = run.limit;
+  const full = document.getElementById('rt-full-text');
+  if (full) full.textContent = rtUi.body;
+  rtRecount('rt-body-count', 'rtBody', rtUi.body, max);
+  const over = rtUi.body.length > max;
+  const blocked = over || !rtUi.body.trim() || !rtUi.target || (rtNeedsAck(run) && !rtUi.ack);
+  const go = document.getElementById('rt-fill');
+  if (go) go.disabled = blocked;
+  const hand = document.getElementById('rt-byhand');
+  if (hand) hand.disabled = !rtUi.body.trim() || !rtUi.target;
+  const long = document.getElementById('rt-long-box');
+  if (long) long.hidden = !over;
+  if (rtUi.body.trim()) rtFreezeSoon();
+}
+
+function rtSetCtx(ctx) {
+  if (rtUi.ctx === ctx) return;
+  rtUi.ctx = ctx;
+  rtSay('');
+  rtBuildBody();
+  rtUi.drawn = '';
+  if (rtUi.target && rtUi.body.trim()) rtFreeze(); else renderRoundtrip();
+}
+
+function rtThreadPreview(run) {
+  const out = [];
+  const lang = rtLang();
+  const all = run.thread.messages.length;
+  const end = rtStop(run);
+  const b = dispatchById(rtUi.target);
+  const max = run.limit;
+  const brief = rtUi.ctx === 'brief';
+  const file = rtUi.ctx === 'file';
+  const over = rtUi.body.length > max;
+  const ready = !!(rtUi.target && run.target && run.target.endpointId === rtUi.target);
+  const manual = ready && run.steps[1].status !== 'auto';
+  const stopped = ready && (run.steps[1].status === 'blocked' || run.reasonCode === 'site_access_denied');
+  const seg = rtNode('div', { class: 'rt-seg', role: 'group', 'aria-label': t('rtCtxLabel') },
+    [['all', 'rtCtxAll'], ['brief', 'rtCtxBrief']].map(([id, key]) => rtNode('button', { type: 'button', id: 'rt-ctx-' + id, class: (brief ? 'brief' : 'all') === id ? 'on' : '',
+      'aria-pressed': String((brief ? 'brief' : 'all') === id), text: t(key), on: { click: () => rtSetCtx(id) } })));
+  // The message to stop at: this one or any earlier one, never a later one.
+  const short = (m) => String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 44);
+  const stop = rtNode('select', { id: 'rt-end', 'aria-label': t('rtThrough'), on: { change: (e) => {
+    rtUi.end = Number(e.target.value) || all;
+    rtSay(''); rtBuildBody(); rtUi.drawn = '';
+    if (rtUi.target && rtUi.body.trim()) rtFreeze(); else renderRoundtrip();
+  } } }, run.thread.messages.map((m, i) => rtNode('option', { value: String(i + 1),
+    text: `#${i + 1}${i === all - 1 ? ' · ' + t('rtLatest') : ''} · ${m.role === 'user' ? rtThreadWords(lang).user : rtThreadWords(lang).assistant} · ${short(m)}` })).reverse());
+  stop.value = String(end);
+  const key = rtCtxKey(run);
+  const edited = rtUi.edits[key] != null;
+  const area = rtNode('textarea', { id: brief ? 'rt-brief' : 'rt-context', rows: brief ? '7' : '8', value: rtContext(run), 'aria-label': t(brief ? 'rtCtxBrief' : 'rtCtxAll'),
+    placeholder: brief ? t('rtBriefHint') : null,
+    on: { input: (e) => { const was = rtUi.edits[key] != null; rtUi.edits[key] = e.target.value; if (!was) { rtUi.drawn = ''; } rtThreadTyped(run); } } });
+  out.push(rtModes(run), rtReviewerRow(run),
+    rtNode('div', { class: 'rt-block rt-rule' }, seg,
+      rtNode('label', { class: 'rt-field', for: 'rt-end' }, rtNode('b', { text: t('rtThrough') }), stop),
+      rtCoverage(run)));
+  if (file) {
+    out.push(rtNode('p', { class: 'rt-callout', id: 'rt-file-note', text: t('rtFileNote', { name: b ? b.name : '' }) }),
+      rtNode('div', { class: 'rt-actions' },
+        rtButton('rt-file-again', t('rtFileAgain'), () => rtSaveFile(run)),
+        rtButton('rt-file-off', t('rtFileOff'), () => rtSetCtx('all'))));
+  } else {
+    out.push(rtNode('div', { class: 'rt-block' }, area,
+      brief ? rtNode('p', { class: 'rt-hint', id: 'rt-brief-note', text: t('rtBriefNote') }) : null,
+      // A brief written by the earlier AI could bring later messages back in.
+      // It is offered only when nothing later exists, and only as text to copy:
+      // the user asks, reads the answer and pastes it here themselves.
+      brief && end === all && !run.thread.coverage.later && !run.thread.coverage.tail ? rtButton('rt-brief-ask', t('rtBriefAsk', { name: rtName(run.source.endpointId) }), () => rtCopy(t('rtBriefRequest'))) : null,
+      brief && !(end === all && !run.thread.coverage.later && !run.thread.coverage.tail) ? rtNode('p', { class: 'rt-hint', id: 'rt-brief-manual', text: t('rtBriefManual') }) : null,
+      edited ? rtNode('p', { class: 'rt-hint', id: 'rt-edited', text: t('rtCtxEdited') }) : null,
+      edited ? rtButton('rt-body-reset', t('rtBodyReset'), () => { delete rtUi.edits[key]; rtUi.drawn = ''; rtBuildBody(); if (rtUi.body.trim()) rtFreeze(); else renderRoundtrip(); }) : null));
+  }
+  out.push(rtFold('rt-full', rtCounter('rt-body-count', 'rtBody', rtUi.body, max), rtUi.fullOpen, (o) => { rtUi.fullOpen = o; },
+    rtNode('pre', { id: 'rt-full-text', tabindex: '0', text: rtUi.body })));
+  // Too long for the prompt box: said here, with the ways on. Never cut short.
+  out.push(rtNode('div', { class: 'rt-warn', id: 'rt-long-box', hidden: !over || file },
+    rtNode('p', { id: 'rt-long', text: t('rtThreadLong', { n: rtUi.body.length, max }) }),
+    rtNode('div', { class: 'rt-actions' },
+      rtButton('rt-use-file', t('rtUseFile'), () => { rtSaveFile(run); rtSetCtx('file'); }),
+      rtButton('rt-copy-all', t('rtCopyAll'), () => rtCopy(rtUi.body)))));
+  if (run.reasonCode) out.push(rtNode('p', { class: 'rt-warn', id: 'rt-reason', text: rtReason(run.reasonCode) }));
+  out.push(rtFold('rt-source-box', t('rtSourceAndSteps'), rtUi.sourceOpen, (o) => { rtUi.sourceOpen = o; }, rtSourcePicker(),
+    ready ? rtSteps(run) : null));
+  const empty = !rtUi.body.trim();
+  const end2 = rtNode('div', { class: 'rt-end' });
+  if (b) end2.append(rtNode('p', { class: 'rt-note', text: t('rtSiteNotice', { name: b.name }) + (agentKind(b) === 'code' ? ' ' + t('rtCodeNotice') : '') }));
+  if (brief && empty) end2.append(rtNode('p', { class: 'rt-hint warn', id: 'rt-brief-empty', text: t('rtBriefEmpty') }));
+  if (!stopped && b) {
+    if (!manual) {
+      const go = rtButton('rt-fill', t(run.reasonCode ? 'rtFillAgain' : 'rtOpen', { name: b.name }), () => rtConfirm('auto'),
+        { main: true, props: { disabled: over || empty || (rtNeedsAck(run) && !rtUi.ack) || !!rtUi.busy } });
+      go.append(rtIcon('go'));
+      end2.append(go);
+    }
+    end2.append(rtButton('rt-byhand', t('rtByHand'), () => rtConfirm('manual'), { main: manual, props: { disabled: empty || (rtNeedsAck(run) && !rtUi.ack) || !!rtUi.busy } }));
+  }
+  out.push(end2);
+  return out;
+}
+
+// The conversation as a file, for the user to attach where the prompt box is
+// too small. Saved by the panel's own download helper; this card uploads nothing.
+function rtSaveFile(run) {
+  const text = rtThreadFile({ lang: rtLang(), end: rtStop(run), sourceName: rtName(run.source.endpointId),
+    body: rtUi.edits['all:' + rtStop(run)] != null ? rtUi.edits['all:' + rtStop(run)] : rtThreadBody(run.thread.messages, rtStop(run), rtLang()) });
+  if (typeof downloadConversationMd === 'function') downloadConversationMd('conversation.md', text);
 }
 
 function rtScopeRow(run) {
@@ -449,6 +652,7 @@ function rtPreview(run) {
     out.push(sourceBox());
     return out;
   }
+  if (run.thread) return rtThreadPreview(run);
   const b = dispatchById(rtUi.target);
   const max = run.limit;
   const long = rtUi.body.length > max;
@@ -473,7 +677,7 @@ function rtPreview(run) {
   if (rtUi.mode === 'custom' && empty) end.append(rtNode('p', { class: 'rt-hint warn', id: 'rt-custom-empty', text: t('rtCustomEmpty') }));
   if (!stopped && b) {
     if (!manual) {
-      const go = rtButton('rt-fill', t(run.reasonCode ? 'rtFillAgain' : 'rtFill', { name: b.name }), () => rtConfirm('auto'), { main: true, props: { disabled: long || empty || !ready && !rtUi.body.trim() || !!rtUi.busy } });
+      const go = rtButton('rt-fill', t(run.reasonCode ? 'rtFillAgain' : 'rtOpen', { name: b.name }), () => rtConfirm('auto'), { main: true, props: { disabled: long || empty || !ready && !rtUi.body.trim() || !!rtUi.busy } });
       go.append(rtIcon('go'));
       end.append(go);
     }
@@ -509,6 +713,10 @@ function rtWaiting(run) {
       rtButton('rt-collect', t(run.reasonCode ? 'rtReread' : 'rtCollect'), () => rtDo('collect', rtAt()), { main: true, props: { disabled: !!rtUi.busy } })));
   }
   out.push(rtPasteBox(byHand ? null : rtButton('rt-copy-request', t('rtCopyRequest'), () => rtCopy(run.outbound))));
+  // This task only waits now. It can step aside, and comes back with its reply.
+  out.push(rtNode('button', { type: 'button', id: 'rt-park', class: 'rt-plain', text: t('rtPark'), disabled: !!rtUi.busy, on: { click: () => {
+    rtCall('park').then((res) => { if (res.ok) { rtAdopt(null); rtForgetText(); rtUi.done = null; rtEnter(); } else { rtSay(rtReason(res.reason), true); renderRoundtrip(); } });
+  } } }));
   return out;
 }
 
@@ -519,7 +727,7 @@ function rtBackBuild(run) {
   const parts = wf.segments(run.review);
   if (!rtUi.keep || rtUi.keep.length !== parts.length) rtUi.keep = parts.map(() => true);
   const chosen = parts.filter((_, i) => rtUi.keep[i]);
-  if (!rtUi.backEdited) rtUi.back = chosen.length ? wf.returnDraft(chosen.join('\n\n'), rtLang()) : '';
+  if (!rtUi.backEdited) rtUi.back = chosen.length ? rtReturnText(run, chosen.join('\n\n')) : '';
   return parts;
 }
 
@@ -564,7 +772,7 @@ function rtDeciding(run) {
         const box = document.getElementById('rt-review');
         const text = sel && box && box.contains(sel.anchorNode) && box.contains(sel.focusNode) ? String(sel).trim() : '';
         if (!text) { rtSay(t('rtBackSelectFirst'), true); renderRoundtrip(); return; }
-        rtUi.back = rtWorkflow(run.workflowId).returnDraft(text, rtLang());
+        rtUi.back = rtReturnText(run, text);
         rtUi.backEdited = true;
         rtUi.backOpen = true;
         rtSay('');
@@ -602,7 +810,7 @@ function rtTitle(run) {
   if (rtUi.busy === 'start') return t('rtReading');
   if (!run) return t('rtAsk');
   const a = rtName(run.source.endpointId), b = run.target ? rtName(run.target.endpointId) : '';
-  if (run.phase === 'preview') return rtUi.busy === 'confirmFill' ? t('rtPhaseFilling', { name: b }) : t('rtAsk');
+  if (run.phase === 'preview') return rtUi.busy === 'confirmFill' ? t('rtPhaseFilling', { name: b }) : (run.thread && rtUi.task ? rtTaskName(rtUi.task, rtLang()) : t('rtAsk'));
   if (run.phase === 'filling') return t('rtPhaseFilling', { name: b });
   if (run.phase === 'returning' || rtUi.busy === 'returnDraft') return t('rtPhaseFilling', { name: a });
   if (run.phase === 'deciding') return t('rtPhaseDeciding');
@@ -634,6 +842,13 @@ function rtCard(run) {
   else if (run.phase === 'waiting') out.push(...rtWaiting(run));
   else if (run.phase === 'deciding') out.push(...rtDeciding(run));
   if (busy) out.push(rtNode('p', { class: 'rt-hint', text: t('rtBusyHint') }));
+  if (rtUi.aside.length) {
+    out.push(rtNode('div', { class: 'rt-block rt-rule', id: 'rt-aside' }, rtNode('p', { class: 'rt-label', text: t('rtAside') }),
+      rtUi.aside.map((a) => rtNode('div', { class: 'rt-field' },
+        rtNode('span', { class: 'rt-hint', text: `${rtName(a.sourceId)} → ${rtName(a.targetId)} · ${rtIsTask(a.task) ? rtTaskName(a.task, rtLang()) : rtWorkflow().modeName(a.task, rtLang()) || t('rtAsk')}` }),
+        rtButton('rt-swap-' + a.runId.slice(0, 8), t('rtShow'), () => rtCall('swap', { runId: a.runId }).then((res) => { if (res.ok) { rtAdopt(null); rtForgetText(); rtUi.done = null; rtAdopt(res.run); } else rtSay(rtReason(res.reason), true); rtRefresh(); }),
+          { props: { disabled: !!rtUi.busy || !!(run && !['waiting', 'deciding'].includes(run.phase)) } })))));
+  }
   if (run) {
     const mins = Math.max(1, Math.ceil((run.expiresAt - Date.now()) / 60000));
     out.push(rtNode('div', { class: 'rt-foot' }, rtNode('span', { class: 'rt-hint', text: t('rtExpires', { n: mins }) }),
@@ -667,6 +882,7 @@ function renderRoundtrip() {
   const sig = JSON.stringify([rtLang(), run && [run.runId, run.phase, run.reasonCode, run.steps, run.source, run.target], rtUi.busy, rtUi.ending, rtUi.note, rtUi.pick,
     rtUi.target, rtUi.bodyEdited, rtUi.back != null, rtUi.done, rtUi.stalePair, (rtUi.sources || []).map((s) => [s.tabId, s.title]),
     rtUi.mode, rtUi.wholeAnswer, rtUi.backEdited, !rtUi.body.trim(), run && [run.selection, run.picked, run.review],
+    rtUi.task, rtUi.ctx, rtUi.end, rtUi.ack, rtUi.aside.map((a) => a.runId), run && run.thread && [run.thread.messages.length, run.thread.coverage, Object.keys(rtUi.edits), rtUi.body.length > run.limit],
     rtRegistry.ids().map(rtQuota)]);
   if (sig === rtUi.drawn) return;
   rtUi.drawn = sig;

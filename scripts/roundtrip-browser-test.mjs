@@ -342,8 +342,7 @@ add('05', 'expired and damaged records are cleared and said so', async (h) => {
 add('05', 'changing the reviewer quickly: the page that opens is the one on the card', async (h) => {
   await begin(h, 'claude-chat', 'chatgpt'); h.serveReviewer('gemini'); h.serveReviewer('grok-build');
   await h.panel.evaluate(() => {
-    const s = document.querySelector('#rt-target');
-    for (const v of ['grok-build', 'cursor', 'gemini']) { s.value = v; s.dispatchEvent(new Event('change')); }
+    for (const v of ['grok-build', 'cursor', 'gemini']) document.querySelector('#rt-to-' + v).click();
   });
   await h.panel.waitForSelector('#rt-fill');
   const B = await h.fill();
@@ -443,7 +442,8 @@ add('07', 'old auto-send settings do not reach the experiment', async (h) => {
 add('07', 'Dispatch with auto-send still fills and sends as before', async (h) => {
   h.serveReviewer('chatgpt');
   const opened = h.newTab();
-  await h.panel.click('#dispatch-toggle');
+  await h.panel.click('#ask-open');
+  await h.panel.click('#ask-body [data-play="ask"]');
   await h.panel.fill('#dispatch-prompt', '旧流程测试');
   await h.panel.click('#dispatch-chips [data-agent="chatgpt"]');
   await h.panel.click('#dispatch-go');
@@ -453,6 +453,7 @@ add('07', 'Dispatch with auto-send still fills and sends as before', async (h) =
   assert.equal((await h.site(page)).sends, 1);
 }, { fresh: true, local: { dispatchAutoSend: true, dispatchKind: 'chat', dispatchSelected: [] } });
 add('07', 'unticking the new check brings back the older whole-conversation review, as before', async (h) => {
+  await h.panel.click('#ask-open');
   await h.panel.click('#crosscheck-toggle');
   assert.equal(await h.panel.isChecked('#rt-enable'), true, 'the new check is what opens');
   await h.panel.uncheck('#rt-enable');
@@ -469,11 +470,10 @@ add('07', 'keyboard only, focus follows each step', async (h) => {
   await h.openCard(); await h.read(A);
   const tab = async (sel) => { for (let i = 0; i < 40; i++) { if (await h.panel.evaluate((s) => document.activeElement.matches(s), sel)) return; await h.panel.keyboard.press('Tab'); } throw new Error('cannot reach ' + sel); };
   await h.panel.focus('#rt-mode-logic');
-  await tab('#rt-target'); await h.panel.keyboard.type('Gemini');
-  assert(await h.panel.isDisabled('#rt-fill'), 'the button waits for a choice that is still being made');
+  await tab('#rt-to-gemini'); await h.panel.keyboard.press('Enter');
   await h.panel.waitForFunction(() => rtFrozen() && !document.querySelector('#rt-fill').disabled);
   assert(await h.panel.evaluate(() => rtFrozen() && rtUi.target === 'gemini'));
-  assert.equal(await h.panel.evaluate(() => document.activeElement.id), 'rt-target', 'a redraw keeps the place');
+  assert.equal(await h.panel.evaluate(() => document.activeElement.id), 'rt-to-gemini', 'a redraw keeps the place');
   await tab('#rt-fill');
   const opened = h.newTab(); await h.panel.keyboard.press('Enter');
   const B = await opened; await h.settled();

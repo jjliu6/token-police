@@ -1761,6 +1761,7 @@ function setCrosscheckOpen(on) {
   const el = document.getElementById('crosscheck-float');
   if (!el) return;
   if (on) setDispatchOpen(false);
+  if (on && typeof tpCloseSheets === 'function') tpCloseSheets();
   el.hidden = !on;
   if (toolShade) toolShade.hidden = !crosscheckFloatOpen() && !dispatchFloatOpen();
   const btn = document.getElementById('crosscheck-toggle');
@@ -2319,6 +2320,7 @@ function setDispatchOpen(on) {
   const el = document.getElementById('dispatch-float');
   if (!el) return;
   if (on) setCrosscheckOpen(false);
+  if (on && typeof tpCloseSheets === 'function') tpCloseSheets();
   el.hidden = !on;
   if (toolShade) toolShade.hidden = !crosscheckFloatOpen() && !dispatchFloatOpen();
   const btn = document.getElementById('dispatch-toggle');
@@ -2768,8 +2770,10 @@ function applyPanelIntent(it) {
   lastPanelIntentId = it.id;
   // From the badge, an answer's own entry or the shortcut: go to the page the
   // user is on and read what they pointed at.
-  if (it.intent === 'crosscheck') { if (typeof rtArrive === 'function') rtArrive(); setCrosscheckOpen(true); }
+  // `detail` names the check or task that was asked for there, if any.
+  if (it.intent === 'crosscheck') { if (typeof rtArrive === 'function') rtArrive(it.detail || ''); setCrosscheckOpen(true); }
   else if (it.intent === 'dispatch') setDispatchOpen(true);
+  else if (typeof tpApplyIntent === 'function') tpApplyIntent(it);
 }
 function collectPanelIntent(msg) {
   if (!chrome.windows || !chrome.windows.getCurrent) return;

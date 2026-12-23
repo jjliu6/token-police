@@ -71,7 +71,8 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
 
   h.openCard = async () => {
     await h.panel.bringToFront();
-    if (await h.panel.locator('#crosscheck-float').isHidden()) await h.panel.click('#crosscheck-toggle');
+    // The card now opens from Ask AIs; the helper opens it the way a playbook does.
+    if (await h.panel.locator('#crosscheck-float').isHidden()) await h.panel.evaluate(() => setCrosscheckOpen(true));
     if (!(await h.panel.isChecked('#rt-enable'))) await h.panel.check('#rt-enable');
     await h.panel.waitForSelector('#rt-source', { state: 'attached' });
   };
@@ -80,14 +81,18 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
   h.read = async (page) => {
     const id = await h.tabOf(page);
     // The list is taken when the card opens; reopen it to see new tabs.
-    if (!(await h.panel.locator(`#rt-source option[value="${id}"]`).count())) { await h.panel.click('#crosscheck-close'); await h.panel.click('#crosscheck-toggle'); await h.panel.waitForSelector(`#rt-source option[value="${id}"]`, { state: 'attached' }); }
+    if (!(await h.panel.locator(`#rt-source option[value="${id}"]`).count())) { await h.panel.click('#crosscheck-close'); await h.panel.evaluate(() => setCrosscheckOpen(true)); await h.panel.waitForSelector(`#rt-source option[value="${id}"]`, { state: 'attached' }); }
     // The conversation picker sits in a folded section.
     await h.unfold('#rt-source-box');
     await h.panel.selectOption('#rt-source', String(id));
-    await h.panel.waitForFunction(() => document.querySelector('#rt-target') || document.querySelector('#rt-note'));
-    await h.unfold('#rt-pair');
+    // Wait for this reading, not for what an earlier one left on the card.
+    await h.panel.waitForFunction((tab) => !rtUi.busy && ((rtUi.run && String(rtUi.run.source.tabId) === String(tab) && document.querySelector('#rt-target')) || document.querySelector('#rt-note')), id);
+    // Keep the exchange unfolded through the redraws that follow a reading: the
+    // card remembers a fold only once its toggle event has run.
+    await h.panel.evaluate(() => { rtUi.pairOpen = true; const d = document.querySelector('#rt-pair'); if (d) d.open = true; });
   };
-  h.choose = async (id) => { await h.panel.selectOption('#rt-target', id); await h.panel.waitForFunction((want) => rtUi.target === want && (rtFrozen() || !!rtUi.note || !!(rtUi.run && rtUi.run.reasonCode)), id); await h.panel.waitForSelector('#rt-fill, #rt-byhand, #rt-note, #rt-reason'); };
+  // Reviewers are chips in the open: one tap picks one.
+  h.choose = async (id) => { await h.panel.click('#rt-to-' + id); await h.panel.waitForFunction((want) => rtUi.target === want && (rtFrozen() || !!rtUi.note || !!(rtUi.run && rtUi.run.reasonCode)), id); await h.panel.waitForSelector('#rt-fill, #rt-byhand, #rt-note, #rt-reason'); };
   h.newTab = (id) => context.waitForEvent('page', { predicate: (p) => p !== h.panel, timeout: 20000 });
   // Grok's Build mode is the user's to choose: the page opens in Auto, and the
   // person at the keyboard picks Build while the extension waits and watches.

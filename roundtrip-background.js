@@ -7,6 +7,11 @@
 
 const RT_KEY = 'roundtripTask';
 const RT_ALARM = 'roundtripExpire';
+// Tasks set aside while they wait for a reply, so another can start. Same
+// temporary area, same deadline, a handful at most.
+const RT_PARKED_KEY = 'roundtripParked';
+const RT_PARKED_ALARM = 'roundtripParkedExpire';
+const RT_PARKED_MAX = 4;
 
 function rtTabs(method, ...args) {
   return new Promise((resolve) => {
@@ -91,6 +96,17 @@ const rtPort = {
     return (await rtAsk(tab.id, { type: 'rtRead', endpointId, salt: crypto.randomUUID() })) || { ok: false, reason: 'page_not_ready' };
   },
 
+  async readThread(tabId, endpointId) {
+    const tab = await rtTabs('get', Number(tabId));
+    if (!tab) return { ok: false, reason: 'source_closed' };
+    const options = rtRegistry.forUrl(tab.url || '');
+    if (!options.length) return { ok: false, reason: 'not_supported' };
+    if (options.every((o) => o.surface === 'restricted')) return { ok: false, reason: 'restricted_page', status: 'blocked' };
+    const gate = await rtPort.probe(options[0].id);
+    if (gate.status === 'blocked') return { ok: false, reason: gate.reason, status: 'blocked' };
+    return (await rtAsk(tab.id, { type: 'rtReadThread', endpointId, salt: crypto.randomUUID() })) || { ok: false, reason: 'page_not_ready' };
+  },
+
   // Open the reviewer's clean entry page, or go back to the one opened for this
   // task if an earlier attempt stopped before writing anything.
   async openClean(id, opts) {
@@ -170,13 +186,56 @@ const rtPort = {
 // Tell the two pages of a task where it stands, so the badge on each can
 // offer the next step. Sent when the task changes; pages never ask. Carries the
 // task id, the page's role and the phase, and no text.
+// Which task, which role, which step, and the two endpoint ids: enough for a
+// button that says where the reply goes. Still no text.
+function rtTellRun(run) {
+  if (!run || run.ended || !run.runId) return;
+  const kind = (run.options && (run.options.task || run.options.mode)) || 'check';
+  [['source', run.source], ['target', run.target]].forEach(([role, ref]) => {
+    if (ref && ref.tabId != null) rtAsk(ref.tabId, { type: 'rtState', task: { runId: run.runId, role, phase: run.phase, kind,
+      sourceId: run.source.endpointId, targetId: run.target ? run.target.endpointId : null } });
+  });
+}
 async function rtTellPages() {
   let run = null;
   try { run = await rtStore.get(); } catch (e) { return; }
-  if (!run || run.ended || !run.runId) return;
-  [['source', run.source], ['target', run.target]].forEach(([role, ref]) => {
-    if (ref && ref.tabId != null) rtAsk(ref.tabId, { type: 'rtState', task: { runId: run.runId, role, phase: run.phase } });
-  });
+  rtTellRun(run);
+  (await rtParked()).forEach(rtTellRun);
+}
+
+// --- Tasks set aside ---------------------------------------------------------------
+async function rtParked() {
+  let list = [];
+  try { const res = await rtStore.call('get', [RT_PARKED_KEY]); list = (res && res[RT_PARKED_KEY]) || []; } catch (e) { return []; }
+  const live = list.filter((r) => rtValidRun(r) && Date.now() < r.expiresAt);
+  if (live.length !== list.length) {
+    list.filter((r) => !live.includes(r)).forEach((r) => [r && r.source, r && r.target].forEach((ref) => { if (ref && ref.tabId != null) rtPort.forget(ref.tabId, r.runId); }));
+    await rtParkedSave(live);
+  }
+  return live;
+}
+async function rtParkedSave(list) {
+  try {
+    if (list.length) await rtStore.call('set', { [RT_PARKED_KEY]: list }); else await rtStore.call('remove', RT_PARKED_KEY);
+    if (chrome.alarms) {
+      if (list.length) chrome.alarms.create(RT_PARKED_ALARM, { when: Math.min(...list.map((r) => r.expiresAt)) });
+      else chrome.alarms.clear(RT_PARKED_ALARM, () => void chrome.runtime.lastError);
+    }
+    return true;
+  } catch (e) { return false; }
+}
+async function rtParkAdd(run) {
+  const list = (await rtParked()).filter((r) => r.runId !== run.runId);
+  // The oldest gives way; its pages are told to forget it.
+  while (list.length >= RT_PARKED_MAX) { const old = list.shift(); [old.source, old.target].forEach((ref) => { if (ref && ref.tabId != null) rtPort.forget(ref.tabId, old.runId); }); }
+  list.push(run);
+  return rtParkedSave(list);
+}
+async function rtParkTake(pick) {
+  const list = await rtParked();
+  const mine = list.find(pick) || null;
+  if (mine) await rtParkedSave(list.filter((r) => r !== mine));
+  return mine;
 }
 
 const rtRuntime = createRoundtripRuntime({
@@ -211,12 +270,134 @@ function rtFromPanel(sender) {
 
 const RT_CALLS = ['status', 'start', 'prepare', 'confirmFill', 'collect', 'provideReview', 'decide', 'returnDraft', 'cancel'];
 
+// What happened, for the local activity view: which task, between which two
+// endpoints, and how far it got. Ids and counts only, written by whoever
+// loaded this file; nothing is noted when no one is listening.
+let rtSeen = null;
+function rtNote(stage, run) {
+  const r = run || rtSeen;
+  if (!r || !r.runId || typeof tpActivity !== 'function') return;
+  try {
+    tpActivity('ask_' + stage, { task: (r.options && (r.options.task || r.options.mode)) || 'check', source: r.source.endpointId,
+      reviewer: r.target ? r.target.endpointId : '', stage, eid: r.runId + ':' + stage,
+      messages: r.thread ? ((r.options && r.options.end) || r.thread.messages.length) : 2, chars: r.outbound ? r.outbound.length : 0 });
+  } catch (e) {}
+}
+function rtAfter(call, res) {
+  if (res && res.run) rtSeen = res.run;
+  if (!res || !res.ok) return;
+  if (call === 'confirmFill') rtNote(res.manual ? 'byhand' : 'prefilled', res.run);
+  else if (call === 'collect' || call === 'provideReview') rtNote('reply', res.run);
+  else if (call === 'returnDraft' && res.ended === 'returned') rtNote('returned', null);
+}
+
+// Start a task; one that is only waiting for its reply steps aside for it.
+async function rtStart(args) {
+  let res = await rtRuntime.start(args);
+  if (!res.ok && res.reason === 'task_active' && res.run && args.takeOver) {
+    if (res.run.phase === 'preview') res = await rtRuntime.start(Object.assign({}, args, { replaceRunId: res.run.runId }));
+    else {
+      const set = await rtRuntime.park();
+      if (set.ok && await rtParkAdd(set.parked)) res = await rtRuntime.start(args);
+      else if (set.ok) await rtRuntime.adopt({ parked: set.parked });
+    }
+  }
+  if (res.ok && res.run && res.run.source.tabId != null) rtAsk(res.run.source.tabId, { type: 'rtHold', runId: res.run.runId });
+  return res;
+}
+
+// --- Asked from the badge on a page ------------------------------------------------
+// The page's own script may ask for two things, and supplies no text for
+// either: start a task about the tab it sits in, and bring the reply in its
+// tab back. The worker reads the pages itself, through the same steps and
+// checks as the panel. A web page cannot send these; only this extension's
+// script in the top frame of a supported site can.
+function rtFromPage(sender) {
+  if (!sender || sender.id !== chrome.runtime.id || !sender.tab || sender.tab.id == null || sender.frameId !== 0) return false;
+  return rtRegistry.forUrl(sender.url || '').length > 0;
+}
+const rtLangOf = (raw) => (['en', 'zh', 'fr'].includes(raw) ? raw : 'en');
+const rtNameOf = (id) => { const a = dispatchById(id); return a ? a.name : ''; };
+
+async function rtQuick(msg, sender) {
+  const lang = rtLangOf(msg.lang);
+  const wf = rtWorkflow();
+  const task = rtIsTask(msg.task) ? msg.task : null;
+  const mode = !task && wf.modes.includes(msg.mode) && msg.mode !== 'custom' ? msg.mode : null;
+  if (!task && !mode) return { ok: false, reason: 'error' };
+  if (!rtRegistry.has(msg.targetId)) return { ok: false, reason: 'unknown_endpoint' };
+  let res = await rtStart({ tabId: sender.tab.id, thread: !!task, takeOver: true });
+  if (!res.ok) return { ok: false, reason: res.reason };
+  let run = res.run;
+  const drop = async (reason) => { await rtRuntime.cancel({ runId: run.runId }); return { ok: false, reason }; };
+  // The side panel takes over a task that needs a decision the badge has no room for.
+  const hand = (reason) => ({ ok: false, reason, panel: true });
+  if (msg.targetId === run.source.endpointId) return drop('same_endpoint');
+  let body, options;
+  if (task) {
+    const cov = run.thread.coverage;
+    const end = run.thread.messages.length;
+    options = { task, ctx: 'all', end };
+    // What was loaded is not known to be everything: the user says so first.
+    if ((cov.start !== 'reached' || cov.truncated) && !msg.ack) return hand('coverage_unverified');
+    body = rtComposeThread({ task, lang, sourceName: rtNameOf(run.source.endpointId), end, ctx: 'all',
+      body: rtThreadBody(run.thread.messages, end, lang), partial: cov.start !== 'reached' });
+    if (body.length > rtRegistry.limit(msg.targetId, 'thread')) return hand('too_long');
+  } else {
+    const pair = { question: run.question, answer: run.answer, selection: run.selection };
+    body = wf.request(pair, lang, '', { mode });
+    options = { mode, scope: wf.scope(mode, pair) };
+  }
+  res = await rtRuntime.prepare({ runId: run.runId, revision: run.revision, targetId: msg.targetId, body, options });
+  if (!res.ok) return hand(res.reason);
+  run = res.run;
+  res = await rtRuntime.confirmFill({ runId: run.runId, revision: run.revision, targetId: msg.targetId, text: body, handoff: 'auto', windowId: sender.tab.windowId });
+  rtAfter('confirmFill', res);
+  return res.ok ? { ok: true } : hand(res.reason);
+}
+
+async function rtBringBack(msg, sender) {
+  const tabId = sender.tab.id;
+  const now = await rtRuntime.status();
+  let active = now.ok ? now.run : null;
+  let aside = null;
+  if (!active || !active.target || active.target.tabId !== tabId) {
+    const mine = await rtParkTake((r) => r.target && r.target.tabId === tabId);
+    if (!mine) return { ok: false, reason: 'no_task' };
+    if (active) {
+      const set = await rtRuntime.park();
+      if (!set.ok) { await rtParkAdd(mine); return { ok: false, reason: 'in_progress' }; }
+      aside = set.parked;
+    }
+    const took = await rtRuntime.adopt({ parked: mine });
+    if (!took.ok) { if (aside) await rtRuntime.adopt({ parked: aside }); return { ok: false, reason: took.reason }; }
+    active = took.run;
+  }
+  rtSeen = active;
+  const had = !!active.review;
+  const res = await rtRuntime.bringBack({ tabId, lang: rtLangOf(msg.lang), name: rtNameOf(active.target.endpointId) });
+  if (res && res.run) rtSeen = res.run;
+  if (!had && (res.ok || (res.run && res.run.review))) rtNote('reply', rtSeen);
+  if (res.ok) rtNote('returned', null);
+  // The task that stepped aside comes back once this one is done; if this one
+  // stopped, it stays in front so its reply can be copied by hand.
+  if (aside) { if (res.ok) await rtRuntime.adopt({ parked: aside }); else await rtParkAdd(aside); }
+  if (res.ok && res.sourceTabId != null) await focusDispatchTab(res.sourceTabId, null);
+  return { ok: !!res.ok, reason: res.ok ? null : res.reason, sourceId: active.source.endpointId };
+}
+
 // Returns true when the reply comes later, false when the message is not ours.
 function rtHandleMessage(msg, sender, sendResponse) {
   if (msg.type === 'rtPermit') {
     const tabId = sender && sender.tab && sender.frameId === 0 ? sender.tab.id : null;
     const from = sender ? { url: sender.url || '', origin: sender.origin || '', documentId: sender.documentId || null } : null;
     rtRuntime.permit({ runId: msg.runId, operationId: msg.operationId, attempt: msg.attempt, tabId, sender: from }).then(sendResponse);
+    return true;
+  }
+  if (msg.type === 'rtQuick' || msg.type === 'rtBringBack') {
+    if (!rtFromPage(sender)) { sendResponse({ ok: false, reason: 'forbidden' }); return false; }
+    (msg.type === 'rtQuick' ? rtQuick(msg, sender) : rtBringBack(msg, sender))
+      .catch(() => ({ ok: false, reason: 'error' })).then(sendResponse);
     return true;
   }
   if (msg.type !== 'roundtrip') return false;
@@ -239,15 +420,41 @@ function rtHandleMessage(msg, sender, sendResponse) {
     }).then(sendResponse);
     return true;
   }
+  // Tasks waiting aside: which ones (ids and names only), set this one aside, bring that one forward.
+  if (msg.call === 'aside') {
+    rtParked().then((list) => sendResponse({ ok: true, tasks: list.map((r) => ({ runId: r.runId, sourceId: r.source.endpointId,
+      targetId: r.target ? r.target.endpointId : null, task: (r.options && (r.options.task || r.options.mode)) || 'check', expiresAt: r.expiresAt })) }));
+    return true;
+  }
+  if (msg.call === 'park') {
+    rtRuntime.park().then(async (set) => {
+      if (!set.ok) return set;
+      if (await rtParkAdd(set.parked)) { rtTellPages(); return { ok: true, run: null }; }
+      return rtRuntime.adopt({ parked: set.parked });
+    }).then(sendResponse);
+    return true;
+  }
+  if (msg.call === 'swap') {
+    (async () => {
+      const mine = await rtParkTake((r) => r.runId === args.runId);
+      if (!mine) return { ok: false, reason: 'no_task' };
+      const set = await rtRuntime.park();
+      if (!set.ok && set.reason !== 'no_task') { await rtParkAdd(mine); return set; }
+      if (set.ok) await rtParkAdd(set.parked);
+      return rtRuntime.adopt({ parked: mine });
+    })().then(sendResponse);
+    return true;
+  }
   if (!RT_CALLS.includes(msg.call)) { sendResponse({ ok: false, reason: 'error' }); return false; }
-  rtRuntime[msg.call](args).then((res) => {
-    if (res.ok && msg.call === 'start' && res.run && res.run.source.tabId != null) rtAsk(res.run.source.tabId, { type: 'rtHold', runId: res.run.runId });
+  (msg.call === 'start' ? rtStart(args) : rtRuntime[msg.call](args)).then((res) => {
+    rtAfter(msg.call, res);
     sendResponse(res);
   });
   return true;
 }
 
 function rtHandleAlarm(alarm) {
+  if (alarm && alarm.name === RT_PARKED_ALARM) return rtParked();
   if (!alarm || alarm.name !== RT_ALARM) return null;
   return rtRuntime.sweep();
 }

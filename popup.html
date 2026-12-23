@@ -452,6 +452,101 @@
   #review-summary{cursor:pointer;color:var(--accent);font-weight:600}
   #review-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;font:inherit;line-height:1.6;margin-top:7px}
   #crosscheck-float .body>*{flex-shrink:0}
+  /* --- V4.3 shell: Quotas / Ask AIs / Insights, with Share and logs as quiet links --- */
+  .footer-actions[data-shell]{grid-template-columns:1fr 1.3fr 1fr;gap:6px}
+  .btn.nv{min-height:42px;display:flex;align-items:center;justify-content:center;gap:6px;background:transparent;border:1px solid transparent;color:var(--muted);font-size:12px;font-weight:650;padding:6px 8px;white-space:normal;line-height:1.2}
+  .btn.nv:hover{background:var(--btn);color:var(--ink);border-color:var(--line)}
+  .btn.nv[aria-pressed="true"],.btn.nv[aria-expanded="true"]{color:var(--accent)}
+  .btn.nv.ask{border-color:var(--accent-line);color:var(--ink);font-size:13px}
+  .btn.nv.ask[aria-expanded="true"]{box-shadow:0 0 0 2px var(--accent-line)}
+  .footer-log-row{gap:10px;align-items:center}
+  #share.footer-log{font-size:0;width:32px;min-height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;border-radius:8px}
+  #share.footer-log::before{content:"";width:15px;height:15px;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12v7h16v-7M12 15V3M7 8l5-5 5 5'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12v7h16v-7M12 15V3M7 8l5-5 5 5'/%3E%3C/svg%3E") center/contain no-repeat}
+  #share.footer-log:hover{background:var(--btn)}
+  body.tp-sheet-open .bottom{z-index:53}
+  .tpsheet{position:fixed;z-index:1;left:8px;right:8px;top:46px;bottom:118px;display:flex;flex-direction:column;background:var(--card2);border:1px solid var(--line-strong);border-top:3px solid var(--accent);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;text-align:left}
+  .tpsheet .th{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px 9px 13px;border-bottom:1px solid var(--line)}
+  .tpsheet .th h1{font-size:15px;font-weight:700;letter-spacing:-.01em}
+  .tpsheet .tx{width:28px;height:28px;border:0;border-radius:8px;background:var(--btn);color:var(--ink2);font-size:18px;line-height:1;cursor:pointer}
+  .tpsheet .tb{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px;display:flex;flex-direction:column;gap:9px}
+  .tpsheet .tb>*{flex-shrink:0}
+  .tpsheet .legacy{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--line)}
+  .tpsheet .legacy .btn{flex:1;min-height:32px}
+  .ask-ctx,.ask-fine{font-size:12px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+  .ask-note{font-size:12.5px;line-height:1.5;padding:8px 10px;border-radius:10px;background:var(--accent-soft);color:var(--ink)}
+  .ask-note.bad{background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--warn)}
+  .ask-grp{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-top:5px}
+  .ask-list{display:flex;flex-direction:column;gap:6px}
+  .ask-row{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap}
+  .ask-main{flex:1 1 150px;min-width:0;display:flex;flex-direction:column;gap:2px;text-align:left;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);cursor:pointer;font:inherit}
+  .ask-main:hover{border-color:var(--accent-line)}
+  .ask-main b{font-size:13px;overflow-wrap:anywhere}
+  .ask-main span{font-size:11.5px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+  .ask-pin{flex:none;width:40px;min-height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .ask-pin.on{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
+  .ask-mini,.ins-link{border:0;background:none;color:var(--accent);font:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:4px 6px;text-decoration:underline;text-underline-offset:3px}
+  #ask-q,.ask-form input,.ask-form textarea,#ask-shown,#ins-platform{width:100%;min-width:0;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit;font-size:13px;line-height:1.5;color-scheme:inherit}
+  .ask-form{display:flex;flex-direction:column;gap:7px}
+  .ask-form label{font-size:12px;font-weight:650;color:var(--ink2)}
+  .ask-actions{display:flex;flex-wrap:wrap;gap:8px}
+  .ask-actions .btn{flex:1 1 auto;min-height:38px;white-space:normal;font-size:12.5px}
+  .btn.ask-go{background:var(--accent-fill);color:var(--on-accent);border-color:transparent;font-weight:650;min-height:40px;font-size:13px;white-space:normal}
+  .btn.ask-go:hover{background:var(--accent-fill-hover)}
+  .btn.ask-go:disabled{opacity:.5;cursor:not-allowed}
+  .ins-heat,.ins-box{display:flex;flex-direction:column;gap:9px;padding:11px;border:1px solid var(--line);border-radius:12px;background:var(--bg);font-size:12px;min-width:0}
+  .ins-bar,.ins-between,.ins-ctl{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .ins-seg{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--btn)}
+  .ins-seg button,.ins-chip{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:600;padding:6px 10px;border-radius:7px;cursor:pointer}
+  .ins-seg button.on{background:var(--accent-soft);color:var(--accent)}
+  #ins-platform{width:auto;max-width:48%;padding:6px 8px;font-size:12px}
+  .ins-step{width:30px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--btn);color:var(--ink);cursor:pointer;font-size:15px}
+  .ins-step:disabled{opacity:.3;cursor:default}
+  .ins-grid{display:grid;grid-template-columns:14px repeat(13,minmax(0,1fr));grid-auto-flow:row;gap:3px;align-items:center}
+  .ins-grid small{font-size:9.5px;color:var(--muted)}
+  .ins-sq{display:grid;place-items:center;aspect-ratio:1;min-width:0;border:0;border-radius:4px;padding:0;font:inherit;font-size:10.5px;color:var(--ink2);cursor:pointer}
+  span.ins-sq{cursor:default}
+  .ins-sq.future{background:transparent}
+  .ins-sq.na{background:repeating-linear-gradient(45deg,transparent 0 3px,var(--line) 3px 4px);outline:1px dashed var(--line);outline-offset:-1px}
+  .l0{background:var(--track)}.l1{background:#225b51;color:#e8fff5}.l2{background:#2d9179;color:#fff}.l3{background:#4bcea4;color:#112c25}.l4{background:#98f5c9;color:#112c25}
+  [data-theme="light"] .l1{background:#bfe8d9;color:#17202b}[data-theme="light"] .l2{background:#74cdb0;color:#17202b}[data-theme="light"] .l3{background:#2f9e80;color:#fff}[data-theme="light"] .l4{background:#0d6b55;color:#fff}
+  .ins-sq.chosen{outline:2px solid var(--ink);outline-offset:1px}
+  .ins-legend{color:var(--muted);font-size:10.5px}
+  .ins-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 1px;vertical-align:-1px}
+  .ins-hours{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+  .ins-hours .ins-sq{aspect-ratio:auto;height:32px}
+  .ins-detail{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px}
+  .ins-list{max-height:170px;overflow:auto;display:flex;flex-direction:column}
+  .ins-list>div{display:grid;grid-template-columns:40px minmax(0,1fr);gap:1px 8px;padding:5px 0;border-bottom:1px solid var(--line)}
+  .ins-list>div.step{opacity:.8}
+  .ins-list time{color:var(--muted);font-variant-numeric:tabular-nums;grid-row:1/3}
+  .ins-list b{font-size:12.5px;overflow-wrap:anywhere}
+  .ins-list em{font-style:normal;color:var(--muted);font-size:11px}
+  .ins-list span{grid-column:2;color:var(--accent);font-size:11px;overflow-wrap:anywhere}
+  .ins-check{display:flex;align-items:center;gap:6px;color:var(--ink2);cursor:pointer;flex:1 1 150px}
+  .ins-check input{accent-color:var(--accent)}
+  .ins-chips{display:flex;flex-wrap:wrap;gap:6px}
+  .ins-chip{border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:9px;min-height:32px}
+  .ins-chip.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+  .ins-fold{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card2)}
+  .ins-fold summary{cursor:pointer;color:var(--accent);font-weight:600}
+  .ins-fold pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:12px;line-height:1.55;max-height:190px;overflow:auto;margin-top:7px;color:var(--ink2)}
+  .insights-foot{flex:none;display:flex;flex-direction:column;gap:5px;padding:9px 12px 11px;border-top:1px solid var(--line)}
+  .insights-foot .btn.analytics{min-height:36px}
+  /* Target chips, the entire-conversation / brief switch and coverage notes on the Cross-check card. */
+  .rt-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .rt-chip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:5px 10px;border:1px solid var(--rt-rule);border-radius:9px;background:var(--rt-field);color:var(--rt-ink);font:inherit;font-size:13px;font-weight:560;cursor:pointer}
+  .rt-chip em{font-style:normal;font-size:11.5px;color:var(--rt-muted);font-variant-numeric:tabular-nums}
+  .rt-chip.low em{color:var(--bad)}
+  .rt-chip.on{background:var(--rt-mint);border-color:var(--rt-mint-line);color:var(--rt-link)}
+  .rt-chip .rt-tag{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.04em;padding:1px 5px;border-radius:5px;background:var(--rt-mint);color:var(--rt-link);border:1px solid var(--rt-mint-line)}
+  .rt-chipsep{font-size:11px;color:var(--rt-muted);padding:0 2px}
+  .rt-seg{display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:2px;border:1px solid var(--rt-rule);border-radius:10px;background:var(--rt-field)}
+  .rt-seg button{border:0;background:transparent;color:var(--rt-muted);font:inherit;font-size:13px;font-weight:600;padding:8px 6px;border-radius:8px;cursor:pointer;white-space:normal;line-height:1.3}
+  .rt-seg button.on{background:var(--rt-mint);color:var(--rt-link)}
+  .rt-cov{margin:0 0 0 18px;font-size:12.5px;line-height:1.55;color:var(--warn);display:flex;flex-direction:column;gap:2px}
+  .rt-warn .rt-actions{margin-top:8px}
+  label.rt-field{cursor:default}
+  label.rt-field select{max-width:none;flex:1 1 170px}
 </style>
 <script src="theme.js"></script>
 </head>
@@ -474,8 +569,18 @@
   <div class="bottom">
     <div class="hint" id="hint"></div>
     <div class="ver" id="ver"></div>
-    <nav class="footer-actions" id="footer-actions" aria-label="Primary actions"><button class="btn analytics" id="analytics-open" type="button">Analytics</button><button class="btn tool crosscheck" id="crosscheck-toggle" type="button">Cross-check</button><button class="btn tool dispatch" id="dispatch-toggle" type="button">Dispatch</button><button class="btn tool share" id="share" type="button">Share</button></nav>
-    <div class="footer-log-row"><button class="btn footer-log" id="logs" type="button">Diagnostic logs</button></div>
+    <nav class="footer-actions" data-shell="tpnav" id="footer-actions" aria-label="Primary actions"><button class="btn nv" id="nav-quotas" type="button" aria-pressed="true">Quotas</button><button class="btn nv ask" id="ask-open" type="button" aria-haspopup="dialog" aria-expanded="false">Ask AIs</button><button class="btn nv" id="insights-open" type="button" aria-haspopup="dialog" aria-expanded="false">Insights</button></nav>
+    <section class="tpsheet" id="insights-view" hidden aria-labelledby="insights-title">
+      <div class="th"><h1 id="insights-title">Insights</h1><button class="tx" id="insights-close" type="button" aria-label="Close">&times;</button></div>
+      <div class="tb" id="insights-body"></div>
+      <div class="insights-foot"><button class="btn analytics" id="analytics-open" type="button">Analytics</button><p class="ask-fine" id="analytics-note"></p></div>
+    </section>
+    <section class="tpsheet" id="ask-sheet" hidden aria-labelledby="ask-title">
+      <div class="th"><h1 id="ask-title">Ask AIs</h1><button class="tx" id="ask-close" type="button" aria-label="Close">&times;</button></div>
+      <div class="tb" id="ask-body"></div>
+      <div class="legacy"><button class="btn tool crosscheck" id="crosscheck-toggle" type="button">Cross-check</button><button class="btn tool dispatch" id="dispatch-toggle" type="button">Dispatch</button></div>
+    </section>
+    <div class="footer-log-row"><button class="btn footer-log share" id="share" type="button">Share</button><button class="btn footer-log" id="logs" type="button">Diagnostic logs</button></div>
     <div class="credits" id="credits"></div>
   </div>
   <div class="share-overlay" id="share-overlay" hidden>
@@ -621,5 +726,7 @@
   <script src="roundtrip-adapters.js"></script>
   <script src="roundtrip-panel.js"></script>
   <script src="popup.js"></script>
+  <script src="ask-panel.js"></script>
+  <script src="insights-panel.js"></script>
 </body>
 </html>

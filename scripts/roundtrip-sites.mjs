@@ -64,14 +64,16 @@ function app(cfg) {
   const send = document.querySelector('#send');
   const refresh = () => { send.disabled = !site.model.trim(); };
   let draw = () => {};
+  // A page that keeps only the first part of what is put into its box.
+  const clip = () => { if (cfg.clip && site.model.length > cfg.clip) { site.model = site.model.slice(0, cfg.clip); return true; } return false; };
   if (cfg.editor === 'textarea') {
-    box.addEventListener('input', () => { site.writes += 1; site.model = box.value; if (cfg.rollback) setTimeout(() => { box.value = site.model = ''; refresh(); }, 60); refresh(); });
+    box.addEventListener('input', () => { site.writes += 1; site.model = box.value; if (clip()) box.value = site.model; if (cfg.rollback) setTimeout(() => { box.value = site.model = ''; refresh(); }, 60); refresh(); });
     draw = () => { box.value = site.model; };
   } else {
     draw = () => { box.innerHTML = site.model ? lines(site.model) : '<p><br></p>'; };
-    const take = (text) => { site.writes += 1; site.model += text; draw(); refresh(); if (cfg.rollback) setTimeout(() => { site.model = ''; draw(); refresh(); }, 60); };
+    const take = (text) => { site.writes += 1; site.model += text; clip(); draw(); refresh(); if (cfg.rollback) setTimeout(() => { site.model = ''; draw(); refresh(); }, 60); };
     if (cfg.editor === 'plain') {
-      box.addEventListener('input', () => { site.writes += 1; site.model = box.innerText.trim(); if (cfg.rollback) setTimeout(() => { site.model = ''; draw(); refresh(); }, 60); refresh(); });
+      box.addEventListener('input', () => { site.writes += 1; site.model = box.innerText.trim(); if (clip()) draw(); if (cfg.rollback) setTimeout(() => { site.model = ''; draw(); refresh(); }, 60); refresh(); });
     } else {
       // A controlled editor: the page's own model is the truth. 'pm' takes over
       // edits that arrive as input events once the command has finished;

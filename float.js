@@ -30,6 +30,16 @@
       checkSel: 'Check selection', progress: 'See progress', view: 'See the reply', low: 'Quota is low', thisOne: 'Cross-check this answer',
       whyBlank: 'Waiting for the first answer', whyBusy: 'Waiting for the answer to finish', whyUnclear: 'The last answer can’t be read here. Pick or paste it in the side panel.',
       chip: 'Shortcut', chip0: 'Smart', chip1: 'Shield only', chip2: 'Always shown', unknown: 'unknown',
+      entry: 'Ask another AI', forChat: 'For this chat', forAnswer: 'For this answer', forNew: 'New chat', forSel: 'For the selection', pinned: 'Pinned', playbooks: 'Playbooks', insights: 'Insights', back: 'Back',
+      p_ask: 'Ask multiple AIs', p_research: 'Research', p_brainstorm: 'Brainstorm', p_fact: 'Check facts', p_logic: 'Check the conclusion', p_bug: 'Bug check', p_vs: 'Challenge', p_second: 'Second opinion', p_cont: 'Continue elsewhere', p_code: 'Code review', p_mine: 'My contribution', p_audit: 'Usage audit',
+      w_panel: 'Opens in the side panel', w_pair: 'The question and this answer → {name}', w_sel: 'The selected passage → {name}', w_all: 'Entire conversation → {name}', w_low: 'This AI is at {n}% · carry on in {name}', w_none: 'No other AI available',
+      openIn: 'Open in', pick: 'Tap another AI to change it. Nothing opens until you press the button.', sugg: 'suggested', open: 'Open {name}', more: 'More options in the side panel',
+      sendPair: 'Sends the question and this answer.', sendSel: 'Sends the passage you selected.', sendAll: 'Sends the entire conversation: messages 1 to {n}, the AI’s answers included.', sendThis: 'Sends the conversation from message 1 through this answer. Later messages stay here.',
+      partial: 'Earlier messages may not be loaded on this page. Only what is loaded is sent.', openPartial: 'Send what is loaded · open {name}',
+      prefill: 'Prefill only. {name} may read the draft once it is filled in. You press send.', working: 'Opening…',
+      toPanel: 'This one needs a choice the badge has no room for. Tap “More options in the side panel”.', failed: 'Could not do that from here. Open the side panel to see why.',
+      bring: 'Bring back to {name}', bringing: 'Bringing back…', brought: 'Filled into {name} as a draft. You send it.', copyReply: 'Copy the reply',  copied: 'Copied.',
+      b_composer_not_empty: 'The original chat has an unsent draft. It was left as it is.', b_composer_has_attachment: 'The original chat has a file waiting in its box. It was left as it is.', b_source: 'The original chat was closed, moved on or changed, so nothing was written.', b_streaming: 'Still answering. Try again when it has finished.', b_other: 'Not brought back automatically. The side panel says why.',
     },
     fr: {
       analytics: 'Analyses', quota: 'Quota disponible', basis: 'Limite la plus basse', check: 'Contre-expertise', ask: 'Dispatch', noAnalytics: 'Ouvrez les analyses depuis le panneau.', drag: 'Glisser pour déplacer',
@@ -45,6 +55,16 @@
       checkSel: 'Vérifier la sélection', progress: 'Voir l’avancement', view: 'Voir la réponse', low: 'Quota faible', thisOne: 'Contre-expertiser cette réponse',
       whyBlank: 'En attente de la première réponse', whyBusy: 'En attente de la fin de la réponse', whyUnclear: 'La dernière réponse est illisible ici. Choisis-la ou colle-la dans le panneau.',
       chip: 'Raccourci', chip0: 'Intelligent', chip1: 'Bouclier seul', chip2: 'Toujours affiché', unknown: 'inconnu',
+      entry: 'Demander à une autre IA', forChat: 'Pour cette discussion', forAnswer: 'Pour cette réponse', forNew: 'Nouvelle discussion', forSel: 'Pour la sélection', pinned: 'Épinglés', playbooks: 'Playbooks', insights: 'Insights', back: 'Retour',
+      p_ask: 'Demander à plusieurs IA', p_research: 'Recherche', p_brainstorm: 'Brainstorm', p_fact: 'Vérifier les faits', p_logic: 'Vérifier la conclusion', p_bug: 'Chercher les bugs', p_vs: 'Contredire', p_second: 'Second avis', p_cont: 'Continuer ailleurs', p_code: 'Revue de code', p_mine: 'Ma contribution', p_audit: 'Bilan d’usage',
+      w_panel: 'S’ouvre dans le panneau', w_pair: 'La question et cette réponse → {name}', w_sel: 'Le passage sélectionné → {name}', w_all: 'Conversation entière → {name}', w_low: 'Cette IA est à {n} % · poursuivre dans {name}', w_none: 'Aucune autre IA disponible',
+      openIn: 'Ouvrir dans', pick: 'Touchez une autre IA pour changer. Rien ne s’ouvre avant le bouton.', sugg: 'suggéré', open: 'Ouvrir {name}', more: 'Plus d’options dans le panneau',
+      sendPair: 'Envoie la question et cette réponse.', sendSel: 'Envoie le passage sélectionné.', sendAll: 'Envoie toute la conversation : messages 1 à {n}, réponses de l’IA comprises.', sendThis: 'Envoie la conversation du message 1 jusqu’à cette réponse. La suite reste ici.',
+      partial: 'Des messages plus anciens ne sont peut-être pas chargés. Seul ce qui est chargé est envoyé.', openPartial: 'Envoyer ce qui est chargé · ouvrir {name}',
+      prefill: 'Préremplissage seulement. {name} peut lire le brouillon une fois rempli. Vous envoyez.', working: 'Ouverture…',
+      toPanel: 'Un choix est nécessaire, et le badge n’a pas la place. Touchez « Plus d’options dans le panneau ».', failed: 'Impossible d’ici. Ouvrez le panneau pour voir pourquoi.',
+      bring: 'Rapporter dans {name}', bringing: 'Retour en cours…', brought: 'Rempli dans {name} comme brouillon. Vous l’envoyez.', copyReply: 'Copier la réponse', copied: 'Copié.',
+      b_composer_not_empty: 'La discussion d’origine contient un brouillon non envoyé. Il n’a pas été touché.', b_composer_has_attachment: 'La discussion d’origine a un fichier en attente. Rien n’a été touché.', b_source: 'La discussion d’origine a été fermée, déplacée ou modifiée : rien n’a été écrit.', b_streaming: 'Réponse en cours. Réessayez quand elle sera terminée.', b_other: 'Non rapporté automatiquement. Le panneau indique pourquoi.',
     },
     zh: {
       analytics: '用量分析', quota: '可用额度', basis: '取各时段最低剩余比例', check: '交叉检查', ask: '指派', noAnalytics: '未能打开用量分析，请从侧栏重试。', drag: '拖动可调整位置',
@@ -60,6 +80,16 @@
       checkSel: '检查选段', progress: '查看进度', view: '查看意见', low: '额度偏低', thisOne: 'Cross-check 这条回答',
       whyBlank: '等待第一条回答', whyBusy: '等待回答完成', whyUnclear: '这里读不出最后一条回答，可在侧栏里手动选择或粘贴。',
       chip: '快捷按钮', chip0: '智能显示', chip1: '仅点盾牌', chip2: '始终显示', unknown: '未知',
+      entry: '交给其他 AI', forChat: '针对这段对话', forAnswer: '针对这条回答', forNew: '新对话', forSel: '针对选中的内容', pinned: '已固定', playbooks: '任务库', insights: '洞察', back: '返回',
+      p_ask: '同时问多个 AI', p_research: '研究', p_brainstorm: '头脑风暴', p_fact: '核查事实', p_logic: '结论检查', p_bug: 'Bug 检查', p_vs: '反方挑战', p_second: '独立意见', p_cont: '换个 AI 继续', p_code: '代码评审', p_mine: '我的贡献', p_audit: '使用复盘',
+      w_panel: '在侧栏里打开', w_pair: '原问题和这条回答 → {name}', w_sel: '选中的内容 → {name}', w_all: '完整对话 → {name}', w_low: '当前 AI 只剩 {n}% · 换到 {name} 继续', w_none: '没有其他可用的 AI',
+      openIn: '发给', pick: '点其他 AI 即可改选。按下按钮之前不会打开任何页面。', sugg: '推荐', open: '打开 {name}', more: '在侧栏里查看更多选项',
+      sendPair: '发送原问题和这条回答。', sendSel: '发送你选中的那段内容。', sendAll: '发送完整对话：第 1 至 {n} 条，包含原 AI 的回答。', sendThis: '发送从第 1 条到这条回答为止的对话。之后的消息留在这里。',
+      partial: '这个页面上更早的消息可能没有加载。只会发送已加载的部分。', openPartial: '发送已加载的部分 · 打开 {name}',
+      prefill: '只预填。填入后 {name} 可能读到这段草稿，由你点发送。', working: '正在打开…',
+      toPanel: '这一步需要你先做个选择，浮标里放不下。请点“在侧栏里查看更多选项”。', failed: '在这里没能完成。请打开侧栏查看原因。',
+      bring: '带回 {name}', bringing: '正在带回…', brought: '已填入 {name} 的输入框，尚未发送，由你点发送。', copyReply: '复制这条回复', copied: '已复制。',
+      b_composer_not_empty: '原对话的输入框里有未发送的草稿，没有改动它。', b_composer_has_attachment: '原对话的输入框里有待发送的文件，没有改动它。', b_source: '原对话已关闭、已跳转或内容已变化，所以没有写入。', b_streaming: '还在生成回答，完成后再试。', b_other: '没有自动带回，侧栏里有原因说明。',
     },
   };
 
@@ -188,7 +218,25 @@
     return fresh && kind !== 'working' ? 'yes' : 'peek';
   }
 
-  const api = { siteQuotaId, quotaRows, quotaMenuEmpty, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText, quickFor, chipShown };
+  // Two or three things worth offering, from what kind of page this is, and
+  // why. Structure only: how many messages, whether text is selected, which
+  // kind of AI, how much quota is left. The words on the page are not used.
+  //   c: { state, count, selection, code, low, anchored }
+  function suggestFor(c) {
+    const state = (c && c.state) || 'none';
+    if (c && c.anchored) return ['fact', 'vs', 'second', 'cont'];
+    if (state !== 'ready' && state !== 'busy') return ['ask', 'research', 'brainstorm'];
+    const out = [];
+    const add = (id) => { if (!out.includes(id)) out.push(id); };
+    if (c.low) add('cont');
+    if (c.selection) add('fact');
+    if (c.code) add('code');
+    (c.count >= 20 ? ['second', 'vs', 'fact'] : ['fact', 'vs', 'second']).forEach(add);
+    return out.slice(0, 3);
+  }
+  const PLAY_KIND = { ask: 'panel', research: 'panel', brainstorm: 'panel', mine: 'panel', audit: 'panel', fact: 'mode', logic: 'mode', bug: 'mode', vs: 'mode', second: 'task', cont: 'task', code: 'task' };
+
+  const api = { siteQuotaId, quotaRows, quotaMenuEmpty, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText, quickFor, chipShown, suggestFor };
   try { globalThis.TPFloat = api; } catch (e) {}
 
   // ---- page side -----------------------------------------------------------
@@ -271,6 +319,34 @@
     .entry.dark{background:#173731;border-color:#23453f;color:#d6f5ea}
     @media print{.entry{display:none!important}}
     .msg{font-size:12px;color:var(--low)}
+    .sug{display:flex;flex-direction:column;gap:6px}
+    .srow{display:flex;flex-direction:column;gap:2px;text-align:left;width:100%;min-height:46px;padding:8px 11px;border-radius:11px;background:var(--button);color:var(--ink)}
+    .srow b{font-size:13px;font-weight:650}
+    .srow span{font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+    .srow:hover{filter:brightness(.94)}
+    .srow.first{background:var(--accent);color:var(--strong)}
+    .srow.first span{color:var(--strong);opacity:.82}
+    .srow.warn.first{background:#f2c56b;color:#3a2a05}
+    .srow.warn.first span{color:#3a2a05}
+    .pins{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+    .pins small{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+    .pins button{font-size:11.5px;border:1px solid var(--line);border-radius:8px;padding:5px 8px;color:var(--accent);max-width:100%;overflow-wrap:anywhere}
+    .tg{display:flex;flex-wrap:wrap;gap:6px}
+    .tg button{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:4px 9px;border:1px solid var(--line);border-radius:9px;font-size:12.5px;font-weight:550}
+    .tg button em{font-style:normal;color:var(--muted);font-size:11px}
+    .tg button i{font-style:normal;font-size:10px;color:var(--accent)}
+    .tg button.on{border-color:var(--accent);background:var(--button);color:var(--accent)}
+    .lab{font-size:12px;font-weight:650}
+    .fine{font-size:11.5px;color:var(--muted);line-height:1.45}
+    .fine.warn{color:var(--low)}
+    .gobtn{width:100%;min-height:42px;border-radius:11px;background:var(--accent);color:var(--strong);font-weight:700;font-size:13px;padding:9px 12px;text-align:center}
+    .gobtn:disabled{opacity:.55;cursor:default}
+    .bk{width:25px;height:25px;border-radius:50%;background:var(--button);color:var(--muted);font-size:16px;line-height:1}
+    .entry.back{background:#0c6b54;border-color:#0c6b54;color:#fff;padding:9px 13px;font-size:13.5px;font-weight:650;border-radius:11px}
+    .entry.back:hover{background:#084939}
+    .entry.note{background:#fff;border-color:#d7dde3;color:#2a3440;white-space:normal;max-width:300px;line-height:1.4;font-weight:500;cursor:default}
+    .entry.note.bad{border-color:#e7b85a}
+    .entry.note button{color:#0c6b54;text-decoration:underline;font-weight:650;margin-left:6px}
     .big{font-size:15px;font-weight:600}
     .btns{display:flex;gap:8px}
     .go{flex:1;height:38px;border:none;border-radius:10px;background:#C2410C;color:#fff;font:inherit;font-weight:700;cursor:pointer}
@@ -281,6 +357,10 @@
     lang: 'en', agents: {}, enabled: {}, pos: null, nudge: null,
     menu: false, panelMsg: '', hidden: false, built: false, shortcut: '',
     chipStyle: 0, quick: { kind: 'none' }, look: null, selection: null, fresh: false, lowSeen: false, entryEl: null,
+    // The confirm step inside the menu: which playbook, for which answer, to
+    // which AI. `target` is the user's pick once they tap one; until then the
+    // suggestion is shown, and a new quota reading never replaces a pick.
+    view: 'menu', confirm: null, anchor: null, info: null, pins: [], custom: [], busy: '', note: '', reply: null, backMsg: '', backBad: false,
   };
   const isMac = /Mac|iPhone|iPad/.test((navigator && (navigator.platform || navigator.userAgent)) || '');
   const t = (k, v) => fmt((STR[state.lang] || STR.en)[k] || STR.en[k] || k, v);
@@ -293,7 +373,7 @@
     try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
   }
 
-  let host, root, wrap, entry;
+  let host, root, wrap, entry, back;
 
   function log(event, extra) {
     try { chrome.runtime.sendMessage(Object.assign({ type: 'featureLog', event }, extra || {}), () => void chrome.runtime.lastError); } catch (e) {}
@@ -348,8 +428,12 @@
     entry = h('button', { class: 'entry', 'data-a': 'entry', hidden: true });
     root.appendChild(entry);
     entry.addEventListener('click', onClick);
+    // Under a reply that came back for a task: one button to take it home.
+    back = h('div', { class: 'entry', hidden: true });
+    root.appendChild(back);
+    back.addEventListener('click', onClick);
     // Pressing our own buttons must not drop a text selection on the page.
-    const keepSelection = (e) => { if (e.target && e.target.closest && e.target.closest('.chip, .entry')) e.preventDefault(); };
+    const keepSelection = (e) => { if (e.target && e.target.closest && e.target.closest('.chip, .entry, .srow, .pins, .tg, .gobtn')) e.preventDefault(); };
     wrap.addEventListener('mousedown', keepSelection);
     entry.addEventListener('mousedown', keepSelection);
     wrap.addEventListener('click', onClick);
@@ -419,23 +503,62 @@
     ]);
     const kids = [badge];
     // The shortcut: one tap to the next step, without opening the menu.
-    const low = q.kind === 'ready' && sitePct != null && sitePct <= 10 && !state.lowSeen;
+    const low = q.kind === 'ready' && sitePct != null && sitePct < 15 && !state.lowSeen;
+    const task = pageApi() && pageApi().task();
+    const bring = q.kind === 'done' && task && task.role === 'target';
+    const top = low ? 'cont' : suggestFor(pageContext())[0];
+    const chipText = bring ? t('bring', { name: nameOf(task.sourceId) }) : q.kind === 'ready' || q.kind === 'selection' ? playName(top) : t(q.label || 'check');
     const shown = state.menu || pending ? 'no' : chipShown(state.chipStyle, q.kind, state.fresh);
     if (shown !== 'no') {
       const side = cardPlacement(p, window.innerWidth, window.innerHeight).alignRight ? 'right' : 'left';
-      kids.push(h('button', { class: 'chip' + (shown === 'peek' ? ' peek' : '') + (q.kind === 'done' ? ' new' : '') + (low ? ' low' : ''), 'data-a': low ? 'toggle' : 'quick',
-        style: `${side}:${SIZE + 7}px`, title: low ? t('low') : (t(q.label) + (q.kind === 'ready' ? keyHint() : '')) }, [
-        glyph(q.kind === 'working' || low ? 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2' : 'm4 6 3 3 5-5 M4 15l3 3 5-5 M14 8h6 M14 17h6'),
-        low ? t('low') : t(q.label),
+      // One tap to the next step: bring a reply back, or open the confirm step for the first suggestion.
+      kids.push(h('button', { class: 'chip' + (shown === 'peek' ? ' peek' : '') + (q.kind === 'done' ? ' new' : '') + (low ? ' low' : ''), 'data-a': bring ? 'bring' : 'quick', 'data-id': top,
+        style: `${side}:${SIZE + 7}px`, title: low ? t('low') : chipText }, [
+        glyph(bring ? 'M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3' : q.kind === 'working' || low ? 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2' : 'm4 6 3 3 5-5 M4 15l3 3 5-5 M14 8h6 M14 17h6'),
+        state.busy === 'bring' && bring ? t('bringing') : chipText,
       ]));
     }
-    if (state.menu) kids.push(menuCard(p));
+    if (state.menu) kids.push(state.view === 'confirm' && state.confirm ? confirmCard(p) : menuCard(p));
     else if (pending) kids.push(nudgeCard(p));
     wrap.replaceChildren(...kids);
     if (focused) {
       const next = wrap.querySelector('[data-a="' + focused + '"]') || badge;
       next.focus({ preventScroll: true });
     }
+  }
+
+  // ---- what the menu offers ----------------------------------------------------
+
+  const nameOf = (id) => { const x = dispatchById(id); return x ? x.name : ''; };
+  const playName = (id) => { const c = state.custom.find((x) => x.id === id); return c ? c.name : t('p_' + id); };
+  const playKind = (id) => PLAY_KIND[id] || 'panel';
+
+  // The AIs this could go to and the one suggested, from the quota readings the
+  // badge already has. Asked again on every draw; the user's own pick is kept
+  // apart from it and never replaced by it.
+  function recFor(id) {
+    const src = state.look && state.look.id;
+    if (!src || typeof rtRecommend !== 'function') return null;
+    try { return rtRecommend(src, id === 'code' ? 'code' : null, (x) => leftoverOf(x, state.agents)); } catch (e) { return null; }
+  }
+
+  function pageContext() {
+    const look = state.look || {};
+    const siteId = siteQuotaId(location.hostname, location.pathname);
+    const pct = siteId && state.enabled[siteId] !== false ? pctOf(state.agents[siteId]) : null;
+    const src = look.id ? dispatchById(look.id) : null;
+    return { state: look.state || 'none', count: state.info ? state.info.count : 0, selection: !!state.selection, code: !!src && agentKind(src) === 'code',
+      low: pct != null && pct < 15, lowPct: pct, anchored: !!(state.anchor && state.anchor.isConnected) };
+  }
+
+  function whyOf(id, c) {
+    if (playKind(id) === 'panel') return t('w_panel');
+    const rec = recFor(id);
+    const name = rec && rec.pick ? nameOf(rec.pick) : '';
+    if (!name) return t('w_none');
+    if (id === 'cont' && c.low) return t('w_low', { n: c.lowPct, name });
+    if (playKind(id) === 'task') return t('w_all', { name });
+    return t(c.selection && id === 'fact' ? 'w_sel' : 'w_pair', { name });
   }
 
   function menuCard(p) {
@@ -447,29 +570,67 @@
         h('span', { class: 'v', title: r.best ? t('most') : null, text: r.pct + '%' }),
       ])))
       : h('div', { class: 'muted', text: t(quotaMenuEmpty(state.agents, state.enabled) || 'none') });
+    const c = pageContext();
+    const task = pageApi() && pageApi().task();
+    const talk = c.state === 'ready' || c.state === 'busy';
+    const head = c.anchored ? 'forAnswer' : c.selection ? 'forSel' : talk ? 'forChat' : 'forNew';
+    const sugs = [];
+    if (task && task.role === 'target' && state.reply) sugs.push(h('button', { class: 'srow first', 'data-a': 'bring' }, [h('b', { text: t('bring', { name: nameOf(task.sourceId) }) }), h('span', { text: t('prefill', { name: nameOf(task.sourceId) }) })]));
+    else if (task) sugs.push(h('button', { class: 'srow first', 'data-a': 'progress' }, [h('b', { text: t(task.role === 'source' && task.phase === 'deciding' ? 'view' : 'progress') }), h('span', { text: t('w_panel') })]));
+    suggestFor(c).forEach((id) => {
+      // A check needs a finished answer; a whole-conversation task can leave the unfinished one out.
+      const wait = c.state === 'busy' && playKind(id) === 'mode' && !c.anchored;
+      sugs.push(h('button', { class: 'srow' + (sugs.length ? '' : ' first') + (id === 'cont' && c.low ? ' warn' : ''), 'data-a': 'sug', 'data-id': id, disabled: wait }, [
+        h('b', { text: playName(id) }), h('span', { text: wait ? t('whyBusy') : whyOf(id, c) })]));
+    });
+    const pins = state.pins.filter((id) => PLAY_KIND[id] || state.custom.some((x) => x.id === id));
     return h('div', { class: 'card', role: 'dialog', 'aria-label': t('title'), style: cardStyle(p) }, [
       h('div', { class: 'hd' }, [h('b', {}, [shield(), t('title')]), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
       h('div', { class: 'cap' }, [h('b', { text: t('quota') }), h('span', { text: t('basis') })]),
       list,
+      h('div', { class: 'cap' }, [h('b', { text: t(head) }), h('span', { text: talk && state.info ? String(state.info.count) : '' })]),
+      h('div', { class: 'sug' }, sugs),
+      pins.length ? h('div', { class: 'pins' }, [h('small', { text: t('pinned') })].concat(pins.map((id) => h('button', { 'data-a': 'sug', 'data-id': id, text: playName(id) })))) : null,
       h('div', { class: 'actions' }, [
-        h('button', { class: 'act primary', 'data-a': 'analytics' }, [
-          glyph('M4 19V12 M11 19V5 M18 19V9'), h('span', { text: t('analytics') }), glyph('M6 18 18 6 M6 6h12v12'),
-        ]),
-        h('button', { class: 'act', 'data-a': 'quick', title: t('cc') + keyHint(), disabled: state.quick.kind === 'blank' || state.quick.kind === 'busy' }, [
-          glyph('M4 8h15l-4-4 M20 16H5l4 4'), t(state.quick.label || 'check'),
-        ]),
-        h('button', { class: 'act', 'data-a': 'dispatch', title: t('dp') }, [
-          glyph('M21 3 3 11l8 2 2 8 8-18 M11 13 21 3'), t('ask'),
-        ]),
+        h('button', { class: 'act', 'data-a': 'playbooks' }, [glyph('M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01'), t('playbooks')]),
+        h('button', { class: 'act', 'data-a': 'analytics' }, [glyph('M4 19V12 M11 19V5 M18 19V9'), t('analytics')]),
       ]),
-      state.quick.why ? h('div', { class: 'why', 'data-why': state.quick.kind, text: t(state.quick.why) }) : null,
+      state.note ? h('div', { class: 'why', role: 'status', text: state.note }) : null,
       state.panelMsg ? h('div', { class: 'msg', role: 'status', text: state.panelMsg }) : null,
       h('label', { class: 'set' }, [h('span', { text: t('chip') }), h('select', { 'data-a': 'chipstyle', 'aria-label': t('chip') },
         [0, 1, 2].map((i) => h('option', { value: i, selected: i === state.chipStyle, text: t('chip' + i) })))]),
       h('div', { class: 'ft' }, [
+        h('button', { class: 'ln', 'data-a': 'insights', text: t('insights') }),
         h('button', { class: 'ln', 'data-a': 'panel', text: t('panel') }),
         h('button', { class: 'ln', 'data-a': 'hide', title: t('hideTip'), text: t('hide') }),
       ]),
+    ]);
+  }
+
+  // The confirm step, in place: who gets it, what goes, one button that names
+  // the choice. Tapping an AI only changes the choice; nothing is opened or
+  // written until the button is pressed.
+  function confirmCard(p) {
+    const cf = state.confirm;
+    const rec = recFor(cf.id);
+    const all = rec ? rec.candidates : [];
+    const to = cf.target && all.some((x) => x.id === cf.target) ? cf.target : (rec && rec.pick) || '';
+    const task = playKind(cf.id) === 'task';
+    const anchored = !!(state.anchor && state.anchor.isConnected);
+    const partial = task && !!state.info && state.info.start !== 'reached';
+    const sends = task ? (anchored ? t('sendThis') : t('sendAll', { n: state.info ? state.info.count : '' })) : t(state.selection ? 'sendSel' : 'sendPair');
+    return h('div', { class: 'card', role: 'dialog', 'aria-label': playName(cf.id), style: cardStyle(p) }, [
+      h('div', { class: 'hd' }, [h('button', { class: 'bk', 'data-a': 'menuback', 'aria-label': t('back'), text: '\u2039' }), h('b', { text: playName(cf.id) }), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
+      h('div', { class: 'lab', text: t('openIn') }),
+      all.length ? h('div', { class: 'tg', role: 'group', 'aria-label': t('openIn') }, all.map((x) => h('button', { class: x.id === to ? 'on' : '', 'data-a': 'tgt', 'data-id': x.id, 'aria-pressed': x.id === to ? 'true' : 'false' }, [
+        x.name, h('em', { text: x.left == null ? '\u2014' : x.left + '%' }), rec && x.id === rec.pick ? h('i', { text: t('sugg') }) : null]))) : h('div', { class: 'fine warn', text: t('w_none') }),
+      all.length > 1 ? h('div', { class: 'fine', text: t('pick') }) : null,
+      h('div', { class: 'fine', 'data-sends': cf.id, text: sends }),
+      partial ? h('div', { class: 'fine warn', text: t('partial') }) : null,
+      state.note ? h('div', { class: 'msg', role: 'status', text: state.note }) : null,
+      h('button', { class: 'gobtn', 'data-a': 'go', 'data-to': to, disabled: !to || !!state.busy }, [state.busy === 'go' ? t('working') : t(partial ? 'openPartial' : 'open', { name: nameOf(to) })]),
+      h('button', { class: 'ln', 'data-a': 'more', text: t('more') }),
+      to ? h('div', { class: 'fine', text: t('prefill', { name: nameOf(to) }) }) : null,
     ]);
   }
 
@@ -522,10 +683,10 @@
     window.addEventListener('pointercancel', up, true);
   }
 
-  function openPanel(intent) {
+  function openPanel(intent, detail) {
     log('float_action', { action: intent || 'panel' });
     try {
-      chrome.runtime.sendMessage({ type: 'floatOpenPanel', intent: intent || null }, (res) => {
+      chrome.runtime.sendMessage({ type: 'floatOpenPanel', intent: intent || null, detail: detail || null }, (res) => {
         const failed = chrome.runtime.lastError || !res || !res.ok;
         if (failed) {
           state.panelMsg = t('noPanel');
@@ -533,6 +694,7 @@
         } else {
           state.panelMsg = '';
           state.menu = false;
+          state.view = 'menu'; state.confirm = null; state.anchor = null; state.note = '';
         }
         render();
       });
@@ -555,18 +717,39 @@
       render();
       return;
     }
-    if (a === 'close') { state.menu = false; render(); return; }
-    if (a === 'quick' || a === 'entry') {
-      // Say which answer, and which part of it, before the panel reads the page.
-      const api = pageApi();
-      const sel = a === 'entry' ? (state.entryEl && api ? api.selectionIn([state.entryEl]) : null) : state.selection;
-      const el = a === 'entry' ? state.entryEl : (sel ? sel.el : null);
-      if (api) api.pick(el && el.isConnected ? el : null, sel ? sel.text : '');
-      state.fresh = false;
-      log('float_action', { action: a === 'entry' ? 'answer_entry' : 'quick_' + state.quick.kind });
-      openPanel('crosscheck');
+    if (a === 'close') { closeMenu(); render(); return; }
+    if (a === 'menuback') { state.view = 'menu'; state.confirm = null; state.note = ''; render(); return; }
+    // What starts or writes something takes a real tap, not a scripted one.
+    if (['go', 'bring', 'tgt', 'sug', 'quick', 'entry', 'more', 'copyreply'].includes(a) && !e.isTrusted) return;
+    if (a === 'entry') {
+      // Under one answer: the menu opens for that answer, and what is chosen there stops at it.
+      state.anchor = state.entryEl && state.entryEl.isConnected ? state.entryEl : null;
+      state.menu = true; state.view = 'menu'; state.confirm = null; state.note = ''; state.fresh = false;
+      log('float_action', { action: 'answer_entry' });
+      render();
       return;
     }
+    if (a === 'quick') {
+      const task = pageApi() && pageApi().task();
+      state.fresh = false;
+      log('float_action', { action: 'quick_' + state.quick.kind });
+      if (task) { openPanel('crosscheck'); return; }
+      state.anchor = null;
+      startPlay(el.getAttribute('data-id') || 'fact');
+      return;
+    }
+    if (a === 'sug') { startPlay(el.getAttribute('data-id')); return; }
+    if (a === 'tgt') { if (state.confirm && !state.busy) { state.confirm.target = el.getAttribute('data-id'); state.note = ''; render(); } return; }
+    if (a === 'more') { if (state.confirm) { tellPick(); openPanel('crosscheck', state.confirm.id); } return; }
+    if (a === 'go') { goQuick(el.getAttribute('data-to')); return; }
+    if (a === 'bring') { bringBack(); return; }
+    if (a === 'copyreply') {
+      const text = state.reply && state.reply.text;
+      if (text) { try { navigator.clipboard.writeText(text).then(() => { state.backMsg = t('copied'); state.backBad = false; placeBack(); }, () => {}); } catch (err) {} }
+      return;
+    }
+    if (a === 'progress') { openPanel('crosscheck'); return; }
+    if (a === 'playbooks' || a === 'insights') { openPanel(a); return; }
     if (a === 'dispatch' || a === 'panel') { openPanel(a === 'panel' ? null : a); return; }
     if (a === 'analytics') {
       log('float_action', { action: 'analytics' });
@@ -600,6 +783,68 @@
     }
   }
 
+  function closeMenu() { state.menu = false; state.view = 'menu'; state.confirm = null; state.anchor = null; state.note = ''; state.panelMsg = ''; }
+
+  // Say which answer, and which part of it, before the worker reads the page.
+  function tellPick() {
+    const api = pageApi();
+    if (!api) return;
+    const el = state.anchor && state.anchor.isConnected ? state.anchor : null;
+    const sel = el ? api.selectionIn([el]) : state.selection;
+    api.pick(el || (sel ? sel.el : null), sel ? sel.text : '');
+  }
+
+  // A playbook was chosen: a new question opens in the side panel; a check or
+  // a whole-conversation task shows its confirm step here.
+  function startPlay(id) {
+    if (!id) return;
+    log('float_action', { action: 'play_' + (PLAY_KIND[id] ? id : 'custom') });
+    if (playKind(id) === 'panel') { openPanel(id === 'audit' ? 'insights' : 'ask', id); return; }
+    state.menu = true; state.view = 'confirm'; state.confirm = { id, target: '' }; state.note = '';
+    render();
+  }
+
+  function goQuick(to) {
+    const cf = state.confirm;
+    if (!cf || !to || state.busy) return;
+    const task = playKind(cf.id) === 'task';
+    tellPick();
+    state.busy = 'go'; state.note = '';
+    render();
+    const msg = { type: 'rtQuick', targetId: to, lang: state.lang, ack: task && !!state.info && state.info.start !== 'reached' };
+    if (task) msg.task = cf.id; else msg.mode = cf.id;
+    try {
+      chrome.runtime.sendMessage(msg, (res) => {
+        state.busy = '';
+        if (!chrome.runtime.lastError && res && res.ok) closeMenu();
+        else state.note = res && res.panel ? t('toPanel') : res && res.reason === 'streaming' ? t('whyBusy') : t('failed');
+        render();
+      });
+    } catch (err) { state.busy = ''; state.note = t('failed'); render(); }
+  }
+
+  // One tap: the worker reads this reply and puts it in the original chat as
+  // a draft. If that chat cannot take it, nothing is written and the reply can be copied.
+  function bringBack() {
+    if (state.busy) return;
+    state.busy = 'bring'; state.backMsg = ''; state.menu = false;
+    render(); placeBack();
+    const why = (r) => (['composer_not_empty', 'composer_has_attachment'].includes(r) ? 'b_' + r
+      : ['source_closed', 'source_moved', 'source_changed', 'source_reloaded', 'account_changed'].includes(r) ? 'b_source'
+        : ['streaming', 'completion_unverified'].includes(r) ? 'b_streaming' : 'b_other');
+    try {
+      chrome.runtime.sendMessage({ type: 'rtBringBack', lang: state.lang }, (res) => {
+        state.busy = '';
+        const ok = !chrome.runtime.lastError && res && res.ok;
+        state.backMsg = ok ? t('brought', { name: nameOf(res.sourceId) }) : t(why(res && res.reason));
+        state.backBad = !ok;
+        log('float_action', { action: 'bring_back', ok: !!ok, reason: ok ? '' : String((res && res.reason) || '') });
+        render(); placeBack();
+        if (ok) setTimeout(() => { state.backMsg = ''; placeBack(); }, 8000);
+      });
+    } catch (err) { state.busy = ''; state.backMsg = t('b_other'); state.backBad = true; render(); placeBack(); }
+  }
+
   function onChange(e) {
     const el = e.target && e.target.closest ? e.target.closest('[data-a="chipstyle"]') : null;
     if (!el) return;
@@ -628,10 +873,14 @@
         const done = look.state === 'busy' ? look.answers.slice(0, -1) : look.answers;
         selection = task ? null : api.selectionIn(done);
         ready = api.replyReady();
+        state.info = look.state === 'ready' || look.state === 'busy' ? api.threadInfo() : null;
+        state.reply = ready && task && task.role === 'target' ? api.replyNode() : null;
       } catch (e) { look = null; }
     }
+    if (state.anchor && !state.anchor.isConnected) state.anchor = null;
     const quick = quickFor(look, selection, task, ready);
-    const sig = quick.kind + '|' + (selection ? selection.text.length + ':' + selection.text.slice(0, 24) : '') + '|' + (look && look.last ? look.answers.length : 0);
+    const sig = quick.kind + '|' + (selection ? selection.text.length + ':' + selection.text.slice(0, 24) : '') + '|' + (look && look.last ? look.answers.length : 0)
+      + '|' + (state.info ? state.info.count + state.info.start : '') + '|' + (task ? task.runId + task.phase : '');
     state.look = look;
     state.selection = selection;
     const changed = sig !== state.sig;
@@ -644,9 +893,41 @@
         clearTimeout(freshTimer);
         freshTimer = setTimeout(() => { state.fresh = false; if (quick.kind === 'ready') state.lowSeen = true; render(); }, 4800);
       }
-      render();
+      if (!state.busy) render();
     }
     placeEntry();
+    placeBack();
+  }
+
+  // The bring-back button sits under the reply it belongs to. After a try it
+  // says what happened there, with the reply to copy if the way back is closed.
+  function placeBack() {
+    if (!back) return;
+    const task = pageApi() && pageApi().task();
+    const mine = task && task.role === 'target' && state.reply;
+    if (!mine && !state.backMsg) { back.hidden = true; return; }
+    const rect = state.reply && state.reply.el && state.reply.el.isConnected ? state.reply.el.getBoundingClientRect() : null;
+    if (state.backMsg) {
+      back.className = 'entry note' + (state.backBad ? ' bad' : '');
+      back.replaceChildren(...[document.createTextNode(state.backMsg), state.backBad && state.reply ? h('button', { 'data-a': 'copyreply', text: t('copyReply') }) : null,
+        state.backBad && mine ? h('button', { 'data-a': 'bring', text: t('bring', { name: nameOf(task.sourceId) }) }) : null].filter(Boolean));
+      back.removeAttribute('data-a');
+      back.removeAttribute('role');
+      back.removeAttribute('tabindex');
+    } else {
+      // Under the reply while its end is on screen; when it is not, the chip by the
+      // badge carries the same action, so nothing floats over the text.
+      if (!rect || rect.bottom <= 40 || rect.bottom >= window.innerHeight - 34) { back.hidden = true; return; }
+      back.className = 'entry back';
+      back.setAttribute('data-a', 'bring');
+      back.setAttribute('role', 'button');
+      back.setAttribute('tabindex', '0');
+      back.replaceChildren(glyph('M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3'), document.createTextNode(state.busy === 'bring' ? t('bringing') : t('bring', { name: nameOf(task.sourceId) })));
+    }
+    back.hidden = false;
+    const top = rect ? Math.max(8, Math.min(window.innerHeight - 120, rect.bottom + 6)) : window.innerHeight - 170;
+    back.style.left = Math.max(8, rect ? Math.min(rect.left, window.innerWidth - 320) : 16) + 'px';
+    back.style.top = top + 'px';
   }
 
   // The small entry under an answer. It belongs to the answer the pointer is
@@ -656,7 +937,7 @@
     const look = state.look;
     const task = pageApi() && pageApi().task();
     let el = null;
-    if (look && !task && look.answers.length && state.chipStyle !== 1) {
+    if (look && !task && !state.menu && look.answers.length && state.chipStyle !== 1) {
       const done = look.state === 'busy' ? look.answers.slice(0, -1) : look.answers;
       el = hovered && done.includes(hovered) ? hovered : (look.state === 'ready' ? look.last : null);
     }
@@ -664,8 +945,8 @@
     const fits = rect && rect.width > 80 && rect.bottom > 40 && rect.bottom < window.innerHeight - 34;
     if (!fits) { entry.hidden = true; state.entryEl = null; return; }
     if (state.entryEl !== el || entry.hidden) {
-      entry.replaceChildren(glyph('m4 6 3 3 5-5 M4 15l3 3 5-5 M14 8h6 M14 17h6'), document.createTextNode(el === look.last ? t('check') : t('thisOne')));
-      entry.setAttribute('aria-label', t('thisOne'));
+      entry.replaceChildren(glyph('m4 6 3 3 5-5 M4 15l3 3 5-5 M14 8h6 M14 17h6'), document.createTextNode(t('entry')));
+      entry.setAttribute('aria-label', t('entry'));
       entry.classList.toggle('dark', !(state.theme === 'light' || (state.theme !== 'dark' && light.matches)));
     }
     state.entryEl = el;
@@ -680,7 +961,7 @@
   document.addEventListener('selectionchange', () => later(250));
   document.addEventListener('pointerup', () => later(120), true);
   document.addEventListener('keyup', () => later(300), true);
-  window.addEventListener('scroll', () => { if (state.built && !entry.hidden) placeEntry(); }, { capture: true, passive: true });
+  window.addEventListener('scroll', () => { if (state.built && !entry.hidden) placeEntry(); if (state.built && back && !back.hidden) placeBack(); }, { capture: true, passive: true });
   let moveAt = 0;
   document.addEventListener('pointermove', (e) => {
     const now = Date.now();
@@ -699,14 +980,12 @@
     if (!state.menu || !host) return;
     const path = e.composedPath ? e.composedPath() : [];
     if (path.indexOf(host) >= 0) return;
-    state.menu = false;
-    state.panelMsg = '';
+    closeMenu();
     render();
   }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !state.menu) return;
-    state.menu = false;
-    state.panelMsg = '';
+    closeMenu();
     render();
   }, true);
 
@@ -732,7 +1011,10 @@
 
   const quotaKeys = ['agents', 'analyticsCtl', 'latestAttempts'];
   const readings = {};
-  const KEYS = ['uiTheme', 'floatBadge', 'floatPos', 'floatChip', ...quotaKeys, 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
+  const KEYS = ['uiTheme', 'floatBadge', 'floatPos', 'floatChip', ...quotaKeys, 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut', 'askPins', 'askCustom'];
+  // Pinned playbooks and the names of the user's own prompts, as saved in the panel. Names only; the prompt text stays there.
+  const pinsOf = (raw) => (Array.isArray(raw) ? raw.filter((x) => typeof x === 'string').slice(-3) : []);
+  const customOf = (raw) => (Array.isArray(raw) ? raw.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string').map((x) => ({ id: x.id, name: x.name.slice(0, 40) })) : []);
   chrome.storage.local.get(KEYS, (res) => {
     res = res || {};
     state.theme = res.uiTheme;
@@ -745,6 +1027,8 @@
     state.lang = langOf(res.uiLang);
     state.nudge = res.moveNudge || null;
     state.shortcut = typeof res.crosscheckShortcut === 'string' ? res.crosscheckShortcut : '';
+    state.pins = pinsOf(res.askPins);
+    state.custom = customOf(res.askCustom);
     render();
     scan();
     maybeLogNudge();
@@ -767,6 +1051,8 @@
       if (changes.moveNudge) { state.nudge = changes.moveNudge.newValue || null; dirty = true; }
       if (changes.floatPos && !drag) { state.pos = changes.floatPos.newValue || null; dirty = true; }
       if (changes.crosscheckShortcut) { state.shortcut = changes.crosscheckShortcut.newValue || ''; dirty = true; }
+      if (changes.askPins) { state.pins = pinsOf(changes.askPins.newValue); dirty = true; }
+      if (changes.askCustom) { state.custom = customOf(changes.askCustom.newValue); dirty = true; }
       if (dirty) { render(); maybeLogNudge(); }
     });
   }

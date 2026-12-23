@@ -15,7 +15,7 @@ const RT_SCHEMA = 1;
 const RT_TTL_MS = 30 * 60 * 1000;
 const RT_PHASES = ['preview', 'filling', 'waiting', 'deciding', 'returning'];
 const RT_FIELDS = ['schemaVersion', 'workflowId', 'runId', 'revision', 'phase', 'expiresAt', 'source', 'target',
-  'frozenPair', 'outbound', 'review', 'provenance', 'operationId', 'reasonCode', 'options'];
+  'frozenPair', 'outbound', 'review', 'provenance', 'operationId', 'reasonCode', 'options', 'thread'];
 const RT_REF_FIELDS = ['endpointId', 'tabId', 'site', 'conversationId', 'docId', 'basis', 'salt', 'accountKey'];
 // A write is refused this close to the deadline: the answer still has to reach
 // the page, and the page checks the clock again before it types.
@@ -29,7 +29,12 @@ const RT_STEP_NAMES = ['readPair', 'fill', 'collectReply', 'restoreDraft'];
 function rtOptions(raw) {
   const id = (v) => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(v) ? v : null);
   const out = { mode: id(raw && raw.mode), scope: id(raw && raw.scope) };
-  return out.mode || out.scope ? out : null;
+  // A whole-conversation task also keeps which task it is, what it sends
+  // (conversation, brief or file note) and the message it stops at.
+  if (raw && id(raw.task)) out.task = raw.task;
+  if (raw && id(raw.ctx)) out.ctx = raw.ctx;
+  if (raw && Number.isInteger(raw.end) && raw.end > 0) out.end = raw.end;
+  return out.mode || out.scope || out.task ? out : null;
 }
 
 function rtRef(raw) {
@@ -45,7 +50,13 @@ function rtValidRun(run) {
   if (!text(run.runId) || !text(run.workflowId) || !RT_PHASES.includes(run.phase)) return false;
   if (!Number.isInteger(run.revision) || !Number.isFinite(run.expiresAt)) return false;
   if (!run.source || !text(run.source.endpointId)) return false;
-  if (!run.frozenPair || !text(run.frozenPair.question) || !text(run.frozenPair.answer)) return false;
+  // A task holds one exchange, or a conversation: at least one message with
+  // text, a mark for every message, and what was seen of its beginning.
+  const thread = run.thread;
+  const whole = !!thread && Array.isArray(thread.messages) && thread.messages.some((m) => m && text(m.text))
+    && Array.isArray(thread.marks) && thread.marks.length === thread.messages.length && !!thread.coverage;
+  if (thread != null && !whole) return false;
+  if (!run.frozenPair || (!whole && (!text(run.frozenPair.question) || !text(run.frozenPair.answer)))) return false;
   if (run.phase !== 'preview' && (!run.target || !text(run.target.endpointId) || !run.outbound || !text(run.outbound.text))) return false;
   if ((run.phase === 'deciding' || run.phase === 'returning') && (!run.review || !text(run.review.text))) return false;
   return true;
@@ -83,6 +94,7 @@ function createRoundtripRuntime(deps) {
   const { store, registry, port, workflow, limitFor, newId } = deps;
   const now = deps.now || (() => Date.now());
   const ttl = deps.ttlMs || RT_TTL_MS;
+  const threadTtl = deps.threadTtlMs || deps.ttlMs || (typeof RT_THREAD_TTL_MS === 'number' ? RT_THREAD_TTL_MS : RT_TTL_MS);
   const patience = deps.opTimeoutMs || 40000;
   const wait = deps.setTimeout || setTimeout;
   const changed = () => { try { if (deps.onChange) deps.onChange(); } catch (e) {} };
@@ -191,7 +203,8 @@ function createRoundtripRuntime(deps) {
       question: run.frozenPair.question, answer: run.frozenPair.answer,
       selection: run.frozenPair.selection || null, picked: !!run.frozenPair.picked, options: run.options || null,
       outbound: run.outbound ? run.outbound.text : null,
-      limit: limitFor(run.target && run.target.endpointId), returnLimit: limitFor(run.source.endpointId),
+      limit: limitFor(run.target && run.target.endpointId, run.thread ? 'thread' : 'pair'), returnLimit: limitFor(run.source.endpointId),
+      thread: run.thread ? { messages: run.thread.messages, coverage: run.thread.coverage, anchored: !!run.thread.anchored } : null,
       review: run.review ? run.review.text : null, provenance: run.provenance || null,
       steps: rtPlan(registry, run.source.endpointId, run.target && run.target.endpointId, facts(run)).map((step) =>
         // "Automatic" is a plan until the page has really been through it.
@@ -240,12 +253,25 @@ function createRoundtripRuntime(deps) {
     return fn(run);
   });
 
-  const tooLong = (text, endpointId) => text.length > limitFor(endpointId);
+  const tooLong = (text, endpointId, kind) => text.length > limitFor(endpointId, kind);
   // Asked again before every step. An endpoint the browser or an administrator
   // blocks stops the task there; copying by hand is not a way around it.
   const refused = async (endpointId) => {
     const p = await port.probe(endpointId);
     return p && p.status === 'blocked' ? (p.reason || 'blocked') : null;
+  };
+
+  // Where a whole-conversation task stopped, as the page can check it again.
+  const stopOf = (run) => {
+    if (!run.thread) return null;
+    const all = run.thread.marks.length;
+    const end = run.options && run.options.end && run.options.end <= all ? run.options.end : all;
+    return { end, mark: run.thread.marks[end - 1] };
+  };
+  const returnText = (run, lang, name) => {
+    const task = run.thread && run.options && run.options.task;
+    return task && typeof rtThreadReturn === 'function' ? rtThreadReturn(task, run.review.text, lang, name || '')
+      : workflow(run.workflowId).returnDraft(run.review.text, lang);
   };
 
   const api = {
@@ -264,7 +290,7 @@ function createRoundtripRuntime(deps) {
         return { ok: true };
       });
       if (!before.ok) return before;
-      let source, pair;
+      let source, pair, thread = null;
       if (args.manual) {
         pair = { question: String(args.manual.question || '').trim(), answer: String(args.manual.answer || '').trim() };
         if (!registry.has(args.manual.endpointId)) return fail('unknown_endpoint');
@@ -273,6 +299,17 @@ function createRoundtripRuntime(deps) {
         const no = await refused(args.manual.endpointId);
         if (no) return fail(no, { status: 'blocked' });
         source = { endpointId: args.manual.endpointId, basis: 'user' };
+      } else if (args.thread) {
+        // The conversation up to where the user stopped. Read from the page
+        // that shows it; the earlier AI is asked nothing.
+        const res = await perform(() => port.readThread(args.tabId, args.endpointId || null));
+        if (!res.ok) return fail(res.reason === 'receipt_lost' ? 'page_not_ready' : res.reason, { status: res.status || 'manual' });
+        if (!registry.has(res.endpointId)) return fail('unknown_endpoint');
+        const list = Array.isArray(res.messages) ? res.messages : [];
+        const lastOf = (role) => { for (let i = list.length - 1; i >= 0; i--) if (list[i].role === role) return String(list[i].text || ''); return ''; };
+        pair = { question: lastOf('user'), answer: lastOf('assistant') };
+        thread = { messages: list, marks: res.marks, coverage: res.coverage, anchored: !!res.anchored };
+        source = rtRef(Object.assign({}, res, { tabId: args.tabId, basis: 'page' }));
       } else {
         const res = await perform(() => port.readPair(args.tabId, args.endpointId || null));
         if (!res.ok) return fail(res.reason === 'receipt_lost' ? 'page_not_ready' : res.reason, { status: res.status || 'manual' });
@@ -289,9 +326,10 @@ function createRoundtripRuntime(deps) {
         const run = await load();
         if (run && !(run.phase === 'preview' && args.replaceRunId === run.runId)) return fail('task_active', { run: view(run) });
         farewell = null;
-        const created = await save({ schemaVersion: RT_SCHEMA, workflowId: workflow().id, runId: newId(), revision: 0,
-          phase: 'preview', expiresAt: now() + ttl, source, target: null, frozenPair: pair,
-          outbound: null, review: null, provenance: null, operationId: null, reasonCode: null, options: null }, {});
+        // A single exchange keeps exactly the fields it always had.
+        const created = await save(Object.assign({ schemaVersion: RT_SCHEMA, workflowId: workflow().id, runId: newId(), revision: 0,
+          phase: 'preview', expiresAt: now() + (thread ? threadTtl : ttl), source, target: null, frozenPair: pair,
+          outbound: null, review: null, provenance: null, operationId: null, reasonCode: null, options: null }, thread ? { thread } : null), {});
         return { ok: true, run: view(created) };
       });
     }),
@@ -327,7 +365,7 @@ function createRoundtripRuntime(deps) {
           return { ok: true, manual: true, run: view(next) };
         }
         if (plan[1].status !== 'auto') return fail(plan[1].reason || 'manual_only', { run: view(run) });
-        if (tooLong(text, run.target.endpointId)) return fail('too_long', { run: view(run) });
+        if (tooLong(text, run.target.endpointId, run.thread ? 'thread' : 'pair')) return fail('too_long', { run: view(run) });
         const operationId = newId();
         const next = await save(run, { phase: 'filling', operationId, reasonCode: null });
         live = { operationId, runId: run.runId, tabId: null, leg: 'fill', tries: 0, documentId: null };
@@ -437,7 +475,7 @@ function createRoundtripRuntime(deps) {
       if (args.choice !== 'return') return fail('error', { run: view(run) });
       const no = await refused(run.source.endpointId);
       if (no) return fail(no, { status: 'blocked', run: view(run) });
-      return { ok: true, run: view(run), draft: workflow(run.workflowId).returnDraft(run.review.text, args.lang) };
+      return { ok: true, run: view(run), draft: returnText(run, args.lang, args.name) };
     })),
 
     returnDraft: guard(async (args) => {
@@ -460,7 +498,7 @@ function createRoundtripRuntime(deps) {
       if (!begin.ok) return begin;
       const { run } = begin;
       const res = await perform(() => port.restoreDraft(run.source.endpointId, run.source.tabId, {
-        runId: run.runId, operationId: run.operationId, expiresAt: run.expiresAt, text, pair: run.frozenPair,
+        runId: run.runId, operationId: run.operationId, expiresAt: run.expiresAt, text, pair: run.frozenPair, thread: stopOf(run),
         conversationId: run.source.conversationId, docId: run.source.docId || null,
         salt: run.source.salt || null, accountKey: run.source.accountKey || null }));
       return settle(run.operationId, async (cur) => {
@@ -470,6 +508,50 @@ function createRoundtripRuntime(deps) {
         return fail(reasonCode, { run: view(next) });
       });
     }),
+
+    // One tap on the reply: read it, then put it in the original chat as a
+    // draft. The same two steps as Collect and Return, with the same checks;
+    // the page that asks supplies no text. If the way back is closed the
+    // reply stays with the task, to be copied by hand.
+    bringBack: guard(async (args) => {
+      const peek = await exclusive(async () => {
+        const run = await load();
+        if (!run) return fail(farewell || 'no_task');
+        if (!run.target || run.target.tabId == null || run.target.tabId !== args.tabId) return fail('binding_unproven', { run: view(run) });
+        if (!['waiting', 'deciding'].includes(run.phase)) return fail('wrong_step', { run: view(run) });
+        return { ok: true, run };
+      });
+      if (!peek.ok) return peek;
+      let at = { runId: peek.run.runId, revision: peek.run.revision };
+      if (peek.run.phase === 'waiting') {
+        const got = await api.collect(at);
+        if (!got.ok) return got;
+        at = { runId: got.run.runId, revision: got.run.revision };
+      }
+      const cur = await exclusive(() => load());
+      if (!cur || cur.runId !== at.runId || !cur.review) return fail('stale', { run: view(cur) });
+      const back = await api.returnDraft({ runId: cur.runId, revision: cur.revision, text: returnText(cur, args.lang, args.name) });
+      return back.ok ? Object.assign(back, { sourceTabId: cur.source.tabId }) : back;
+    }),
+
+    // Set a task that is waiting for its reply aside, so another can start,
+    // and take it up again later. The record moves as it is; the pages keep
+    // what they know. Nothing is parked in the middle of a write.
+    park: guard(() => exclusive(async () => {
+      const run = await load();
+      if (!run) return fail(farewell || 'no_task');
+      if (live || !['waiting', 'deciding'].includes(run.phase)) return fail('in_progress', { run: view(run) });
+      try { await store.remove(); } catch (e) { return fail('cleanup_failed', { run: view(run) }); }
+      changed();
+      return { ok: true, parked: run };
+    })),
+    adopt: guard((args) => exclusive(async () => {
+      if (await load()) return fail('task_active');
+      const raw = args.parked;
+      if (!rtValidRun(raw) || now() >= raw.expiresAt || !['waiting', 'deciding'].includes(raw.phase)) return fail('expired');
+      farewell = null;
+      return { ok: true, run: view(await save(raw, {})) };
+    })),
 
     // Always possible, from any step, without waiting for page work.
     cancel: guard((args) => exclusive(async () => {

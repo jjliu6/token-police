@@ -34,7 +34,8 @@ const rtRegistry = {
     if (!raw) return { status: 'manual', reason: adapter ? 'ability_missing' : 'no_adapter' };
     return typeof raw === 'string' ? { status: raw, reason: null } : raw;
   },
-  limit: (id) => rtDraftLimit(RT_ADAPTERS[id] && RT_ADAPTERS[id].maxChars),
+  // A whole conversation has its own, larger limit than a single exchange.
+  limit: (id, kind) => (kind === 'thread' ? rtThreadLimit : rtDraftLimit)(RT_ADAPTERS[id] && RT_ADAPTERS[id].maxChars),
   // Which endpoints could a page at this address belong to? Grok's two modes
   // share one address, so there can be more than one answer.
   forUrl(url) {
@@ -57,6 +58,30 @@ function rtReviewerGroups(sourceId) {
   return [{ kind, agents: same }, { kind: kind === 'chat' ? 'code' : 'chat', agents: cross }];
 }
 
+// Which AI to offer first, and the others to show next to it. A pure
+// function: it reads what it is given and decides nothing for the user.
+//   want: 'chat' | 'code' | null (same kind as the source)
+//   left(agent): remaining percent, or null when unknown, stale or untracked
+// A known quota only ranks candidates that fit; unknown is never treated as
+// zero or as plenty, and the highest number is not called the best fit.
+function rtRecommend(sourceId, want, left, opts) {
+  const groups = rtReviewerGroups(sourceId);
+  const kind = want || groups[0].kind;
+  const all = groups.flatMap((g) => g.agents).map((a) => {
+    const pct = typeof left === 'function' ? left(a) : null;
+    return { id: a.id, name: a.name, kind: agentKind(a), left: Number.isFinite(pct) ? Math.round(pct) : null };
+  });
+  const fits = all.filter((c) => c.kind === kind);
+  const known = fits.filter((c) => c.left != null && c.left > 0);
+  const last = opts && opts.last;
+  let pick = null, reason = 'none';
+  if (known.length) { pick = known.reduce((best, c) => (c.left > best.left ? c : best)); reason = 'most_quota'; }
+  else if (fits.some((c) => c.id === last)) { pick = fits.find((c) => c.id === last); reason = 'last_used'; }
+  else if (fits.length) { pick = fits[0]; reason = 'no_quota_data'; }
+  else if (all.length) { pick = all[0]; reason = 'other_kind'; }
+  return { candidates: fits.concat(all.filter((c) => c.kind !== kind)), pick: pick ? pick.id : '', reason, kind, asOf: (opts && opts.now) || Date.now(), validMs: 5 * 60000 };
+}
+
 // --- Page reading ------------------------------------------------------------
 
 const RT_CONTROLS = 'button, [role="button"], [role="toolbar"], [role="menu"], script, style, noscript, template, svg,'
@@ -75,7 +100,7 @@ function rtShown(el) {
 
 // Text as a person reads it: paragraphs and line breaks kept, list numbers and
 // bullets kept, buttons and screen-reader labels left out.
-function rtReadText(root) {
+function rtReadText(root, fence) {
   let out = '';
   const gap = (n) => {
     if (!out) return;
@@ -97,6 +122,13 @@ function rtReadText(root) {
     // Formulas are drawn twice; their source is kept once.
     if (tag === 'MATH') { const tex = node.querySelector('annotation'); if (tex) { out += '$' + tex.textContent.trim() + '$'; return; } }
     if (tag === 'TEXTAREA') { out += node.value; return; }
+    // A whole conversation keeps its code blocks marked as code.
+    if (fence && tag === 'PRE') {
+      const code = node.querySelector('code') || node;
+      const lang = ((code.className || '').match(/language-([\w+#-]+)/) || [])[1] || '';
+      gap(2); out += '```' + lang + '\n' + code.textContent.replace(/\n+$/, '') + '\n```'; gap(2);
+      return;
+    }
     const keep = /^(pre|break-spaces)/.test(css.whiteSpace);
     const block = !/^(inline|contents|none|ruby|table-cell)/.test(css.display);
     const wide = /^(P|H[1-6]|PRE|UL|OL|BLOCKQUOTE|TABLE|HR)$/.test(tag);
@@ -120,10 +152,10 @@ function rtReadText(root) {
   return out.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function rtMessageText(el) {
-  if (rtMatches(el, RT_BODIES)) return rtReadText(el);
+function rtMessageText(el, fence) {
+  if (rtMatches(el, RT_BODIES)) return rtReadText(el, fence);
   const bodies = outermost(qsa(el, RT_BODIES).filter((b) => !b.closest(RT_CONTROLS)));
-  return bodies.length ? bodies.map(rtReadText).filter(Boolean).join('\n\n') : rtReadText(el);
+  return bodies.length ? bodies.map((b) => rtReadText(b, fence)).filter(Boolean).join('\n\n') : rtReadText(el, fence);
 }
 
 // The box around one message: everything above it that belongs to no other
@@ -171,6 +203,34 @@ function rtMessages(spec, composer) {
     const box = rtTurnBox(m.el, els, composer);
     return { role: m.role, text: rtMessageText(m.el), unread: rtUnread(box), truncated: rtTruncated(box), el: m.el, box };
   });
+}
+
+// The same messages as a whole conversation needs them: code blocks fenced,
+// the names of files that are shown but cannot travel, and links whose
+// address the visible text does not already contain.
+function rtThreadMessages(spec, composer) {
+  return rtMessages(spec, composer).map((m) => {
+    const text = rtMessageText(m.el, true);
+    const files = m.unread ? collectAttachments(m.box) : [];
+    const links = collectHrefs(m.el).filter((href) => /^https?:/i.test(href) && !text.includes(href));
+    return { role: m.role, text, files, links, unread: m.unread, truncated: m.truncated, el: m.el, box: m.box };
+  });
+}
+
+// Is the first message here really the first of the conversation? Only signs
+// that it is not can be seen: a control that loads earlier messages, a list
+// scrolled away from its top, or a page known to drop messages as it scrolls.
+// 'reached' means no such sign was found; it is not proof.
+const RT_EARLIER = /^(load|show|view|see) (earlier|older|previous|more) (messages|history)|^(load|show) (earlier|older|more)$|加载更早|显示更早|查看更早|更早的消息|加载更多|messages précédents|messages plus anciens|charger plus/i;
+function rtThreadStart(spec, list) {
+  if (spec.virtual) return { start: 'unverified', why: 'virtual_list' };
+  if (qsa(document, 'button, [role="button"], a').some((b) => rtShown(b) && !b.closest(RT_BODIES) && RT_EARLIER.test((b.innerText || b.textContent || '').trim()))) return { start: 'unverified', why: 'more_available' };
+  for (let p = list[0] && list[0].el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+    const css = getComputedStyle(p);
+    if (/(auto|scroll)/.test(css.overflowY) && p.scrollHeight > p.clientHeight + 8) return p.scrollTop > 8 ? { start: 'unverified', why: 'not_at_top' } : { start: 'reached', why: null };
+  }
+  const page = document.scrollingElement;
+  return page && page.scrollTop > 8 && list[0] && list[0].el.getBoundingClientRect().top < -8 ? { start: 'unverified', why: 'not_at_top' } : { start: 'reached', why: null };
 }
 
 // Generation still running somewhere on the page.
@@ -273,6 +333,7 @@ function rtSiteAdapter(spec) {
   const adapter = {
     id: spec.id,
     origin: spec.origin,
+    virtual: !!spec.virtual,
     maxChars: spec.maxChars,
     route: spec.route,
     abilities: Object.assign(Object.fromEntries(RT_ABILITIES.map((a) => [a, 'auto'])), spec.abilities),
@@ -333,6 +394,52 @@ function rtSiteAdapter(spec) {
       return out;
     },
 
+    // The conversation of this branch from its first loaded message to the
+    // one the user stopped at, that one included. `pick` is the answer they
+    // pointed at; without it the last message that is complete. Messages
+    // after the stop are not read at all, so they cannot leave the page.
+    readThread(pick) {
+      const p = adapter.probe();
+      if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
+      const who = adapter.identify();
+      if (!who.ok) return who;
+      const list = rtThreadMessages(spec, rtComposerPick(spec).el);
+      if (!list.length) return { ok: false, reason: 'empty' };
+      const busy = rtBusy();
+      const el = pick && pick.el;
+      let last = list.length - 1;
+      let tail = false;
+      if (el) {
+        if (!el.isConnected) return { ok: false, reason: 'source_changed' };
+        const at = list.findIndex((m) => m.el === el || m.el.contains(el) || el.contains(m.el));
+        if (at < 0) return { ok: false, reason: 'source_changed' };
+        // An answer that is still being written is not a place to stop.
+        if (busy && at === last && list[at].role === 'assistant') return { ok: false, reason: 'streaming' };
+        last = at;
+      } else if (busy && list[last].role === 'assistant') { last -= 1; tail = true; }
+      if (last < 0) return { ok: false, reason: 'streaming' };
+      const upto = list.slice(0, last + 1);
+      const messages = upto.map((m) => {
+        const out = { role: m.role, text: m.text };
+        if (m.files.length) out.files = m.files;
+        if (m.links.length) out.links = m.links;
+        return out;
+      });
+      if (!messages.some((m) => String(m.text || '').trim())) return { ok: false, reason: 'empty' };
+      const start = rtThreadStart(spec, list);
+      return Object.assign({ messages, marks: rtThreadMarks(messages), anchored: !!el,
+        coverage: { start: start.start, why: start.why, tail, later: list.length - 1 - last - (tail ? 1 : 0),
+          truncated: upto.filter((m) => m.truncated).length, files: upto.filter((m) => m.unread).length } }, who);
+    },
+
+    // For the badge: how many finished messages this page shows right now.
+    threadInfo() {
+      const list = rtMessages(spec, null);
+      const busy = rtBusy();
+      const n = busy && list.length && list[list.length - 1].role === 'assistant' ? list.length - 1 : list.length;
+      return { count: Math.max(0, n), start: list.length ? rtThreadStart(spec, list).start : 'reached' };
+    },
+
     // The clean entry address. It never carries the text.
     openClean: () => ({ url: spec.entry }),
 
@@ -371,6 +478,13 @@ function rtSiteAdapter(spec) {
       const who = adapter.identify();
       if (!who.ok || who.conversationId !== expected.conversationId) return { ok: false, reason: 'source_moved' };
       if (rtBusy()) return { ok: false, reason: 'streaming' };
+      // A whole-conversation task: every message up to the stop must still be
+      // there, in order, unchanged. Later messages do not matter.
+      if (expected.thread) {
+        const marks = rtThreadMarks(rtThreadMessages(spec, null).slice(0, expected.thread.end).map((m) => ({ role: m.role, text: m.text })));
+        if (marks.length !== expected.thread.end || marks[marks.length - 1] !== expected.thread.mark) return { ok: false, reason: 'source_changed' };
+        return adapter.fillDraft(false);
+      }
       const list = adapter.messages();
       const same = (pair) => pair.ok && sameText(pair.question, expected.pair.question) && sameText(pair.answer, expected.pair.answer);
       let found = same(latestExchange(list));
@@ -501,9 +615,9 @@ rtSiteAdapter({ id: 'chatgpt', origin: 'https://chatgpt.com', entry: 'https://ch
 rtSiteAdapter({ id: 'codex', origin: 'https://chatgpt.com', entry: 'https://chatgpt.com/codex', route: rtCodexRoute, ready: rtCodexReady });
 rtSiteAdapter({ id: 'claude-chat', origin: 'https://claude.ai', entry: 'https://claude.ai/new', route: rtClaudeRoute });
 rtSiteAdapter({ id: 'claude-code', origin: 'https://claude.ai', entry: 'https://claude.ai/code', route: rtClaudeCodeRoute });
-rtSiteAdapter({ id: 'grok-build', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'chat' });
+rtSiteAdapter({ id: 'grok-build', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'chat', virtual: true });
 // Build is chosen by the user on the page. The extension only checks that the
 // page says Build before it writes; it never opens the mode menu itself.
-rtSiteAdapter({ id: 'grok-build-code', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'build' });
+rtSiteAdapter({ id: 'grok-build-code', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'build', virtual: true });
 rtSiteAdapter({ id: 'gemini', origin: 'https://gemini.google.com', entry: 'https://gemini.google.com/app', route: rtGeminiRoute });
 rtSiteAdapter({ id: 'cursor', origin: 'https://cursor.com', entry: 'https://cursor.com/agents', route: rtCursorRoute });

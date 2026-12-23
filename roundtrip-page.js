@@ -272,15 +272,51 @@
 
   // On the reviewer's page: has the reply to this task's request arrived?
   function replyReady() {
-    if (!task || task.role !== 'target' || task.phase !== 'waiting') return false;
+    if (!task || task.role !== 'target' || !['waiting', 'deciding'].includes(task.phase)) return false;
     const a = anchors.get(task.runId);
     if (!a || !a.adapter || !a.text || rtBusy()) return false;
     try { return !!a.adapter.collectReply(a.text).ok; } catch (e) { return false; }
   }
 
+  // The reply itself, for the badge to place its button under and to copy
+  // when the way back is closed. Read from this page, for this page.
+  function replyNode() {
+    const a = task && anchors.get(task.runId);
+    if (!a || !a.adapter || !a.text) return null;
+    try {
+      const found = replyToRequest(a.adapter.messages(), a.text);
+      return found.ok ? { el: found.message.el, text: found.message.text } : null;
+    } catch (e) { return null; }
+  }
+
+  // How much of a conversation this page shows, without reading its text.
+  function threadInfo() {
+    for (const { id } of rtRegistry.forUrl(location.href)) {
+      const adapter = adapterOf(id);
+      if (!adapter || adapter.origin !== location.origin || adapter.probe().status !== 'auto') continue;
+      try { return Object.assign({ id, virtual: adapter.virtual }, adapter.threadInfo()); } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  // Older messages some pages only load when scrolled to. Look, then put the
+  // page back where the user had it.
+  async function loadEarlier(adapter) {
+    if (adapter.virtual || typeof loadChatGptHistory !== 'function') return;
+    const first = adapter.messages()[0];
+    if (!first) return;
+    const moved = [];
+    for (let p = first.el.parentElement; p; p = p.parentElement) if (p.scrollTop > 0) moved.push([p, p.scrollTop]);
+    const y = window.scrollY;
+    if (!moved.length && !y) return;
+    try { await loadChatGptHistory(document, { scrollRounds: 6, scrollWaitMs: 200 }); } catch (e) {}
+    await sleep(150);
+    return () => { moved.forEach(([p, top]) => { if (p.isConnected) p.scrollTop = top; }); if (y) window.scrollTo(0, y); };
+  }
+
   try {
     globalThis.rtPageApi = {
-      look, selectionIn, replyReady,
+      look, selectionIn, replyReady, replyNode, threadInfo,
       task: () => task,
       pick(el, selection) { picked = el ? { el, selection: selection || '', at: Date.now() } : null; },
     };
@@ -315,6 +351,32 @@
       if (!again.ok) return again;
       if (again.answer !== answer.answer || again.question !== answer.question || again.conversationId !== answer.conversationId) return { ok: false, reason: 'streaming' };
       return Object.assign({ docId, salt: msg.salt || null, accountKey: await accountKey(msg.salt) }, again);
+    },
+
+    // The whole conversation of this branch, up to where the user stopped.
+    async rtReadThread(msg) {
+      const pick = picked && Date.now() - picked.at < PICK_TTL_MS ? picked : null;
+      picked = null;
+      let adapter = null;
+      let answer = { ok: false, reason: 'not_conversation' };
+      for (const { id } of rtRegistry.forUrl(location.href)) {
+        if (msg.endpointId && msg.endpointId !== id) continue;
+        adapter = adapterOf(id);
+        answer = adapter.readThread(pick);
+        if (answer.ok || !['mode_mismatch'].includes(answer.reason)) break;
+      }
+      if (!answer.ok) return answer;
+      // Bring in what the page had not loaded yet, then read twice: a reply
+      // that is still growing must not be frozen.
+      const restore = await loadEarlier(adapter);
+      const one = adapter.readThread(pick);
+      if (restore) restore();
+      if (!one.ok) return one;
+      await sleep(700);
+      const two = adapter.readThread(pick);
+      if (!two.ok) return two;
+      if (two.marks.join() !== one.marks.join() || two.conversationId !== one.conversationId) return { ok: false, reason: 'streaming' };
+      return Object.assign({ docId, salt: msg.salt || null, accountKey: await accountKey(msg.salt) }, two);
     },
 
     async rtFill(msg) {

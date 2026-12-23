@@ -191,7 +191,7 @@ if (chrome.alarms) {
     // 把 Promise 交回去，worker 会等到抓取结束再睡；只靠 setTimeout 留不住它。
     if (al.name === 'quietRefresh' || al.name === SOON_ALARM) return runQuietRefresh(al);
     if (al.name === CLOSE_ALARM) return enforceScrapeDeadlines();
-    if (al.name === RT_ALARM) return rtHandleAlarm(al);
+    if (al.name === RT_ALARM || al.name === RT_PARKED_ALARM) return rtHandleAlarm(al);
     if (al.name === 'updateCheck') checkForUpdate(true);
   });
 }
@@ -641,20 +641,25 @@ async function recordRefreshFailures(list, started, trigger) {
 // and also pushed in case the panel was already open.
 const panelIntents = new Map();
 const PANEL_INTENT_TTL_MS = 15000;
+const PANEL_INTENTS = ['crosscheck', 'dispatch', 'ask', 'playbooks', 'insights'];
 
-function openPanelWithIntent(windowId, intent, done) {
+// Review-and-return tells this file what happened (ids and counts); the
+// local feature log decides what it keeps.
+function tpActivity(event, fields) { return logFeature(event, fields); }
+
+function openPanelWithIntent(windowId, intent, done, detail) {
   const now = Date.now();
   for (const [id, pending] of panelIntents) {
     if (now - pending.at > PANEL_INTENT_TTL_MS) panelIntents.delete(id);
   }
-  const pushed = intent ? { intent, at: now, id: now + ':' + Math.random().toString(36).slice(2, 7) } : null;
+  const pushed = intent ? { intent, detail: detail || null, at: now, id: now + ':' + Math.random().toString(36).slice(2, 7) } : null;
   if (pushed) panelIntents.set(windowId, pushed);
   else panelIntents.delete(windowId);
   const finish = (ok) => {
     if (pushed && panelIntents.get(windowId) === pushed) {
       if (ok) {
         try {
-          chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, id: pushed.id, windowId }, () => void chrome.runtime.lastError);
+          chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, detail: pushed.detail, id: pushed.id, windowId }, () => void chrome.runtime.lastError);
         } catch (e) {}
       } else panelIntents.delete(windowId);
     }
@@ -697,16 +702,18 @@ if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.ad
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg && (msg.type === 'roundtrip' || msg.type === 'rtPermit')) return rtHandleMessage(msg, sender, sendResponse);
+  if (msg && ['roundtrip', 'rtPermit', 'rtQuick', 'rtBringBack'].includes(msg.type)) return rtHandleMessage(msg, sender, sendResponse);
   if (msg && msg.type === 'openAnalytics') {
     openAnalytics((ok) => sendResponse({ ok }));
     return true;
   }
   if (msg && msg.type === 'floatOpenPanel') {
-    const intent = msg.intent === 'crosscheck' || msg.intent === 'dispatch' ? msg.intent : null;
+    const intent = PANEL_INTENTS.includes(msg.intent) ? msg.intent : null;
+    // A short id saying which task or playbook the badge was asked for. Never text.
+    const detail = intent && typeof msg.detail === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(msg.detail) ? msg.detail : null;
     openPanelWithIntent(sender && sender.tab && sender.tab.windowId, intent, (ok) => {
       try { sendResponse({ ok }); } catch (e) {}
-    });
+    }, detail);
     return true;
   }
   if (msg && msg.type === 'takePanelIntent') {

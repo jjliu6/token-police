@@ -65,10 +65,29 @@ async function select(page, text) {
     getSelection().removeAllRanges(); getSelection().addRange(range);
   }, text);
 }
-async function viaBadge(h, page, point) {
+// The badge's own controls, found by accessible name (it lives in a closed shadow root).
+async function axClick(h, page, name) {
+  let at = null;
+  for (let i = 0; i < 40 && !at; i++) {
+    const cdp = await h.context.newCDPSession(page);
+    try {
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      const hit = nodes.find((n) => n.role && n.role.value === 'button' && n.name && String(n.name.value || '').includes(name) && n.backendDOMNodeId);
+      if (hit) { const q = (await cdp.send('DOM.getBoxModel', { backendNodeId: hit.backendDOMNodeId })).model.border; at = { x: (q[0] + q[4]) / 2, y: (q[1] + q[5]) / 2 }; }
+    } catch (e) {} finally { await cdp.detach(); }
+    if (!at) await page.waitForTimeout(250);
+  }
+  assert(at, `the badge shows “${name}”`);
+  await page.mouse.click(at.x, at.y);
+}
+// V4.3: the shortcut and the entry under an answer open a confirm step on the page itself.
+// "More options" hands the same pick over to the side panel, which is what these checks read.
+async function viaBadge(h, page, point, play) {
   assert(point, 'the control is on the page');
   await page.bringToFront();
   await page.mouse.click(point.x, point.y);
+  if (play) await axClick(h, page, play);
+  await axClick(h, page, '在侧栏里查看更多选项');
   await h.panel.waitForFunction(() => rtUi.run && rtUi.run.phase === 'preview' && !rtUi.busy, null, { timeout: 15000 });
   await h.panel.bringToFront();
   await h.panel.waitForFunction(() => rtUi.target && (rtFrozen() || !!rtUi.note));
@@ -79,7 +98,7 @@ add('1 density', 'first screen at 390×800: the check, the reviewer, the scope a
   await h.panel.setViewportSize({ width: 390, height: 800 });
   const A = await h.openSource('chatgpt'); h.serveReviewer('gemini');
   await h.panel.bringToFront();
-  await h.panel.click('#crosscheck-toggle');
+  await h.panel.evaluate(() => setCrosscheckOpen(true));
   await h.panel.waitForFunction(() => rtUi.sources);
   await ui(h, (id) => { rtUi.pick = String(id); return rtReadSource(); }, await h.tabOf(A));
   await h.choose('gemini');
@@ -125,17 +144,21 @@ add('2 modes', 'each check has its own instruction; switching rewrites the previ
   assert(/复现/.test(seen.bug) && /预期/.test(seen.bug) && /实际/.test(seen.bug) && /修复/.test(seen.bug));
   assert(/无法核实/.test(seen.fact) && /反例/.test(seen.vs));
 });
-add('2 modes', 'an independent view sends the question only: not the answer, on the card, in the record or on the page', async (h) => {
+// V4.3: an independent view is no longer the bare question. "Second opinion" takes the
+// whole conversation, the earlier answer included, and the question-only variant is not offered.
+add('2 modes', 'an independent view is the whole conversation now: the earlier answer travels, and the question-only variant is gone', async (h) => {
   await begin(h, 'chatgpt', 'gemini');
-  await pickMode(h, 'other'); await frozen(h);
+  assert.equal(await h.panel.locator('#rt-mode-other').count(), 0, 'the question-only view is not offered');
+  await h.panel.click('#rt-mode-second');
+  await h.panel.waitForFunction(() => rtUi.run && rtUi.run.thread && rtUi.task === 'second' && !rtUi.busy);
+  await h.choose('gemini'); await frozen(h);
   const text = await body(h);
-  assert(text.includes(QUESTION_MARK) && !text.includes(ANSWER_MARK) && !text.includes('【原答】'), text);
-  assert.equal(await h.panel.innerText('#rt-scope'), await h.text('rtScopeQuestion'));
+  assert(text.includes(QUESTION_MARK) && text.includes(ANSWER_MARK) && text.includes(OLD), 'question, answer and the earlier round are all there');
   const B = await h.fill('gemini');
   const sent = (await h.site(B)).model;
-  assert(sent.includes(QUESTION_MARK) && !sent.includes(ANSWER_MARK) && !sent.includes('3 + 4 + 2'), 'the reviewer page never receives the answer');
+  assert(sent.includes(QUESTION_MARK) && sent.includes(ANSWER_MARK) && sent.includes('3 + 4 + 2'), 'the other AI receives the earlier answer too');
   const record = (await h.session()).roundtripTask;
-  assert(!record.outbound.text.includes(ANSWER_MARK) && record.options.mode === 'other' && record.options.scope === 'question');
+  assert(record.options.task === 'second' && record.options.ctx === 'all' && record.thread.messages.length === 4);
   assert(!h.requests.some((u) => u.includes(encodeURIComponent('正好')) || u.includes('正好')), 'and no address carries it');
 });
 add('2 modes', 'a custom check needs its instruction; empty cannot go on', async (h) => {
@@ -181,11 +204,6 @@ add('3 badge', 'text selected inside one answer: only the selection and the inst
   let text = await body(h);
   assert(text.includes(PASSAGE) && !text.includes(QUESTION_MARK) && !text.includes(ANSWER_MARK), text);
   assert.equal(await h.panel.innerText('#rt-scope'), await h.text('rtScopeSelection'));
-  // An independent view drops the selection too, and says so.
-  await pickMode(h, 'other'); await frozen(h);
-  text = await body(h);
-  assert(text.includes(QUESTION_MARK) && !text.includes(ANSWER_MARK) && !text.includes('【待检查选段】'), text);
-  assert.equal(await h.panel.innerText('#rt-scope-note'), await h.text('rtScopeIgnoresSelection'));
   await pickMode(h, 'logic'); await frozen(h);
   const B = await h.fill('gemini');
   const sent = (await h.site(B)).model;
@@ -230,7 +248,7 @@ add('4 answer', 'the entry under an earlier answer checks that answer, not the l
   // Point at the first answer; its entry appears under it.
   const first = await A.evaluate(() => { const b = document.querySelector('.standard-markdown').getBoundingClientRect(); return { x: b.left + 30, y: b.top + 8 }; });
   await A.mouse.move(first.x, first.y); await A.mouse.move(first.x + 4, first.y + 2); await A.waitForTimeout(500);
-  await viaBadge(h, A, await entryPoint(A, 0));
+  await viaBadge(h, A, await entryPoint(A, 0), '核查事实');
   assert((await logged(h)).includes('answer_entry'));
   const run = await ui(h, () => ({ q: rtUi.run.question, a: rtUi.run.answer, picked: rtUi.run.picked }));
   assert(run.q.includes(OLD) && run.a.includes('晨光小组') && !run.a.includes(ANSWER_MARK) && run.picked, JSON.stringify(run));

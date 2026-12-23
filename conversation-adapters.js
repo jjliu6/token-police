@@ -296,6 +296,13 @@ function roleFromTurn(el) {
   return '';
 }
 
+// Remember which element a message came from. Non-enumerable, so it never
+// reaches a runtime message, a log or an export.
+function withMessageNode(msg, el) {
+  Object.defineProperty(msg, 'el', { value: el, enumerable: false });
+  return msg;
+}
+
 function pushMessage(out, role, el) {
   if (!role) return;
   const text = chatGptMessageBody(el);
@@ -305,7 +312,7 @@ function pushMessage(out, role, el) {
   const msg = { role, text };
   if (attachments.length) msg.attachments = attachments;
   if (links.length) msg.links = links;
-  out.push(msg);
+  out.push(withMessageNode(msg, el));
 }
 
 function extractChatGptMessages(doc) {
@@ -431,7 +438,7 @@ function extractGrokMessages(doc) {
     const links = [...new Set((bodies.length ? bodies : [el]).flatMap(collectHrefs))];
     if (files.length) msg.attachments = files;
     if (links.length) msg.links = links;
-    if (text || files.length || links.length) messages.push(msg);
+    if (text || files.length || links.length) messages.push(withMessageNode(msg, el));
   }
   return messages;
 }
@@ -567,4 +574,88 @@ function extractConversation(win, opts) {
       sessionUrl: meta.sessionUrl || '',
     };
   });
+}
+
+// --- Pairing rules (pure) ---------------------------------------------------
+// Input: messages in page order, each { role, text, unread?, truncated? }.
+// These decide which question and answer belong together. They never fall back
+// to an older turn and never cut text.
+
+// One spelling for line breaks and outer whitespace. Rich editors and message
+// bubbles disagree on "\n" versus "\n\n" between paragraphs and drop spaces at
+// the end of a line; every other character, indentation included, has to match.
+function canonicalText(raw) {
+  return String(raw == null ? '' : raw)
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[\u200b\ufeff]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n+/g, '\n')
+    .trim();
+}
+
+function sameText(a, b) {
+  return canonicalText(a) === canonicalText(b);
+}
+
+// The direct answer to the user message at `index`: exactly one assistant
+// message before the next user message.
+function answerAfter(messages, index) {
+  const replies = [];
+  for (let i = index + 1; i < messages.length && messages[i].role !== 'user'; i++) {
+    if (messages[i].role === 'assistant' && String(messages[i].text || '').trim()) replies.push(messages[i]);
+  }
+  if (!replies.length) return { ok: false, reason: 'no_answer' };
+  if (replies.length > 1) return { ok: false, reason: 'ambiguous' };
+  if (replies[0].unread) return { ok: false, reason: 'attachment' };
+  if (replies[0].truncated) return { ok: false, reason: 'truncated' };
+  return { ok: true, message: replies[0] };
+}
+
+function latestExchange(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  let index = -1;
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].role === 'user') { index = i; break; }
+  if (index < 0) return { ok: false, reason: list.length ? 'no_question' : 'empty' };
+  const question = list[index];
+  // Same rule as Cross-check: an earlier reply cannot stand in for this one.
+  if (!reviewHasAnswer({ conversation: list })) return { ok: false, reason: 'no_answer' };
+  if (question.unread) return { ok: false, reason: 'attachment' };
+  if (question.truncated) return { ok: false, reason: 'truncated' };
+  if (!String(question.text || '').trim()) return { ok: false, reason: 'no_question' };
+  const answer = answerAfter(list, index);
+  if (!answer.ok) return answer;
+  return { ok: true, question: question.text, answer: answer.message.text, message: answer.message };
+}
+
+// The exchange a given answer belongs to: that answer and the user message
+// right before it. Used when the user points at one answer instead of the
+// last one. `match` finds it again later by its text.
+function exchangeOf(messages, pick) {
+  const list = Array.isArray(messages) ? messages : [];
+  const at = list.findIndex(pick);
+  if (at < 0 || list[at].role !== 'assistant') return { ok: false, reason: 'source_changed' };
+  let index = -1;
+  for (let i = at - 1; i >= 0; i--) if (list[i].role === 'user') { index = i; break; }
+  if (index < 0) return { ok: false, reason: 'no_question' };
+  const question = list[index];
+  if (question.unread) return { ok: false, reason: 'attachment' };
+  if (question.truncated) return { ok: false, reason: 'truncated' };
+  if (!String(question.text || '').trim()) return { ok: false, reason: 'no_question' };
+  const answer = answerAfter(list, index);
+  if (!answer.ok) return answer;
+  if (answer.message !== list[at]) return { ok: false, reason: 'ambiguous' };
+  return { ok: true, question: question.text, answer: answer.message.text, message: answer.message, last: !list.slice(at + 1).some((m) => m.role === 'user') };
+}
+
+// The reply to one exact request in a conversation that the request opened.
+function replyToRequest(messages, request) {
+  const list = Array.isArray(messages) ? messages : [];
+  const users = list.filter((m) => m.role === 'user');
+  const hits = users.filter((m) => sameText(m.text, request));
+  if (!hits.length) return { ok: false, reason: 'request_not_found' };
+  if (hits.length > 1) return { ok: false, reason: 'request_repeated' };
+  if (users[0] !== hits[0]) return { ok: false, reason: 'conversation_changed' };
+  const answer = answerAfter(list, list.indexOf(hits[0]));
+  return answer.reason === 'no_answer' ? { ok: false, reason: 'no_reply' } : answer;
 }

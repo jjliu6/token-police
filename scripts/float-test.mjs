@@ -119,8 +119,38 @@ const rich = { isContentEditable: true, textContent: prompt.split('\n').join('')
 check(has(rich, prompt) === true, 'a short multi-line prompt in a rich editor counts as filled');
 check(has({ isContentEditable: true, textContent: 'Review this' }, prompt) === false, 'a partial fill still does not count');
 
+// --- The shortcut next to the shield (redesign) ---
+// What it offers follows what the page shows; it never offers an old answer
+// when the page is blank or still writing, and a running task comes first.
+{
+  const q = F.quickFor;
+  const kind = (look, sel, task, ready) => q(look, sel, task, ready).kind;
+  check(kind({ state: 'ready' }, null, null, false) === 'ready', 'a finished answer offers Cross-check');
+  check(kind({ state: 'ready' }, { text: 'x' }, null, false) === 'selection', 'a selection inside one answer offers a check of the selection');
+  check(kind({ state: 'busy' }, { text: 'x' }, null, false) === 'selection', 'a selection in an earlier answer still counts while a new one is written');
+  const blank = q({ state: 'blank' }, null, null, false);
+  const busy = q({ state: 'busy' }, null, null, false);
+  check(blank.kind === 'blank' && blank.why === 'whyBlank' && !blank.label, 'a blank chat gets a reason and no shortcut');
+  check(busy.kind === 'busy' && busy.why === 'whyBusy' && !busy.label, 'an unfinished answer gets a reason and no shortcut');
+  const unclear = q({ state: 'unclear' }, null, null, false);
+  check(unclear.kind === 'unclear' && unclear.why && unclear.label === 'check', 'an unreadable page gets a reason and keeps the manual way in');
+  check(kind(null, null, null, false) === 'none', 'a page without an adapter offers nothing by itself');
+  check(kind({ state: 'ready' }, { text: 'x' }, { role: 'source', phase: 'waiting' }, false) === 'working', 'a task under way comes before a new one');
+  check(kind({ state: 'ready' }, null, { role: 'source', phase: 'deciding' }, false) === 'done', 'the source page learns that the reply is in');
+  check(kind({ state: 'ready' }, null, { role: 'target', phase: 'waiting' }, false) === 'working', 'the reviewer page waits for its reply');
+  check(kind({ state: 'ready' }, null, { role: 'target', phase: 'waiting' }, true) === 'done', 'and says when the reply is there');
+
+  const shown = F.chipShown;
+  check(shown(0, 'ready', true) === 'yes' && shown(0, 'ready', false) === 'peek', 'smart: shown for a moment, then on hover or focus');
+  check(shown(0, 'working', true) === 'peek', 'smart: a task under way never covers the page');
+  check(shown(1, 'ready', true) === 'no' && shown(1, 'done', true) === 'no', 'shield only: no shortcut');
+  check(shown(2, 'ready', false) === 'yes' && shown(2, 'working', false) === 'yes', 'always: always');
+  for (const k of ['blank', 'busy', 'unclear', 'none']) check(shown(2, k, true) === 'no', `${k}: nothing to tap`);
+}
+
 if (problems.length) {
   console.error('float-test failed:\n- ' + problems.join('\n- '));
   process.exit(1);
 }
 console.log('ok  floating badge helpers, feature-log privacy whitelist, multi-line composer match');
+console.log('ok  the shortcut next to the shield follows the page and the task');

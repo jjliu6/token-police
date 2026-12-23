@@ -76,16 +76,86 @@ function weeklyBarUsed(provider) {
   return values.size === 1 ? [...values][0] : null;
 }
 
+// Addresses carry an account slot (Gemini /u/0/…) or a language (Cursor /cn/…)
+// in front of the part that says which page this is. Every route test below
+// looks at the page part only, with or without a trailing slash.
+function sitePath() {
+  const h = L().hostname || '';
+  const p = L().pathname || '';
+  if (h.includes('gemini.google.com')) return p.replace(/^\/u\/\d+(?=\/|$)/, '') || '/';
+  if (h.includes('cursor.com')) return p.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/(?:agents|dashboard)(?:\/|$))/i, '');
+  return p;
+}
+
+// A conversation can quote quota wording ("Weekly limit … 41% used"). That is
+// somebody's text, not a meter: it must not become a reading or be stored.
+function conversationPage() {
+  const h = L().hostname || '';
+  const p = sitePath();
+  return (h.includes('claude.ai') && /^\/chat\//.test(p))
+    || (h.includes('gemini.google.com') && /^\/(?:app|gem)(\/|$)/.test(p))
+    || (h.includes('cursor.com') && /^\/agents(\/|$)/i.test(p));
+}
+
+// The only places a quota meter is read from: the product's own usage page, or
+// Claude's usage view (its address says so). Everything else — a new chat, a
+// conversation, a prompt box holding a draft, an ordinary pop-up — is never
+// read, whatever words it shows.
+function quotaSurface() {
+  const h = L().hostname || '';
+  const p = sitePath();
+  const q = L().search || '';
+  if (h.includes('claude.ai')) return claudeUsageRoute();
+  // A tab the extension opened for a refresh is its own usage page.
+  if (scrapeTab()) return true;
+  if (h.includes('chatgpt.com')) return /\/settings(\/|$)/.test(p);
+  if (h.includes('grok.com')) return /[?&]_s=usage/.test(q);
+  if (h.includes('cursor.com')) return /^\/dashboard(\/|$)/.test(p);
+  if (h.includes('gemini.google.com')) return /^\/usage(\/|$)/.test(p);
+  return false;
+}
+
+function scrapeTab() {
+  return /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '');
+}
+// Claude sometimes drops the #settings/usage part while a refresh tab loads.
+function claudeUsageRoute() {
+  return /settings\/usage/i.test(L().hash || '') || /^\/settings\/usage(\/|$)/.test(L().pathname || '') || scrapeTab();
+}
+
+// Text a person typed, or is typing, is theirs. Take it out of what is parsed.
+const QUOTA_EDITABLE = 'textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]';
+function withoutEditable(text) {
+  let out = text || '';
+  let boxes = [];
+  try { boxes = Array.from(document.querySelectorAll(QUOTA_EDITABLE)); } catch (e) { boxes = []; }
+  boxes.forEach((el) => {
+    [el.innerText, el.textContent, el.value].forEach((raw) => {
+      const own = (raw || '').trim();
+      if (own.length < 3) return;
+      own.split(/\n+/).map((line) => line.trim()).filter((line) => line.length >= 3)
+        .forEach((line) => { out = out.split(line).join(' '); });
+    });
+  });
+  return out;
+}
+
 function makeAgents() {
   if (!document.body) return { agents: [], waiting: true };
-  const T = (document.body.innerText || '') + '\n' + deepText(document.body);
+  const talk = conversationPage();
+  if (!quotaSurface()) return { agents: [], waiting: false };
+  if (talk && !location.hostname.includes('claude.ai')) return { agents: [], waiting: false };
+  const T = withoutEditable((document.body.innerText || '') + '\n' + deepText(document.body));
   const h = location.hostname;
   const g = (re) => { const m = T.match(re); return m ? m[1].trim() : null; };
   const pct = (re) => { const m = T.match(re); return m ? cursorClampPct(m[1]) : null; };
   const one = (a) => ({ agents: a ? [a] : [], waiting: false });
 
   if (h.includes('claude.ai')) {
-    const usageText = claudeUsageText() || T;
+    // Over a conversation only the usage view itself counts: a pop-up, or the
+    // block around its own headings. Elsewhere the page is the usage view, read
+    // without anything a person typed.
+    const usageText = claudeUsageText() || (talk ? '' : T);
     let parsed = parseClaudeUsage(usageText);
     if (parsed?.weekly == null && /settings\/usage/i.test(L().hash || '')) {
       const weekly = weeklyBarUsed('claude');
@@ -271,17 +341,25 @@ function pageText() {
   try {
     const usage = claudeUsageText();
     if (usage) return usage;
-    return (document.body.innerText || '') + '\n' + deepText(document.body);
+    return withoutEditable((document.body.innerText || '') + '\n' + deepText(document.body));
   } catch (e) { return document.body.innerText || ''; }
 }
 
+// Claude's usage view, as text, or ''. Two shapes are accepted, and only while
+// the address says the usage view is open:
+//   1. a pop-up (dialog) whose text reads like the usage view;
+//   2. the smallest block around the view's own headings ("Your usage",
+//      "Current session", …) that holds no message, no prompt box and no
+//      navigation. Layouts without a dialog role are read this way.
+// Quota wording inside a conversation or a draft never qualifies.
+const CLAUDE_PANEL_HEAD = /^(Your usage|Current session|This week|All models|Fresh week)\b/i;
 function claudeUsageText() {
   const h = (L().hostname || '');
-  if (!h.includes('claude.ai')) return '';
+  if (!h.includes('claude.ai') || !claudeUsageRoute()) return '';
   const fromNode = (node) => {
     if (!node) return '';
     try {
-      return ((node.innerText || '') + '\n' + deepText(node)).trim();
+      return withoutEditable(((node.innerText || '') + '\n' + deepText(node)).trim());
     } catch (e) {
       return ((node && node.innerText) || '').trim();
     }
@@ -307,7 +385,38 @@ function claudeUsageText() {
     const t = fromNode(roots[i]);
     if (looks(t) && /\d\s*%/.test(t)) return t;
   }
-  return '';
+  return fromNode(claudeUsageBlock(looks));
+}
+
+const CLAUDE_NOT_PANEL = '[data-testid="user-message"], .font-user-message, .font-claude-response, [data-is-streaming],'
+  + ' [data-test-render-count], nav, aside, form, fieldset, ' + QUOTA_EDITABLE;
+function claudeUsageBlock(looks) {
+  if (!document.body || !document.createTreeWalker || !document.body.closest) return null;
+  let messages = [];
+  try {
+    if (typeof extractMessagesFor === 'function') messages = extractMessagesFor({ sourceAgent: 'claude-chat' }, document).map((m) => m.el).filter(Boolean);
+  } catch (e) { messages = []; }
+  const foreign = (el) => {
+    try { if (el.closest(CLAUDE_NOT_PANEL)) return true; } catch (e) { return true; }
+    return messages.some((m) => m.contains(el));
+  };
+  const holdsForeign = (el) => {
+    try { if (el.querySelector(CLAUDE_NOT_PANEL)) return true; } catch (e) { return true; }
+    return messages.some((m) => el.contains(m));
+  };
+  const walker = document.createTreeWalker(document.body, 4);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const own = (node.nodeValue || '').trim();
+    if (own.length > 40 || !CLAUDE_PANEL_HEAD.test(own)) continue;
+    const head = node.parentElement;
+    if (!head || foreign(head)) continue;
+    for (let box = head; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+      if (holdsForeign(box)) break;
+      const t = (box.innerText || box.textContent || '');
+      if (looks(t) && /\d\s*%/.test(t)) return box;
+    }
+  }
+  return null;
 }
 
 // Quiet refresh opens /new?cawrefresh=1#settings/usage. Claude's SPA often
@@ -728,7 +837,7 @@ function tryOnce() {
 
 function isDispatchSurface() {
   const h = L().hostname || '';
-  const p = L().pathname || '';
+  const p = sitePath();
   const q = L().search || '';
   const hash = L().hash || '';
   if (h.includes('cursor.com') && /^\/agents(\/|$)/.test(p)) return true;
@@ -890,17 +999,54 @@ function pastePlain(el, prompt) {
   }
 }
 
+function composerVisible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
+  return r.width > 0 && r.height > 0;
+}
+
+// Every visible editor on the page that could take a prompt.
+function composerCandidates() {
+  const sels = 'textarea, [contenteditable="true"], [role="textbox"]';
+  const nodes = [];
+  const walk = (root) => {
+    if (!root) return;
+    if (root.querySelectorAll) {
+      const found = root.querySelectorAll(sels);
+      for (let i = 0; i < found.length; i++) if (nodes.indexOf(found[i]) < 0) nodes.push(found[i]);
+      const all = root.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) walk(all[i].shadowRoot);
+      }
+    }
+    if (root.shadowRoot) walk(root.shadowRoot);
+  };
+  walk(document);
+  if (document.body) walk(document.body);
+  return nodes.filter((el) => isFillableComposer(el) && composerVisible(el));
+}
+
+// The page's prompt box: the largest visible editor that is not a search field.
+// Dispatch's rule. Review-and-return does not trust size; see rtComposer().
+function findComposer() {
+  const nodes = composerCandidates();
+  let best = null;
+  let bestArea = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 240, height: 48 };
+    const area = (r.width || 0) * (r.height || 0);
+    if (area >= bestArea) { best = el; bestArea = area; }
+  }
+  return best;
+}
+
 function fillComposer(prompt) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
   if (!prompt || !inTopFrame() || !isDispatchSurface()) return null;
-  const visible = (el) => {
-    if (!el) return false;
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
-    return r.width > 0 && r.height > 0;
-  };
   const trySet = (el) => {
-    if (!el || !visible(el) || !isFillableComposer(el)) return false;
+    if (!el || !composerVisible(el) || !isFillableComposer(el)) return false;
     try {
       el.focus();
       if (el.isContentEditable) {
@@ -941,31 +1087,7 @@ function fillComposer(prompt) {
     } catch (e) {}
     return false;
   };
-  const sels = 'textarea, [contenteditable="true"], [role="textbox"]';
-  const nodes = [];
-  const walk = (root) => {
-    if (!root) return;
-    if (root.querySelectorAll) {
-      const found = root.querySelectorAll(sels);
-      for (let i = 0; i < found.length; i++) nodes.push(found[i]);
-      const all = root.querySelectorAll('*');
-      for (let i = 0; i < all.length; i++) {
-        if (all[i].shadowRoot) walk(all[i].shadowRoot);
-      }
-    }
-    if (root.shadowRoot) walk(root.shadowRoot);
-  };
-  walk(document);
-  if (document.body) walk(document.body);
-  let best = null;
-  let bestArea = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i];
-    if (!isFillableComposer(el) || !visible(el)) continue;
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 240, height: 48 };
-    const area = (r.width || 0) * (r.height || 0);
-    if (area >= bestArea) { best = el; bestArea = area; }
-  }
+  const best = findComposer();
   // Return the element we filled (not just a boolean) so the caller can submit it.
   return best && trySet(best) ? best : null;
 }

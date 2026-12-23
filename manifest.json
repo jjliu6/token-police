@@ -61,6 +61,18 @@
       "all_frames": false
     },
     {
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://grok.com/*",
+        "https://cursor.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": ["review.js", "roundtrip-workflow.js", "roundtrip-adapters.js", "roundtrip-page.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
       "matches": ["https://grok.com/*"],
       "js": ["grok-rest-tap.js"],
       "run_at": "document_start",

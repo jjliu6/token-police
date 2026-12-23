@@ -27,6 +27,9 @@
       noPanel: 'Chrome didn’t open the side panel. Click the Token Police icon in the toolbar.',
       moveHead: 'Time to move', moveBody: '{name} used {n}% of its quota in 2 hours.',
       done: 'Done', later: 'In 15 min', left: '{n}% left',
+      checkSel: 'Check selection', progress: 'See progress', view: 'See the reply', low: 'Quota is low', thisOne: 'Cross-check this answer',
+      whyBlank: 'Waiting for the first answer', whyBusy: 'Waiting for the answer to finish', whyUnclear: 'The last answer can’t be read here. Pick or paste it in the side panel.',
+      chip: 'Shortcut', chip0: 'Smart', chip1: 'Shield only', chip2: 'Always shown', unknown: 'unknown',
     },
     fr: {
       analytics: 'Analyses', quota: 'Quota disponible', basis: 'Limite la plus basse', check: 'Contre-expertise', ask: 'Dispatch', noAnalytics: 'Ouvrez les analyses depuis le panneau.', drag: 'Glisser pour déplacer',
@@ -39,6 +42,9 @@
       noPanel: 'Chrome n’a pas ouvert le panneau. Clique sur l’icône Token Police de la barre d’outils.',
       moveHead: 'Bouge un peu', moveBody: '{name} a utilisé {n} % de son quota en 2 heures.',
       done: 'Fait', later: 'Dans 15 min', left: '{n} % restant',
+      checkSel: 'Vérifier la sélection', progress: 'Voir l’avancement', view: 'Voir la réponse', low: 'Quota faible', thisOne: 'Contre-expertiser cette réponse',
+      whyBlank: 'En attente de la première réponse', whyBusy: 'En attente de la fin de la réponse', whyUnclear: 'La dernière réponse est illisible ici. Choisis-la ou colle-la dans le panneau.',
+      chip: 'Raccourci', chip0: 'Intelligent', chip1: 'Bouclier seul', chip2: 'Toujours affiché', unknown: 'inconnu',
     },
     zh: {
       analytics: '用量分析', quota: '可用额度', basis: '取各时段最低剩余比例', check: '交叉检查', ask: '指派', noAnalytics: '未能打开用量分析，请从侧栏重试。', drag: '拖动可调整位置',
@@ -51,6 +57,9 @@
       noPanel: 'Chrome 没有打开侧边栏，请点浏览器工具栏上的 Token Police 图标。',
       moveHead: '起来动一动', moveBody: '{name} 2 小时内用掉了 {n}% 额度。',
       done: '做完了', later: '15 分钟后', left: '剩 {n}%',
+      checkSel: '检查选段', progress: '查看进度', view: '查看意见', low: '额度偏低', thisOne: 'Cross-check 这条回答',
+      whyBlank: '等待第一条回答', whyBusy: '等待回答完成', whyUnclear: '这里读不出最后一条回答，可在侧栏里手动选择或粘贴。',
+      chip: '快捷按钮', chip0: '智能显示', chip1: '仅点盾牌', chip2: '始终显示', unknown: '未知',
     },
   };
 
@@ -154,7 +163,32 @@
     return true;
   }
 
-  const api = { siteQuotaId, quotaRows, quotaMenuEmpty, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText };
+  // What the shortcut next to the shield offers, from what the page shows and
+  // where a running task stands. `look` is the page's own reading; nothing is
+  // guessed: a blank or unfinished page gets a reason, not an old answer.
+  //   kind: selection | ready | working | done | blank | busy | unclear | none
+  function quickFor(look, selection, task, replyReady) {
+    if (task && task.role === 'source') return task.phase === 'deciding' ? { kind: 'done', label: 'view' } : { kind: 'working', label: 'progress' };
+    if (task && task.role === 'target') return replyReady ? { kind: 'done', label: 'view' } : { kind: 'working', label: 'progress' };
+    const state = (look && look.state) || 'none';
+    if (selection) return { kind: 'selection', label: 'checkSel' };
+    if (state === 'ready') return { kind: 'ready', label: 'check' };
+    if (state === 'blank') return { kind: 'blank', why: 'whyBlank' };
+    if (state === 'busy') return { kind: 'busy', why: 'whyBusy' };
+    if (state === 'unclear') return { kind: 'unclear', why: 'whyUnclear', label: 'check' };
+    return { kind: 'none', label: 'check' };
+  }
+
+  // Is the shortcut drawn right now? 0 smart: for a few seconds after
+  // something new, then only on hover or focus. 1: never. 2: always.
+  function chipShown(style, kind, fresh) {
+    if (!['selection', 'ready', 'done', 'working'].includes(kind)) return 'no';
+    if (style === 1) return 'no';
+    if (style === 2) return 'yes';
+    return fresh && kind !== 'working' ? 'yes' : 'peek';
+  }
+
+  const api = { siteQuotaId, quotaRows, quotaMenuEmpty, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText, quickFor, chipShown };
   try { globalThis.TPFloat = api; } catch (e) {}
 
   // ---- page side -----------------------------------------------------------
@@ -218,6 +252,24 @@
     @media(max-width:330px){.actions{grid-template-columns:1fr}.row{gap:5px}.cap span{display:none}}
     @media(prefers-reduced-motion:reduce){.core{transition:none}}
     @media(forced-colors:active){.badge,.card,.act,.x,.ln{forced-color-adjust:auto}.core{border:2px solid ButtonText}}
+    .chip{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;gap:6px;padding:10px 13px;border-radius:24px;border:1px solid #23453f;background:#173731;color:#fff;font-size:13px;font-weight:550;line-height:1;white-space:nowrap;box-shadow:0 5px 16px #153a3033}
+    .chip svg{width:16px;height:16px;color:#8ce2c6}
+    .chip:hover{background:#00594d}
+    .chip.new{background:#00665b}
+    .chip.low{background:#924a1c;border-color:#a65a28}
+    .chip.peek{display:none}
+    .wrap:is(:hover,:focus-within) .chip.peek{display:inline-flex}
+    .mark{position:absolute;right:0;top:0;width:13px;height:13px;border-radius:50%;background:#00846b;border:2px solid #fff;pointer-events:none}
+    .why{font-size:12px;color:var(--muted);line-height:1.45}
+    .set{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+    .set select{font:inherit;font-size:12px;color:var(--ink);background:var(--button);border:1px solid var(--line);border-radius:8px;padding:5px 8px;cursor:pointer}
+    .act:disabled{opacity:.5;cursor:default;filter:none}
+    .entry{position:fixed;z-index:2147482999;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;border:1px solid #cfe3da;background:#e4f3ec;color:#00665b;font-size:13px;font-weight:560;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px #16393414}
+    .entry[hidden]{display:none}
+    .entry:hover{background:#d5ecdf}
+    .entry svg{width:15px;height:15px}
+    .entry.dark{background:#173731;border-color:#23453f;color:#d6f5ea}
+    @media print{.entry{display:none!important}}
     .msg{font-size:12px;color:var(--low)}
     .big{font-size:15px;font-weight:600}
     .btns{display:flex;gap:8px}
@@ -228,6 +280,7 @@
   const state = {
     lang: 'en', agents: {}, enabled: {}, pos: null, nudge: null,
     menu: false, panelMsg: '', hidden: false, built: false, shortcut: '',
+    chipStyle: 0, quick: { kind: 'none' }, look: null, selection: null, fresh: false, lowSeen: false, entryEl: null,
   };
   const isMac = /Mac|iPhone|iPad/.test((navigator && (navigator.platform || navigator.userAgent)) || '');
   const t = (k, v) => fmt((STR[state.lang] || STR.en)[k] || STR.en[k] || k, v);
@@ -240,7 +293,7 @@
     try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
   }
 
-  let host, root, wrap;
+  let host, root, wrap, entry;
 
   function log(event, extra) {
     try { chrome.runtime.sendMessage(Object.assign({ type: 'featureLog', event }, extra || {}), () => void chrome.runtime.lastError); } catch (e) {}
@@ -292,13 +345,22 @@
     wrap.className = 'wrap';
     root.appendChild(wrap);
     (document.body || document.documentElement).appendChild(host);
+    entry = h('button', { class: 'entry', 'data-a': 'entry', hidden: true });
+    root.appendChild(entry);
+    entry.addEventListener('click', onClick);
+    // Pressing our own buttons must not drop a text selection on the page.
+    const keepSelection = (e) => { if (e.target && e.target.closest && e.target.closest('.chip, .entry')) e.preventDefault(); };
+    wrap.addEventListener('mousedown', keepSelection);
+    entry.addEventListener('mousedown', keepSelection);
     wrap.addEventListener('click', onClick);
+    wrap.addEventListener('change', onChange);
     wrap.addEventListener('pointerdown', onPointerDown);
     if (!resizeBound) { window.addEventListener('resize', () => { if (state.built) place(); }); resizeBound = true; }
     state.built = true;
   }
 
   function teardown() {
+    clearTimeout(freshTimer);
     if (host && host.parentNode) host.parentNode.removeChild(host);
     state.built = false;
     state.menu = false;
@@ -337,6 +399,7 @@
     const siteId = siteQuotaId(location.hostname, location.pathname);
     const sitePct = siteId && state.enabled[siteId] !== false ? pctOf(state.agents[siteId]) : null;
     const pending = nudgeVisible(state.nudge, now);
+    const q = state.quick;
     const inset = 3;
     const side = SIZE - inset * 2;
     const radius = 16;
@@ -350,10 +413,22 @@
     const badgeLabel = t('open') + (sitePct == null ? '' : ' · ' + t('left', { n: sitePct }));
     const badge = h('button', { class: 'badge', 'data-a': 'toggle', 'aria-label': badgeLabel, 'aria-haspopup': 'dialog', 'aria-expanded': state.menu ? 'true' : 'false', title: t('title') + ' · ' + t('drag') }, [
       ring,
-      h('span', { class: 'core' }, [shield(), sitePct == null ? null : h('span', { class: 'core-pct', text: sitePct + '%' })]),
+      h('span', { class: 'core' }, [shield(), sitePct == null ? (siteId ? h('span', { class: 'core-pct', text: '\u2014' }) : null) : h('span', { class: 'core-pct', text: sitePct + '%' })]),
       pending && state.menu ? h('span', { class: 'dot' }) : null,
+      q.kind === 'done' ? h('span', { class: 'mark' }) : null,
     ]);
     const kids = [badge];
+    // The shortcut: one tap to the next step, without opening the menu.
+    const low = q.kind === 'ready' && sitePct != null && sitePct <= 10 && !state.lowSeen;
+    const shown = state.menu || pending ? 'no' : chipShown(state.chipStyle, q.kind, state.fresh);
+    if (shown !== 'no') {
+      const side = cardPlacement(p, window.innerWidth, window.innerHeight).alignRight ? 'right' : 'left';
+      kids.push(h('button', { class: 'chip' + (shown === 'peek' ? ' peek' : '') + (q.kind === 'done' ? ' new' : '') + (low ? ' low' : ''), 'data-a': low ? 'toggle' : 'quick',
+        style: `${side}:${SIZE + 7}px`, title: low ? t('low') : (t(q.label) + (q.kind === 'ready' ? keyHint() : '')) }, [
+        glyph(q.kind === 'working' || low ? 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2' : 'm4 6 3 3 5-5 M4 15l3 3 5-5 M14 8h6 M14 17h6'),
+        low ? t('low') : t(q.label),
+      ]));
+    }
     if (state.menu) kids.push(menuCard(p));
     else if (pending) kids.push(nudgeCard(p));
     wrap.replaceChildren(...kids);
@@ -380,14 +455,17 @@
         h('button', { class: 'act primary', 'data-a': 'analytics' }, [
           glyph('M4 19V12 M11 19V5 M18 19V9'), h('span', { text: t('analytics') }), glyph('M6 18 18 6 M6 6h12v12'),
         ]),
-        h('button', { class: 'act', 'data-a': 'crosscheck', title: t('cc') + keyHint() }, [
-          glyph('M4 8h15l-4-4 M20 16H5l4 4'), t('check'),
+        h('button', { class: 'act', 'data-a': 'quick', title: t('cc') + keyHint(), disabled: state.quick.kind === 'blank' || state.quick.kind === 'busy' }, [
+          glyph('M4 8h15l-4-4 M20 16H5l4 4'), t(state.quick.label || 'check'),
         ]),
         h('button', { class: 'act', 'data-a': 'dispatch', title: t('dp') }, [
           glyph('M21 3 3 11l8 2 2 8 8-18 M11 13 21 3'), t('ask'),
         ]),
       ]),
+      state.quick.why ? h('div', { class: 'why', 'data-why': state.quick.kind, text: t(state.quick.why) }) : null,
       state.panelMsg ? h('div', { class: 'msg', role: 'status', text: state.panelMsg }) : null,
+      h('label', { class: 'set' }, [h('span', { text: t('chip') }), h('select', { 'data-a': 'chipstyle', 'aria-label': t('chip') },
+        [0, 1, 2].map((i) => h('option', { value: i, selected: i === state.chipStyle, text: t('chip' + i) })))]),
       h('div', { class: 'ft' }, [
         h('button', { class: 'ln', 'data-a': 'panel', text: t('panel') }),
         h('button', { class: 'ln', 'data-a': 'hide', title: t('hideTip'), text: t('hide') }),
@@ -478,7 +556,18 @@
       return;
     }
     if (a === 'close') { state.menu = false; render(); return; }
-    if (a === 'crosscheck' || a === 'dispatch' || a === 'panel') { openPanel(a === 'panel' ? null : a); return; }
+    if (a === 'quick' || a === 'entry') {
+      // Say which answer, and which part of it, before the panel reads the page.
+      const api = pageApi();
+      const sel = a === 'entry' ? (state.entryEl && api ? api.selectionIn([state.entryEl]) : null) : state.selection;
+      const el = a === 'entry' ? state.entryEl : (sel ? sel.el : null);
+      if (api) api.pick(el && el.isConnected ? el : null, sel ? sel.text : '');
+      state.fresh = false;
+      log('float_action', { action: a === 'entry' ? 'answer_entry' : 'quick_' + state.quick.kind });
+      openPanel('crosscheck');
+      return;
+    }
+    if (a === 'dispatch' || a === 'panel') { openPanel(a === 'panel' ? null : a); return; }
     if (a === 'analytics') {
       log('float_action', { action: 'analytics' });
       chrome.runtime.sendMessage({ type: 'openAnalytics' }, (reply) => {
@@ -510,6 +599,100 @@
       render();
     }
   }
+
+  function onChange(e) {
+    const el = e.target && e.target.closest ? e.target.closest('[data-a="chipstyle"]') : null;
+    if (!el) return;
+    state.chipStyle = Number(el.value) || 0;
+    try { chrome.storage.local.set({ floatChip: state.chipStyle }); } catch (err) {}
+    render();
+  }
+
+  // ---- what the page shows ---------------------------------------------------
+  // Read from the page that is already here: no request leaves it and nothing
+  // is asked of the worker. Looked at again after the things that change it.
+
+  const pageApi = () => { try { return globalThis.rtPageApi || null; } catch (e) { return null; } };
+  let freshTimer = null;
+  let hovered = null;
+
+  function scan() {
+    if (!alive() || state.hidden || !state.built) return;
+    const api = pageApi();
+    let look = null, selection = null, task = null, ready = false;
+    if (api) {
+      try {
+        task = api.task();
+        look = api.look();
+        // A selection counts inside any finished answer, the last one only once it is done.
+        const done = look.state === 'busy' ? look.answers.slice(0, -1) : look.answers;
+        selection = task ? null : api.selectionIn(done);
+        ready = api.replyReady();
+      } catch (e) { look = null; }
+    }
+    const quick = quickFor(look, selection, task, ready);
+    const sig = quick.kind + '|' + (selection ? selection.text.length + ':' + selection.text.slice(0, 24) : '') + '|' + (look && look.last ? look.answers.length : 0);
+    state.look = look;
+    state.selection = selection;
+    const changed = sig !== state.sig;
+    state.sig = sig;
+    if (changed) {
+      state.quick = quick;
+      // Something new to act on: show the shortcut for a moment.
+      if (['ready', 'selection', 'done'].includes(quick.kind)) {
+        state.fresh = true;
+        clearTimeout(freshTimer);
+        freshTimer = setTimeout(() => { state.fresh = false; if (quick.kind === 'ready') state.lowSeen = true; render(); }, 4800);
+      }
+      render();
+    }
+    placeEntry();
+  }
+
+  // The small entry under an answer. It belongs to the answer the pointer is
+  // on, or to the last finished one, and starts a check of exactly that one.
+  function placeEntry() {
+    if (!entry) return;
+    const look = state.look;
+    const task = pageApi() && pageApi().task();
+    let el = null;
+    if (look && !task && look.answers.length && state.chipStyle !== 1) {
+      const done = look.state === 'busy' ? look.answers.slice(0, -1) : look.answers;
+      el = hovered && done.includes(hovered) ? hovered : (look.state === 'ready' ? look.last : null);
+    }
+    const rect = el && el.isConnected ? el.getBoundingClientRect() : null;
+    const fits = rect && rect.width > 80 && rect.bottom > 40 && rect.bottom < window.innerHeight - 34;
+    if (!fits) { entry.hidden = true; state.entryEl = null; return; }
+    if (state.entryEl !== el || entry.hidden) {
+      entry.replaceChildren(glyph('m4 6 3 3 5-5 M4 15l3 3 5-5 M14 8h6 M14 17h6'), document.createTextNode(el === look.last ? t('check') : t('thisOne')));
+      entry.setAttribute('aria-label', t('thisOne'));
+      entry.classList.toggle('dark', !(state.theme === 'light' || (state.theme !== 'dark' && light.matches)));
+    }
+    state.entryEl = el;
+    entry.hidden = false;
+    const width = entry.offsetWidth || 120;
+    entry.style.left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width)) + 'px';
+    entry.style.top = (rect.bottom + 4) + 'px';
+  }
+
+  let scanSoon = null;
+  const later = (ms) => { clearTimeout(scanSoon); scanSoon = setTimeout(scan, ms); };
+  document.addEventListener('selectionchange', () => later(250));
+  document.addEventListener('pointerup', () => later(120), true);
+  document.addEventListener('keyup', () => later(300), true);
+  window.addEventListener('scroll', () => { if (state.built && !entry.hidden) placeEntry(); }, { capture: true, passive: true });
+  let moveAt = 0;
+  document.addEventListener('pointermove', (e) => {
+    const now = Date.now();
+    if (now - moveAt < 160 || !state.look || !state.look.answers.length) return;
+    moveAt = now;
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.indexOf(host) >= 0) return;
+    const on = state.look.answers.find((a) => a.contains(e.target)) || null;
+    if (on && on !== hovered) { hovered = on; placeEntry(); }
+  }, { capture: true, passive: true });
+  // The worker tells the page when its task moved on; look again then.
+  chrome.runtime.onMessage.addListener((message) => { if (message && (message.type === 'rtState' || message.type === 'rtForget')) later(60); });
 
   // Close the menu on a click anywhere else on the page, or on Escape.
   document.addEventListener('pointerdown', (e) => {
@@ -549,12 +732,13 @@
 
   const quotaKeys = ['agents', 'analyticsCtl', 'latestAttempts'];
   const readings = {};
-  const KEYS = ['uiTheme', 'floatBadge', 'floatPos', ...quotaKeys, 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
+  const KEYS = ['uiTheme', 'floatBadge', 'floatPos', 'floatChip', ...quotaKeys, 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
   chrome.storage.local.get(KEYS, (res) => {
     res = res || {};
     state.theme = res.uiTheme;
     state.hidden = res.floatBadge === false;
     state.pos = res.floatPos || null;
+    state.chipStyle = [0, 1, 2].includes(res.floatChip) ? res.floatChip : 0;
     for (const k of quotaKeys) readings[k] = res[k];
     state.agents = quotaMapForView(readings);
     state.enabled = res.enabledAgents || {};
@@ -562,6 +746,7 @@
     state.nudge = res.moveNudge || null;
     state.shortcut = typeof res.crosscheckShortcut === 'string' ? res.crosscheckShortcut : '';
     render();
+    scan();
     maybeLogNudge();
   });
 
@@ -571,6 +756,7 @@
       let dirty = false;
       if (changes.uiTheme) { state.theme = changes.uiTheme.newValue; dirty = true; }
       if (changes.floatBadge) { state.hidden = changes.floatBadge.newValue === false; dirty = true; }
+      if (changes.floatChip) { state.chipStyle = [0, 1, 2].includes(changes.floatChip.newValue) ? changes.floatChip.newValue : 0; dirty = true; }
       if (quotaKeys.some(k => changes[k])) {
         for (const k of quotaKeys) if (changes[k]) readings[k] = changes[k].newValue;
         state.agents = quotaMapForView(readings);
@@ -606,4 +792,7 @@
     if (lost) state.built = false;
     if (moved || lost || (ticks % 20 === 0 && !drag)) render();
   }, 3000);
+  // The page's own state (a new answer, one that finished) has no event to
+  // listen for; a light look while the tab is visible is enough.
+  setInterval(() => { if (alive() && document.visibilityState === 'visible' && !drag) scan(); }, 1500);
 })();

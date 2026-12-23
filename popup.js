@@ -1375,6 +1375,9 @@ function clearFailShot() {
 function render() {
   chrome.storage.local.get(['agents', 'analyticsCtl', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'uiTheme', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
     const map = quotaMapForView(res);
+    // The Cross-check card shows each reviewer's remaining quota from this.
+    quotaViewNow = map;
+    if (typeof renderRoundtrip === 'function') renderRoundtrip();
     const hist = res.history || [];
     const en = res.enabledAgents || {};
     const shown = ORDER.filter((id) => en[id] !== false);
@@ -2757,10 +2760,15 @@ if (chrome.storage && chrome.storage.local && chrome.storage.local.get) {
 // Cross-check or Dispatch unfolded. Collect it on load, and listen in case the
 // panel was already open. ids dedupe the two paths.
 let lastPanelIntentId = null;
+// The latest trusted quota readings, as the cards show them.
+let quotaViewNow = {};
+
 function applyPanelIntent(it) {
   if (!it || !it.intent || it.id === lastPanelIntentId) return;
   lastPanelIntentId = it.id;
-  if (it.intent === 'crosscheck') setCrosscheckOpen(true);
+  // From the badge, an answer's own entry or the shortcut: go to the page the
+  // user is on and read what they pointed at.
+  if (it.intent === 'crosscheck') { if (typeof rtArrive === 'function') rtArrive(); setCrosscheckOpen(true); }
   else if (it.intent === 'dispatch') setDispatchOpen(true);
 }
 function collectPanelIntent(msg) {

@@ -45,8 +45,7 @@ async function toDeciding(h, a, b, opts) {
   return { A, B };
 }
 async function giveBack(h) {
-  await h.panel.click('#rt-return');
-  await h.panel.waitForSelector('#rt-back');
+  await h.backDraft();
   const text = await h.panel.inputValue('#rt-back');
   await h.panel.click('#rt-return-fill');
   await h.settled();
@@ -272,7 +271,7 @@ for (const [key, [a, change]] of Object.entries(goingBack)) add('04', `return st
 add('04', 'typing while the write is on its way wins', async (h) => {
   const { A } = await toDeciding(h, 'claude-chat', 'chatgpt');
   await h.worker.evaluate(() => { const real = rtRuntime.permit; rtRuntime.permit = async (x) => { const r = await real(x); await new Promise((f) => setTimeout(f, 1500)); rtRuntime.permit = real; return r; }; });
-  await h.panel.click('#rt-return'); await h.panel.waitForSelector('#rt-back'); await h.panel.click('#rt-return-fill');
+  await h.backDraft(); await h.panel.click('#rt-return-fill');
   await A.waitForTimeout(1300);
   await A.evaluate(() => site.type('正在打字'));
   await h.settled();
@@ -453,9 +452,10 @@ add('07', 'Dispatch with auto-send still fills and sends as before', async (h) =
   await page.waitForTimeout(1500);
   assert.equal((await h.site(page)).sends, 1);
 }, { fresh: true, local: { dispatchAutoSend: true, dispatchKind: 'chat', dispatchSelected: [] } });
-add('07', 'with the experiment off, Cross-check opens and reads as before', async (h) => {
+add('07', 'unticking the new check brings back the older whole-conversation review, as before', async (h) => {
   await h.panel.click('#crosscheck-toggle');
-  assert.equal(await h.panel.isChecked('#rt-enable'), false);
+  assert.equal(await h.panel.isChecked('#rt-enable'), true, 'the new check is what opens');
+  await h.panel.uncheck('#rt-enable');
   assert(await h.panel.isHidden('#rt-card') && await h.panel.isVisible('#crosscheck-go') && await h.panel.isHidden('#rt-resume'));
   await h.panel.check('#rt-enable');
   assert(await h.panel.isVisible('#rt-card') && await h.panel.isHidden('#crosscheck-go'));
@@ -468,10 +468,10 @@ add('07', 'keyboard only, focus follows each step', async (h) => {
   const A = await h.openSource('chatgpt'); h.serveReviewer('gemini');
   await h.openCard(); await h.read(A);
   const tab = async (sel) => { for (let i = 0; i < 40; i++) { if (await h.panel.evaluate((s) => document.activeElement.matches(s), sel)) return; await h.panel.keyboard.press('Tab'); } throw new Error('cannot reach ' + sel); };
-  await h.panel.focus('#rt-source');
+  await h.panel.focus('#rt-mode-logic');
   await tab('#rt-target'); await h.panel.keyboard.type('Gemini');
-  assert.equal(await h.panel.locator('#rt-fill').count(), 0, 'no button for a choice that is still being made');
-  await h.panel.waitForSelector('#rt-fill');
+  assert(await h.panel.isDisabled('#rt-fill'), 'the button waits for a choice that is still being made');
+  await h.panel.waitForFunction(() => rtFrozen() && !document.querySelector('#rt-fill').disabled);
   assert(await h.panel.evaluate(() => rtFrozen() && rtUi.target === 'gemini'));
   assert.equal(await h.panel.evaluate(() => document.activeElement.id), 'rt-target', 'a redraw keeps the place');
   await tab('#rt-fill');
@@ -479,8 +479,7 @@ add('07', 'keyboard only, focus follows each step', async (h) => {
   const B = await opened; await h.settled();
   assert.equal(await h.panel.evaluate(() => document.activeElement.id), 'rt-title');
   await h.send(B); await answered(B); await h.panel.bringToFront();
-  await tab('#rt-collect'); await h.panel.keyboard.press('Enter'); await h.panel.waitForSelector('#rt-return');
-  await tab('#rt-return'); await h.panel.keyboard.press('Enter'); await h.panel.waitForSelector('#rt-back');
+  await tab('#rt-collect'); await h.panel.keyboard.press('Enter'); await h.panel.waitForSelector('#rt-return-fill');
   await tab('#rt-return-fill'); await h.panel.keyboard.press('Enter'); await h.settled();
   assert((await h.site(A)).model.includes(BACK));
 });
@@ -489,7 +488,7 @@ add('07', 'no overflow at any width, language, theme or step', async (h) => {
     for (const lang of ['zh', 'en', 'fr']) for (const theme of ['light', 'dark']) {
       await h.worker.evaluate((p) => chrome.storage.local.set(p), { uiLang: lang, uiTheme: theme });
       await h.panel.waitForFunction(([l, x]) => document.documentElement.lang.startsWith(l) && document.documentElement.dataset.theme === x, [lang, theme]);
-      for (const width of [320, 380, 600]) {
+      for (const width of [320, 360, 390, 420, 600]) {
         await h.panel.setViewportSize({ width, height: 760 });
         const bad = await h.panel.evaluate(() => [...document.querySelectorAll('#rt-card *')].filter((el) => {
           const r = el.getBoundingClientRect();
@@ -498,10 +497,6 @@ add('07', 'no overflow at any width, language, theme or step', async (h) => {
         assert.deepEqual(bad, [], `${step} ${lang} ${theme} ${width}`);
         assert(!(await h.panel.innerText('#rt-card')).match(/\brt[A-Z]\w+|\{\w+\}|\bnull\b|undefined/), `${step} ${lang}: stray text`);
         assert.deepEqual(await h.panel.evaluate(() => [...document.querySelectorAll('#crosscheck-float .body > :not(.rt)')].filter((el) => el.getClientRects().length).map((el) => el.id || el.innerText)), [], 'the old form is out of sight');
-        if (step === 'compare') {
-          const cols = await h.panel.evaluate(() => getComputedStyle(document.querySelector('.rt-compare')).gridTemplateColumns.split(' ').length);
-          assert.equal(cols, width === 600 ? 2 : 1, `compare at ${width}`);
-        }
       }
     }
     await h.panel.setViewportSize({ width: 420, height: 900 });
@@ -510,8 +505,7 @@ add('07', 'no overflow at any width, language, theme or step', async (h) => {
   };
   await begin(h, 'claude-chat', 'grok-build-code'); await look('preview');
   const B = await h.fill('grok-build-code'); await look('waiting');
-  await h.send(B); await answered(B); await h.collect(); await look('compare');
-  await h.panel.click('#rt-return'); await h.panel.waitForSelector('#rt-back'); await look('return');
+  await h.send(B); await answered(B); await h.collect(); await look('decide');
 }, { fresh: true });
 
 // --- 08, 09 Degrading on the page --------------------------------------------------------------------
@@ -538,7 +532,7 @@ add('09', 'a Grok page whose mode cannot be read belongs to neither entry', asyn
 add('08', 'both ends by hand: copy, paste, copy', async (h) => {
   await h.context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: h.url('').replace(/\/$/, '') }).catch(() => {});
   await h.openCard();
-  await h.panel.selectOption('#rt-source', 'manual');
+  await h.unfold('#rt-source-box'); await h.panel.selectOption('#rt-source', 'manual');
   await h.panel.selectOption('#rt-manual-from', 'codex');
   await h.panel.fill('#rt-manual-q', '问题'); await h.panel.fill('#rt-manual-a', '回答'); await h.panel.click('#rt-manual-use');
   await h.panel.waitForSelector('#rt-target'); await h.choose('cursor');
@@ -546,7 +540,7 @@ add('08', 'both ends by hand: copy, paste, copy', async (h) => {
   await h.panel.click('#rt-copy-request'); await h.panel.waitForSelector('#rt-note');
   assert.equal(await h.note(), await h.text('rtCopied'));
   await h.panel.fill('#rt-paste', '意见'); await h.panel.click('#rt-paste-use'); await h.settled();
-  await h.panel.click('#rt-return'); await h.panel.waitForSelector('#rt-back');
+  await h.backDraft();
   assert.equal(await h.panel.locator('#rt-return-fill').count(), 0, 'an unverified author is never filled');
   await h.panel.click('#rt-copy-back'); await h.panel.click('#rt-end'); await h.settled();
   assert.equal(await h.phase(), null);

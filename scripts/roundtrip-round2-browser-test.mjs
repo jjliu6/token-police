@@ -45,8 +45,7 @@ async function toDeciding(h, a, b, opts) {
   return { A, B };
 }
 async function giveBack(h) {
-  await h.panel.click('#rt-return');
-  await h.panel.waitForSelector('#rt-back');
+  await h.backDraft();
   const text = await h.panel.inputValue('#rt-back');
   await h.panel.click('#rt-return-fill');
   await h.settled();
@@ -371,7 +370,7 @@ add('P0-05', 'Cancel pressed while the reviewer tab is still opening: the text n
 add('P0-05', 'Cancel pressed while the review is being written back', async (h) => {
   const { A } = await toDeciding(h, 'claude-chat', 'chatgpt');
   await slowPermit(h, 2500);
-  await h.panel.click('#rt-return'); await h.panel.waitForSelector('#rt-back'); await h.panel.click('#rt-return-fill');
+  await h.backDraft(); await h.panel.click('#rt-return-fill');
   await A.waitForTimeout(1200);
   await pressEnd(h);
   assert.equal(await title(h), await h.text('rtDoneCancelled'));
@@ -453,7 +452,7 @@ add('P1-01 guard', 'storage that can neither delete nor overwrite: the card says
 // --- P1-02 Permission and what the card promises -----------------------------------------------
 add('P1-02', 'site access taken away after the decision: the review is not written back', async (h) => {
   const { A } = await toDeciding(h, 'gemini', 'chatgpt');
-  await h.panel.click('#rt-return'); await h.panel.waitForSelector('#rt-back');
+  await h.backDraft();
   await h.worker.evaluate(() => { self.realAllowed = rtSiteAllowed; rtSiteAllowed = async () => false; });
   await h.panel.click('#rt-return-fill'); await h.settled();
   const s = await h.site(A);
@@ -466,6 +465,7 @@ add('P1-02', 'before a page has been through a step, the card says "to be checke
   const [auto, pending] = [await h.text('rtAuto'), await h.text('rtToCheck')];
   const labels = () => h.panel.evaluate(() => [...document.querySelectorAll('.rt-steps b')].map((b) => b.textContent));
   assert.deepEqual(await labels(), [auto, pending, pending, pending]);
+  await h.unfold('#rt-source-box');
   assert(await h.panel.isVisible('#rt-steps-hint'));
 });
 

@@ -73,17 +73,21 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
     await h.panel.bringToFront();
     if (await h.panel.locator('#crosscheck-float').isHidden()) await h.panel.click('#crosscheck-toggle');
     if (!(await h.panel.isChecked('#rt-enable'))) await h.panel.check('#rt-enable');
-    await h.panel.waitForSelector('#rt-source');
+    await h.panel.waitForSelector('#rt-source', { state: 'attached' });
   };
+  h.unfold = (sel) => h.panel.evaluate((q) => { const d = document.querySelector(q); if (d && !d.open) d.open = true; }, sel);
   h.tabOf = (page) => h.worker.evaluate(async (url) => (await chrome.tabs.query({})).filter((t) => t.url === url).map((t) => t.id).pop(), page.url());
   h.read = async (page) => {
     const id = await h.tabOf(page);
     // The list is taken when the card opens; reopen it to see new tabs.
     if (!(await h.panel.locator(`#rt-source option[value="${id}"]`).count())) { await h.panel.click('#crosscheck-close'); await h.panel.click('#crosscheck-toggle'); await h.panel.waitForSelector(`#rt-source option[value="${id}"]`, { state: 'attached' }); }
+    // The conversation picker sits in a folded section.
+    await h.unfold('#rt-source-box');
     await h.panel.selectOption('#rt-source', String(id));
     await h.panel.waitForFunction(() => document.querySelector('#rt-target') || document.querySelector('#rt-note'));
+    await h.unfold('#rt-pair');
   };
-  h.choose = async (id) => { await h.panel.selectOption('#rt-target', id); await h.panel.waitForSelector('#rt-fill, #rt-byhand, #rt-note'); };
+  h.choose = async (id) => { await h.panel.selectOption('#rt-target', id); await h.panel.waitForFunction((want) => rtUi.target === want && (rtFrozen() || !!rtUi.note || !!(rtUi.run && rtUi.run.reasonCode)), id); await h.panel.waitForSelector('#rt-fill, #rt-byhand, #rt-note, #rt-reason'); };
   h.newTab = (id) => context.waitForEvent('page', { predicate: (p) => p !== h.panel, timeout: 20000 });
   // Grok's Build mode is the user's to choose: the page opens in Auto, and the
   // person at the keyboard picks Build while the extension waits and watches.
@@ -104,7 +108,9 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
   h.send = async (page) => { await page.bringToFront(); await page.click('#send'); };
   h.site = (page) => page.evaluate(() => ({ sends: site.sends.length, trusted: site.sends.every((s) => s.trusted), enters: site.enters, submits: site.submits, model: site.model, writes: site.writes, mode: site.mode, path: location.pathname + location.search,
     clicks: site.clicks.filter((c) => !c.trusted).map((c) => c.what), userClicks: site.clicks.filter((c) => c.trusted).map((c) => c.what) }));
-  h.collect = async () => { await h.panel.bringToFront(); await h.panel.click('#rt-collect'); await h.settled(); };
+  h.collect = async () => { await h.panel.bringToFront(); await h.panel.click('#rt-collect'); await h.settled(); await h.unfold('#rt-pair'); await h.unfold('#rt-back-box'); };
+  // The return draft is ready as soon as the review is in; open it to read or edit.
+  h.backDraft = async () => { await h.panel.waitForSelector('#rt-back', { state: 'attached' }); await h.unfold('#rt-back-box'); };
   // Back to a blank slate between tests, without a new browser.
   h.reset = async () => {
     // End whatever is left, and take the one-time "it expired" notice with it.

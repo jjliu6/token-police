@@ -1,6 +1,6 @@
 # Token Police — Shared development roadmap / 共享开发计划
 
-Last updated: 2026-12-21 (Asia/Shanghai). **This is the living execution index**: every coding agent must read and update it following [AGENTS.md](../AGENTS.md). Detailed product decisions, acceptance criteria and estimates: [2026-12-21 product design](product-design/2026-12-21-ui-quota-collection-roadmap.md). This document and design are currently proposed via [#95](https://github.com/jjliu6/token-police/pull/95); work from the latest branch/PR state, not an old copy. Dates are planning estimates, not release promises.
+Last updated: 2026-12-23 (Asia/Shanghai). **This is the living execution index**: every coding agent must read and update it following [AGENTS.md](../AGENTS.md). Detailed product decisions, acceptance criteria and estimates: [2026-12-21 product design](product-design/2026-12-21-ui-quota-collection-roadmap.md). This document and design are currently proposed via [#95](https://github.com/jjliu6/token-police/pull/95); work from the latest branch/PR state, not an old copy. Dates are planning estimates, not release promises.
 
 ## Product guardrails
 
@@ -43,6 +43,7 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 | P1-03 | 12/28–31 | Proposed 24–48h pilot: 60m vs 15m transient vs 15m resident | BLOCKED — approval required | Coverage, freshness, requests, memory/CPU, storage, stop criteria, masked results |
 | P1-04 | 01/04–08 | Extended internal pilot if P1-03 passes | TODO — Cursor (planned) | Consent UI, health, retention, pause/restart and migration, no false precision |
 | P2-01 | 01/11 onward | Incremental advanced analytics/research | TODO — product owner + Cursor research | Prioritize proven data/adapter quality; longitudinal use, activity and export with confidence; avoid scope creep |
+| P2-02 | Unscheduled | [Weekly unused quota, useful batch work and subscription review](product-design/2026-12-23-weekly-unused-quota.md) | TODO — unassigned, proposal only · `docs/weekly-unused-quota-2026-12-23` | Reuse #97 cycle metrics. First validate week attribution, coverage, peak pressure and deduplication with synthetic cases (1–2 dev days estimated). Advice only after evidence checks. |
 
 ## Update protocol / Agent handoff
 
@@ -52,7 +53,8 @@ States: TODO / IN PROGRESS / BLOCKED / DRAFT-TESTED / REVIEW / DONE (accepted in
 4. New scope must get a stable ID, rationale, prerequisites, acceptance criteria and tentative estimate. Preserve historical decisions in dated notes, but only this board tracks current status.
 5. Distinguish verified implementation, draft/tested, approved merge, and public release. Never claim real account validation from mocks or assume old task state.
 
-### Latest handoff (2026-12-21)
+### Latest handoff (2026-12-23)
+- 2026-12-23 · P2-02 recorded as a product idea. Documentation only, no app tests or live collection. Next step is a synthetic weekly report if prioritized. No change to P0/P1 ownership, scope or release gates.
 - Product owner approved overall UI direction, targeted non-programmers, and wanted shared development planning plus cross-device account usage insight. Important details saved in dated design.
 - #95 proposed documentation and collaboration rules; #96 tested only quota selection foundation. Neither is merged. Production code, release and Pages deployment untouched by these drafts.
 - Integration includes #89/#96 and the #95 handoff. Do not separately merge these or the UI reference. Synthetic QA is not production verification.

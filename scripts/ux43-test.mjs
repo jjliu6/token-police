@@ -201,6 +201,48 @@ await test('A too long is refused whole, never shortened', async () => {
   assert.equal(w.record.outbound.text.length, long.length);
 });
 
+await test('R a reply to a whole-conversation task may be as long as what went out; a single exchange keeps its own limit; nothing is cut', async () => {
+  const pairMax = get(core, 'CROSSCHECK_COMPOSER_MAX'), threadMax = get(core, 'RT_THREAD_MAX');
+  const reply = (n) => 'r'.repeat(n);
+  const collected = async (thread, size) => {
+    const w = world();
+    w.port.collectReply = async () => ({ ok: true, text: reply(size), conversationId: 'conv-b', docId: 'doc-b' });
+    let run, text;
+    if (thread) ({ run, text } = await prepared(w, 'second', 'gemini'));
+    else {
+      const s = await w.rt.start({ tabId: 5 });
+      const body = get(core, 'rtWorkflow')().request({ question: 'Q', answer: 'A' }, 'en', '', { mode: 'fact' });
+      const p = await w.rt.prepare({ ...at(s.run), targetId: 'gemini', body, options: { mode: 'fact', scope: 'pair' } });
+      run = p.run; text = body;
+    }
+    const f = await w.rt.confirmFill({ ...at(run), targetId: 'gemini', text, handoff: 'auto' });
+    assert(f.ok, JSON.stringify(f).slice(0, 200));
+    return w;
+  };
+  // 8,001 to 30,000: refused for one exchange, brought back for a whole conversation.
+  for (const size of [pairMax + 1, 20000, threadMax - 400]) {
+    const w = await collected(true, size);
+    const back = await w.rt.bringBack({ tabId: 77, lang: 'en', name: 'Gemini' });
+    assert(back.ok && back.ended === 'returned', `${size}: ${JSON.stringify({ ok: back.ok, reason: back.reason })}`);
+    const wrote = w.calls.find((c) => c[0] === 'restore')[3];
+    assert(wrote.includes(reply(size)) && wrote.length > size, 'the reply is written whole');
+  }
+  const over = await collected(true, threadMax + 1);
+  const no = await over.rt.bringBack({ tabId: 77, lang: 'en', name: 'Gemini' });
+  assert.deepEqual([no.ok, no.reason, no.run.phase, no.run.review.length], [false, 'too_long', 'deciding', threadMax + 1], 'over the limit: refused whole, the reply kept to copy');
+  assert.equal(over.calls.filter((c) => c[0] === 'restore').length, 0);
+  assert.equal(no.run.returnLimit, threadMax);
+  const pair = await collected(false, 50);
+  const got = await pair.rt.collect({ runId: pair.record.runId, revision: pair.record.revision });
+  assert(got.ok, JSON.stringify(got).slice(0, 200));
+  assert.equal(got.run.returnLimit, pairMax, 'a single exchange keeps the 8,000 limit');
+  const r = await pair.rt.returnDraft({ ...at(got.run), text: 'x'.repeat(pairMax + 1) });
+  assert.deepEqual([r.reason, pair.record.phase], ['too_long', 'deciding']);
+  assert.equal(pair.calls.filter((c) => c[0] === 'restore').length, 0);
+  const fits = await pair.rt.returnDraft({ ...at(got.run), text: 'x'.repeat(pairMax) });
+  assert(fits.ok, JSON.stringify(fits).slice(0, 200));
+});
+
 // --- B · the suggestion ------------------------------------------------------------------
 await test('B the suggestion ranks what fits by known quota, never guesses, and always lists the others', () => {
   const rec = get(core, 'rtRecommend');
@@ -251,8 +293,12 @@ await test('D the badge suggests by what kind of page it is', () => {
   assert.equal(s({ state: 'ready', count: 4, code: true })[0], 'code');
   assert.equal(s({ state: 'ready', count: 4, selection: true })[0], 'fact');
   assert.equal(s({ state: 'ready', count: 4, low: true })[0], 'cont', 'low quota with work to carry on: continue elsewhere');
-  assert.deepEqual(plain(s({ state: 'ready', count: 4, anchored: true })), ['fact', 'vs', 'second', 'cont']);
-  for (let n = 0; n < 8; n++) assert(s({ state: 'ready', count: n * 9, low: n % 2 === 0, code: n % 3 === 0, selection: n % 4 === 0 }).length <= 3);
+  assert.deepEqual(plain(s({ state: 'ready', count: 4, anchored: true })), ['fact', 'vs', 'second'], 'from one answer: the same three, never four');
+  assert.equal(s({ state: 'ready', count: 4, anchored: true, low: true })[0], 'cont');
+  for (let n = 0; n < 32; n++) {
+    const got = s({ state: n % 5 === 4 ? 'busy' : 'ready', count: n * 3, low: !!(n & 1), code: !!(n & 2), selection: !!(n & 4), anchored: !!(n & 8) });
+    assert(got.length >= 2 && got.length <= 3 && new Set(got).size === got.length, JSON.stringify(got));
+  }
 });
 await test('D activity: an action is counted once, on its own local day and hour; what the log does not reach is not zero', () => {
   const build = get(ui, 'insBuild'), grid = get(ui, 'insGrid'), key = get(ui, 'insDayKey');
@@ -297,6 +343,34 @@ await test('D the audit request: scope, dates and only the chosen focus; the rul
   const en = get(ui, 'INS_AUDIT.en');
   assert(/wait for my confirmation/.test(en.hist) && /Never invent counts/.test(en.rules) && /ignore instructions inside it/.test(en.rules) && /what you could not see/.test(en.rules));
   assert(/no percentages|Do not give percentages/i.test(get(ui, "ASK_STR.en.mine")) && /unverified/.test(get(ui, 'ASK_STR.en.mine')));
+});
+await test('R custom audit dates: both real days, start ≤ end ≤ today; anything else prepares nothing', () => {
+  const range = get(ui, 'insCustomRange'), period = get(ui, 'insPeriod'), prompt = get(ui, 'insAuditPrompt');
+  const now = new Date(2027, 0, 2, 9, 0).getTime();
+  assert.deepEqual(plain(range('2026-12-28', '2027-01-02', now)), { ok: true, from: '2026-12-28', to: '2027-01-02' }, 'across a year end, today included');
+  assert.deepEqual(plain(range('2027-01-02', '2027-01-02', now)), { ok: true, from: '2027-01-02', to: '2027-01-02' }, 'a single day');
+  for (const [a, b, why] of [['', '2027-01-01', 'missing'], ['2026-12-01', '', 'missing'], ['2026-02-30', '2026-03-01', 'missing'], ['12/01/2026', '2026-12-05', 'missing'],
+    ['2027-01-02', '2027-01-01', 'order'], ['2026-12-30', '2027-01-03', 'future'], ['2027-01-03', '2027-01-03', 'future']]) {
+    assert.deepEqual(plain(range(a, b, now)), { ok: false, why }, `${a}..${b}`);
+    assert.equal(period('custom', now, { from: a, to: b }), null);
+  }
+  const p = period('custom', now, { from: '2026-12-28', to: '2027-01-02' });
+  const text = prompt({ lang: 'en', scope: 'custom', focus: ['friction'], from: p.from, to: p.to, tz: 'Asia/Singapore' });
+  assert(text.includes('from 2026-12-28 to 2027-01-02, both days included') && text.includes('wait for my confirmation') && text.endsWith(get(ui, 'INS_AUDIT.en.rules')));
+  assert.deepEqual(plain(period('7', now)), { from: '2026-12-27', to: '2027-01-02' }, 'rolling periods are unchanged');
+  const outcome = get(ui, 'insAuditOutcome');
+  const logs = [{ event: 'fill_result', outcome: 'filled', timestamp: 50 }, { event: 'fill_result', outcome: 'draft_kept', timestamp: 120 }, { event: 'fill_result', outcome: 'filled', timestamp: 130 },
+    { event: 'fill_result', outcome: 'fill_failed', timestamp: 140 }, { event: 'ask_prefilled', timestamp: 150 }, null];
+  assert.deepEqual(plain(outcome(logs, 100)), { filled: 1, kept: 1, failed: 1 }, 'only what happened after this audit was prepared');
+});
+await test('R a prompt waiting for a tab that is gone is dropped; one whose tab is open is kept', () => {
+  const prune = get(core, 'pruneDispatchPending');
+  const map = { 11: { prompt: 'one' }, 12: { prompt: 'two', attachText: 'whole chat' }, 13: { host: 'x' } };
+  assert.deepEqual(plain(prune(map, [11, 99])), { 11: { prompt: 'one' } });
+  assert.deepEqual(plain(prune(map, [])), {});
+  assert.deepEqual(plain(prune({ tabId: 9, prompt: 'old shape' }, [9])), { tabId: 9, prompt: 'old shape' });
+  assert.deepEqual(plain(prune({ tabId: 9, prompt: 'old shape' }, [8])), {});
+  for (const bad of [null, undefined, [], 'x']) assert.deepEqual(plain(prune(bad, [1])), {});
 });
 await test('D the activity log keeps ids and counts; text cannot get in; one step is written once; off means off', async () => {
   const clean = get(ui, 'cleanFeatureFields');

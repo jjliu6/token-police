@@ -225,12 +225,18 @@ const RT_EARLIER = /^(load|show|view|see) (earlier|older|previous|more) (message
 function rtThreadStart(spec, list) {
   if (spec.virtual) return { start: 'unverified', why: 'virtual_list' };
   if (qsa(document, 'button, [role="button"], a').some((b) => rtShown(b) && !b.closest(RT_BODIES) && RT_EARLIER.test((b.innerText || b.textContent || '').trim()))) return { start: 'unverified', why: 'more_available' };
-  for (let p = list[0] && list[0].el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
-    const css = getComputedStyle(p);
-    if (/(auto|scroll)/.test(css.overflowY) && p.scrollHeight > p.clientHeight + 8) return p.scrollTop > 8 ? { start: 'unverified', why: 'not_at_top' } : { start: 'reached', why: null };
-  }
+  const first = list[0] && list[0].el;
+  if (!first) return { start: 'reached', why: null };
+  const away = { start: 'unverified', why: 'not_at_top' };
+  // Every box the first message sits in has to be at its own top, the page
+  // included: one of them scrolled is enough for something to be above it.
+  for (let p = first.parentElement; p; p = p.parentElement) if (p.scrollTop > 8) return away;
   const page = document.scrollingElement;
-  return page && page.scrollTop > 8 && list[0] && list[0].el.getBoundingClientRect().top < -8 ? { start: 'unverified', why: 'not_at_top' } : { start: 'reached', why: null };
+  if ((page && page.scrollTop > 8) || window.scrollY > 8) return away;
+  // And with everything at its top, the first message is on screen.
+  const r = first.getBoundingClientRect();
+  if (r.bottom <= 0 || r.top >= window.innerHeight) return away;
+  return { start: 'reached', why: null };
 }
 
 // Generation still running somewhere on the page.
@@ -437,7 +443,8 @@ function rtSiteAdapter(spec) {
       const list = rtMessages(spec, null);
       const busy = rtBusy();
       const n = busy && list.length && list[list.length - 1].role === 'assistant' ? list.length - 1 : list.length;
-      return { count: Math.max(0, n), start: list.length ? rtThreadStart(spec, list).start : 'reached' };
+      const at = list.length ? rtThreadStart(spec, list) : { start: 'reached', why: null };
+      return { count: Math.max(0, n), start: at.start, why: at.why };
     },
 
     // The clean entry address. It never carries the text.

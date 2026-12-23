@@ -224,7 +224,6 @@
   //   c: { state, count, selection, code, low, anchored }
   function suggestFor(c) {
     const state = (c && c.state) || 'none';
-    if (c && c.anchored) return ['fact', 'vs', 'second', 'cont'];
     if (state !== 'ready' && state !== 'busy') return ['ask', 'research', 'brainstorm'];
     const out = [];
     const add = (id) => { if (!out.includes(id)) out.push(id); };
@@ -542,6 +541,12 @@
     try { return rtRecommend(src, id === 'code' ? 'code' : null, (x) => leftoverOf(x, state.agents)); } catch (e) { return null; }
   }
 
+  // Is the start of this conversation in doubt in a way reading it will not
+  // settle? A page that is only scrolled away from its top is read from the
+  // top, so that alone is no warning here: the reading decides, and what it
+  // cannot confirm goes to the side panel instead of being opened.
+  const unsure = (info) => !!info && info.start !== 'reached' && info.why !== 'not_at_top';
+
   function pageContext() {
     const look = state.look || {};
     const siteId = siteQuotaId(location.hostname, location.pathname);
@@ -617,7 +622,7 @@
     const to = cf.target && all.some((x) => x.id === cf.target) ? cf.target : (rec && rec.pick) || '';
     const task = playKind(cf.id) === 'task';
     const anchored = !!(state.anchor && state.anchor.isConnected);
-    const partial = task && !!state.info && state.info.start !== 'reached';
+    const partial = task && unsure(state.info);
     const sends = task ? (anchored ? t('sendThis') : t('sendAll', { n: state.info ? state.info.count : '' })) : t(state.selection ? 'sendSel' : 'sendPair');
     return h('div', { class: 'card', role: 'dialog', 'aria-label': playName(cf.id), style: cardStyle(p) }, [
       h('div', { class: 'hd' }, [h('button', { class: 'bk', 'data-a': 'menuback', 'aria-label': t('back'), text: '\u2039' }), h('b', { text: playName(cf.id) }), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
@@ -811,7 +816,7 @@
     tellPick();
     state.busy = 'go'; state.note = '';
     render();
-    const msg = { type: 'rtQuick', targetId: to, lang: state.lang, ack: task && !!state.info && state.info.start !== 'reached' };
+    const msg = { type: 'rtQuick', targetId: to, lang: state.lang, ack: task && unsure(state.info) };
     if (task) msg.task = cf.id; else msg.mode = cf.id;
     try {
       chrome.runtime.sendMessage(msg, (res) => {

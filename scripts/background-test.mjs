@@ -118,6 +118,8 @@ const ctxObj = {
     },
     runtime: {
       onMessage: { addListener: (fn) => { onMessage = fn; } },
+      id: 'tp-test',
+      getURL: (path) => 'chrome-extension://tp-test/' + (path || ''),
       getManifest: () => ({ version: '1.2.1' }),
       lastError: null,
     },
@@ -297,9 +299,12 @@ if (typeof onMessage !== 'function') {
 // update.js 的 const 不会挂到 ctx 对象上
 const UPDATE_PAGE = vm.runInContext('UPDATE_PAGE', ctx);
 
+// The side panel is one of the extension's own pages; a content script is not.
+const PANEL = { id: 'tp-test', url: 'chrome-extension://tp-test/popup.html' };
+const OWN_ONLY = ['dispatchOpen', 'dispatchFocus', 'dispatchLiveTabs', 'dispatchCloseTabs', 'captureConversation', 'reviewOpen', 'refreshAll', 'clearCaptureLogs', 'clearFailureShot', 'clearFeatureLogs', 'takePanelIntent'];
 function send(msg) {
   return new Promise((res) => {
-    const ret = onMessage(msg, { tab: { id: 7 } }, res);
+    const ret = onMessage(msg, msg && OWN_ONLY.includes(msg.type) ? PANEL : { tab: { id: 7 } }, res);
     if (ret !== true) res(); // 非异步分支：立即完成
   });
 }
@@ -362,7 +367,7 @@ if (!removedTabs.includes(7)) problems.push('closeMe should remove the sender ta
 // 4b) dispatchCloseTabs 真正关闭任务板打开的标签页，并回 {ok:true}
 let closeRes = null;
 await new Promise((done) => {
-  const ret = onMessage({ type: 'dispatchCloseTabs', tabIds: [11, 12] }, {}, (r) => { closeRes = r; done(); });
+  const ret = onMessage({ type: 'dispatchCloseTabs', tabIds: [11, 12] }, PANEL, (r) => { closeRes = r; done(); });
   if (ret !== true) done();
 });
 const closedFlat = removedTabs.flat ? removedTabs.flat() : [].concat(...removedTabs);
@@ -461,7 +466,7 @@ await send(agentData({ id: 'cursor', scraped_at: t0 + 60000, limits: [{ label: '
 await send(agentData({ id: 'gemini', scraped_at: t0 + 60000, limits: [{ label: 'Weekly', percent_left: 90 }] }));
 await send(agentData({ id: 'codex', scraped_at: t0 - 60000, limits: [{ label: 'Weekly', percent_left: 60 }] }));
 await send(agentData({ id: 'grok-build', scraped_at: t0 - 60000, limits: [{ label: 'Weekly (SuperGrok)', percent_left: 60 }] }));
-onMessage({ type: 'refreshAll' }, {}, () => {});
+onMessage({ type: 'refreshAll' }, PANEL, () => {});
 await tick(80);
 const manual = createdTabs.slice(before3).map((o) => o.url);
 if (manual.filter((u) => u.startsWith('https://cursor.com/dashboard/spending')).length !== 1) {
@@ -593,7 +598,7 @@ if (moves().length !== 3) problems.push('a small burn below 10% must not nudge')
 // Cross-check: captureConversation reads the source tab; reviewOpen prefills.
 let captured = null;
 await new Promise((done) => {
-  const ret = onMessage({ type: 'captureConversation', tabId: 7 }, {}, (r) => { captured = r; done(); });
+  const ret = onMessage({ type: 'captureConversation', tabId: 7 }, PANEL, (r) => { captured = r; done(); });
   if (ret !== true) done();
 });
 await tick(10);
@@ -613,7 +618,7 @@ const reviewJob = {
 };
 let reviewOpened = null;
 await new Promise((done) => {
-  const ret = onMessage({ type: 'reviewOpen', job: reviewJob }, {}, (r) => { reviewOpened = r; done(); });
+  const ret = onMessage({ type: 'reviewOpen', job: reviewJob }, PANEL, (r) => { reviewOpened = r; done(); });
   if (ret !== true) done();
 });
 await tick(20);
@@ -752,9 +757,13 @@ function sendFromTab(msg, tab) {
     if (ret !== true) res();
   });
 }
+// The screenshot is only for tabs the extension opened to read usage, and the
+// browser is asked whether that tab is still in front before and after.
+const scrapeTab = (id, url, windowId, active = true) => { const tab = { id, active, windowId, url }; openTabs[id] = tab; return tab; };
 captureCalls.length = 0;
 captureReply = 'data:image/jpeg;base64,' + 'B'.repeat(16000);
 delete store.lastFailureShot;
+openTabs[701] = { id: 701, active: true, windowId: 3, url: 'https://grok.com/?_s=usage&cawrefresh=1' };
 await sendFromTab({
   type: 'pageCaptureFailed',
   agent_id: 'grok-build',
@@ -805,7 +814,7 @@ await sendFromTab({
   reason: 'parse_failed',
   trigger: 'manual',
   started: Date.now(),
-}, { id: 704, active: true, windowId: 4, url: 'https://chatgpt.com/...' });
+}, scrapeTab(704, 'https://chatgpt.com/settings/usage?tab=overview&cawrefresh=1', 4));
 await tick(20);
 if (!store.lastFailureShot || store.lastFailureShot.agent_id !== 'codex') {
   problems.push('a newer useful failure should overwrite lastFailureShot');
@@ -817,13 +826,36 @@ if (store.lastFailureShot) problems.push('clearFailureShot should remove the sto
 
 captureCalls.length = 0;
 captureReply = 'data:image/jpeg;base64,' + 'D'.repeat(14000);
+// A usage page the user opened themselves is never photographed: a
+// conversation can be showing behind it.
 await sendFromTab({
   type: 'pageCaptureFailed',
   agent_id: 'cursor',
   reason: 'login_required',
   trigger: 'page',
   started: Date.now(),
-}, { id: 705, active: true, windowId: 5, url: 'https://cursor.com/dashboard/spending' });
+}, scrapeTab(705, 'https://cursor.com/dashboard/spending', 5));
+await tick(20);
+if (captureCalls.length || store.lastFailureShot) problems.push('a usage page the user opened must not be captured');
+// A refresh tab whose page moved to another site by the time of the picture.
+openTabs[707] = { id: 707, active: true, windowId: 5, url: 'https://example.org/elsewhere?cawrefresh=1' };
+await sendFromTab({ type: 'pageCaptureFailed', agent_id: 'cursor', reason: 'login_required', trigger: 'manual', started: Date.now() },
+  { id: 707, active: true, windowId: 5, url: 'https://cursor.com/dashboard/spending?cawrefresh=1' });
+await tick(20);
+if (captureCalls.length || store.lastFailureShot) problems.push('a tab that is no longer on its usage site must not be captured');
+// A refresh tab that went behind another tab before the picture.
+openTabs[708] = { id: 708, active: false, windowId: 5, url: 'https://cursor.com/dashboard/spending?cawrefresh=1' };
+await sendFromTab({ type: 'pageCaptureFailed', agent_id: 'cursor', reason: 'login_required', trigger: 'manual', started: Date.now() },
+  { id: 708, active: true, windowId: 5, url: 'https://cursor.com/dashboard/spending?cawrefresh=1' });
+await tick(20);
+if (captureCalls.length || store.lastFailureShot) problems.push('a tab that is no longer in front must not be captured');
+await sendFromTab({
+  type: 'pageCaptureFailed',
+  agent_id: 'cursor',
+  reason: 'login_required',
+  trigger: 'manual',
+  started: Date.now(),
+}, scrapeTab(709, 'https://cursor.com/dashboard/spending?cawrefresh=1', 5));
 await tick(20);
 if (!store.lastFailureShot || store.lastFailureShot.agent_id !== 'cursor') {
   problems.push('after a manual clear, the next failure should capture again');
@@ -831,7 +863,7 @@ if (!store.lastFailureShot || store.lastFailureShot.agent_id !== 'cursor') {
 
 // closeMe still removes the sender tab (and waits for any in-flight shot first)
 captureReply = 'data:image/jpeg;base64,' + 'E'.repeat(15000);
-const tab706 = { id: 706, active: true, windowId: 6, url: 'https://grok.com/?_s=usage' };
+const tab706 = scrapeTab(706, 'https://grok.com/?_s=usage&cawrefresh=1', 6);
 await sendFromTab({
   type: 'pageCaptureFailed',
   agent_id: 'grok-build',
@@ -911,10 +943,67 @@ if (notifications.length !== beforeReset) problems.push('a reset between reading
   if (!c || c.limits[0].resets_text !== 'Sep 6 at 8:29 AM' || c.limits[1].resets_text !== 'in 3 hours') problems.push(`real reset times are kept: ${JSON.stringify(c)}`);
 }
 
+// Who may ask. A script inside a web page — this extension's own included —
+// cannot have tabs opened, closed, focused or read, a refresh started, or local
+// records wiped; and a page can only file readings for the service it is on.
+{
+  const PAGE = { id: 'tp-test', url: 'https://chatgpt.com/c/abc', frameId: 0, tab: { id: 7, url: 'https://chatgpt.com/c/abc', windowId: 1 } };
+  const ask = (msg, sender) => new Promise((res) => { const ret = onMessage(msg, sender, res); if (ret !== true) setTimeout(() => res(undefined), 0); });
+  const job = { url: 'https://gemini.google.com/app', fill: 'script', prompt: 'P', send: true, agentId: 'gemini' };
+  const cases = [
+    { type: 'dispatchOpen', jobs: [job] }, { type: 'reviewOpen', job }, { type: 'dispatchCloseTabs', tabIds: [7] }, { type: 'dispatchFocus', tabId: 7 },
+    { type: 'dispatchLiveTabs', tabIds: [7] }, { type: 'captureConversation', tabId: 7 }, { type: 'refreshAll' }, { type: 'clearCaptureLogs' },
+    { type: 'clearFailureShot' }, { type: 'clearFeatureLogs' }, { type: 'takePanelIntent', windowId: 1 },
+  ];
+  store.featureLogs = [{ timestamp: Date.now(), event: 'ask_open' }];
+  store.lastFailureShot = { dataUrl: 'data:image/jpeg;base64,AAAA', agent_id: 'codex' };
+  for (const sender of [PAGE, {}, { id: 'someone-else', url: 'chrome-extension://tp-test/popup.html' }, { id: 'tp-test', url: 'https://chrome-extension.example/popup.html' }]) {
+    const made = createdTabs.length, gone = removedTabs.length;
+    for (const msg of cases) {
+      const res = await ask(msg, sender);
+      if (!res || res.ok !== false || res.reason !== 'not_allowed') problems.push(`${msg.type} from ${JSON.stringify(sender).slice(0, 60)} should be refused, got ${JSON.stringify(res)}`);
+    }
+    await tick(20);
+    if (createdTabs.length !== made || removedTabs.length !== gone) problems.push('a refused request must not open or close a tab');
+    if (!store.featureLogs || !store.featureLogs.length || !store.lastFailureShot) problems.push('a refused request must not wipe local records');
+  }
+  const okShot = await ask({ type: 'clearFailureShot' }, PANEL);
+  await tick(10);
+  if (!okShot || okShot.ok !== true || store.lastFailureShot) problems.push('the side panel can still clear the screenshot');
+  // Analytics is one of the extension's pages too.
+  const fromAnalytics = await ask({ type: 'dispatchLiveTabs', tabIds: [] }, { id: 'tp-test', url: 'chrome-extension://tp-test/analytics.html?x=1' });
+  if (fromAnalytics && fromAnalytics.reason === 'not_allowed') problems.push('the extension’s own Analytics page is allowed');
+
+  const before = JSON.stringify(store.agents.gemini);
+  const wrong = await ask({ type: 'agentData', agent: { id: 'gemini', scraped_at: Date.now() + 9e5, limits: [{ label: 'Weekly', percent_left: 1 }] } }, PAGE);
+  await tick(20);
+  if (!wrong || wrong.reason !== 'not_allowed' || JSON.stringify(store.agents.gemini) !== before) problems.push(`a ChatGPT page must not file a Gemini reading, got ${JSON.stringify(wrong)}`);
+  const right = await ask({ type: 'agentData', agent: { id: 'codex', scraped_at: Date.now() + 9e5, limits: [{ label: 'Weekly', percent_left: 37 }] } }, PAGE);
+  await tick(20);
+  if (!right || right.ok !== true) problems.push(`a ChatGPT page files its own Codex reading, got ${JSON.stringify(right)}`);
+  const viaCursor = await ask({ type: 'agentData', agent: { id: 'grok-bot', scraped_at: Date.now() + 9e5, limits: [{ label: 'Grok Bot', percent_left: 55 }] } },
+    { id: 'tp-test', url: 'https://cursor.com/dashboard/spending', tab: { id: 8, url: 'https://cursor.com/dashboard/spending' } });
+  await tick(20);
+  if (!viaCursor || viaCursor.ok !== true) problems.push(`Grok Bot is read on Cursor's dashboard and stays allowed, got ${JSON.stringify(viaCursor)}`);
+}
+
+// Prompts left waiting for tabs that no longer exist are dropped when the worker starts.
+{
+  Object.keys(openTabs).forEach((id) => delete openTabs[id]);
+  openTabs[900] = { id: 900, url: 'https://gemini.google.com/app', windowId: 1 };
+  store.dispatchPending = { 900: { prompt: 'still wanted', host: 'gemini.google.com', send: false, mode: null }, 4242: { prompt: 'LEFT-BEHIND', host: 'chatgpt.com', send: false, mode: null, attachName: 'conversation.md', attachText: 'WHOLE-CHAT' } };
+  await vm.runInContext('sweepDispatchPending()', ctx);
+  await tick(20);
+  if (JSON.stringify(store.dispatchPending).includes('LEFT-BEHIND') || JSON.stringify(store.dispatchPending).includes('WHOLE-CHAT')) problems.push('a prompt waiting for a tab that is gone must be dropped');
+  if (!store.dispatchPending[900] || store.dispatchPending[900].prompt !== 'still wanted') problems.push('a prompt whose tab is still open is kept');
+}
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
 }
+console.log('ok  Review: tab, refresh and wipe requests are taken only from the extension’s own pages; a reading only from its own site');
+console.log('ok  Review: prompts waiting for closed tabs are dropped at start; screenshots only of refresh tabs still in front');
 console.log('ok  Concurrent agentData saves are serialized (no lost update)');
 console.log('ok  R2 P0-04 text a page hands over never reaches storage, the capture log, JSON or CSV');
 console.log('ok  Grok learn report attaches to its success log');

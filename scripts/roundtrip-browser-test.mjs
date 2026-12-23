@@ -371,23 +371,29 @@ add('06', 'marks appear only in the temporary record and the pages the user conf
     return roundtripTask;
   };
   // The page in front, exactly as a failed quota read would photograph it.
-  const shot = (page) => page.bringToFront().then(() => h.worker.evaluate(async () => {
+  // `refresh` makes it a tab the extension opened to read usage: the only
+  // kind that is photographed at all.
+  const shot = (page, agentId, refresh) => page.bringToFront().then(() => h.worker.evaluate(async ([agentId, refresh]) => {
     await chrome.storage.local.remove('lastFailureShot');
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const got = await maybeCaptureFailureShot(tab, { agentId: 'codex', reason: 'read_failed', trigger: 'page' });
+    if (refresh) scrapeTabs[tab.id] = { url: tab.url, trigger: 'manual' }; else delete scrapeTabs[tab.id];
+    const got = await maybeCaptureFailureShot(tab, { agentId, reason: 'read_failed', trigger: refresh ? 'manual' : 'page' });
     const { lastFailureShot } = await chrome.storage.local.get('lastFailureShot');
     await chrome.storage.local.remove('lastFailureShot');
+    delete scrapeTabs[tab.id];
     return [!!got, !!lastFailureShot];
-  }));
+  }, [agentId, refresh]));
   // Chrome refuses the real call without activeTab, so the camera is a stand-in;
   // what is tested is whether it would have been used and its picture stored.
   await h.worker.evaluate(() => { captureVisibleTabJpeg = async () => 'data:image/jpeg;base64,' + 'A'.repeat(12000); });
   const plain = await h.openSource('gemini', { key: 'e0e0e0e0e0e0' });
-  assert.deepEqual(await shot(plain), [true, true], 'control: without a task the picture is taken');
+  assert.deepEqual(await shot(plain, 'gemini', true), [true, true], 'control: a refresh tab in front on its own site, with no task, is photographed');
+  assert.deepEqual(await shot(plain, 'gemini', false), [false, false], 'a page the user opened is never photographed: a conversation can be showing');
+  assert.deepEqual(await shot(plain, 'codex', true), [false, false], 'nor a refresh tab that is on another service’s site');
   const { A } = await toDeciding(h, 'chatgpt', 'claude-chat');
   const during = await everywhere('running');
   assert(JSON.stringify(during).includes(OUT) && JSON.stringify(during).includes(BACK) && !JSON.stringify(during).includes(OLD));
-  assert.deepEqual(await shot(A), [false, false], 'failure screenshots pause while a task runs');
+  assert.deepEqual(await shot(A, 'codex', true), [false, false], 'failure screenshots pause while a task runs');
   await h.panel.bringToFront();
   await A.evaluate(() => site.type('草稿')); await giveBack(h);
   assert.equal(await h.reason(), 'composer_not_empty'); await everywhere('refused');

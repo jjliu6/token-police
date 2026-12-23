@@ -296,7 +296,9 @@ function bootWorker(env) {
   const context = vm.createContext(sandbox);
   sandbox.importScripts = (...files) => files.forEach((f) => vm.runInContext(read(f), context, { filename: f }));
   vm.runInContext(read('background.js'), context, { filename: 'background.js' });
-  const send = (msg) => new Promise((res) => { const kept = onMessage(msg, { tab: { id: 7, url: 'https://example.invalid/' } }, res); if (!kept) res(undefined); });
+  // A reading is only taken from a tab on the service it belongs to.
+  const SITE = { 'claude-code': 'https://claude.ai/', codex: 'https://chatgpt.com/', 'grok-build': 'https://grok.com/', cursor: 'https://cursor.com/', 'grok-bot': 'https://cursor.com/', gemini: 'https://gemini.google.com/' };
+  const send = (msg) => new Promise((res) => { const kept = onMessage(msg, { tab: { id: 7, url: (msg && msg.agent && SITE[msg.agent.id]) || 'https://example.invalid/' } }, res); if (!kept) res(undefined); });
   return { send, context };
 }
 function newEnv(extra) {

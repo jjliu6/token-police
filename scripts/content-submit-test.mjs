@@ -166,8 +166,67 @@ for (const kind of ['clear', 'slow', 'file', 'edit']) {
   if (kind === 'clear') check(box.value === '', 'sent prompt must stay cleared');
 }
 
+// The real fill, on a box that already holds someone's text — there from the
+// start, or put back by the site when the box is focused. Nothing is written
+// over it and nothing is sent, auto-send or not. An empty box fills as before.
+for (const kind of ['draft', 'restored', 'empty', 'rich-draft']) {
+  const calls = [];
+  const timers = new Map();
+  let now = 0, seq = 0;
+  const schedule = (fn, ms, repeat) => { timers.set(++seq, { fn, at: now + ms, repeat }); return seq; };
+  const sim = vm.createContext({ ...ctxObj,
+    setInterval: (f, ms) => schedule(f, ms, ms), clearInterval: (id) => timers.delete(id),
+    setTimeout: (f, ms) => schedule(f, ms, 0), clearTimeout: (id) => timers.delete(id),
+    KeyboardEvent: class { constructor(type) { this.type = type; } },
+    Event: class { constructor(type) { this.type = type; } }, HTMLTextAreaElement: class {}, HTMLInputElement: class {},
+  });
+  vm.runInContext(parseSrc, sim);
+  vm.runInContext(contentSrc, sim);
+  let restored = false;
+  const rich = kind === 'rich-draft';
+  const box = rich
+    ? { isContentEditable: true, textContent: 'half a thought', focus() {}, dispatchEvent(e) { calls.push(e.type); } }
+    : { value: kind === 'draft' ? 'MY DRAFT' : '', focus() { if (kind === 'restored' && !restored) { restored = true; box.value = 'RESTORED'; } }, dispatchEvent(e) { calls.push(e.type); } };
+  const read = () => (rich ? box.textContent : box.value);
+  sim.findComposer = () => box; sim.composerVisible = () => true; sim.isFillableComposer = () => true;
+  sim.inTopFrame = () => true; sim.isDispatchSurface = () => true;
+  sim.findSendButton = () => ({ click() { calls.push('click'); } });
+  sim.attachMarkdownFile = () => false;
+  sim.claimDispatchFill = () => calls.push('claim');
+  sim.reportFill = (outcome) => calls.push('report:' + outcome);
+  sim.onDispatchFill({ type: 'dispatchFill', prompt: 'Review', send: true });
+  for (let i = 0; timers.size && i < 100; i++) {
+    const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+    now = timer.at;
+    if (timer.repeat) timer.at += timer.repeat; else timers.delete(id);
+    timer.fn();
+  }
+  if (kind === 'empty') {
+    check(read() === 'Review' && calls.includes('click'), 'an empty box is filled and, with auto-send on, sent: ' + calls.join());
+  } else {
+    const kept = { draft: 'MY DRAFT', restored: 'RESTORED', 'rich-draft': 'half a thought' }[kind];
+    check(read() === kept, `${kind}: the text in the box is left as it was, got ${JSON.stringify(read())}`);
+    check(!calls.includes('click'), `${kind}: nothing is sent`);
+    check(calls.includes('report:draft_kept') && calls.includes('claim') && !calls.includes('report:filled'), `${kind}: the outcome says the draft was kept: ${calls.join()}`);
+    check(timers.size === 0, `${kind}: the job ends there, no retries`);
+  }
+}
+// The paste fallback hands its text over in the event itself.
+{
+  const seen = [];
+  const sim = vm.createContext({ ...ctxObj,
+    DataTransfer: class { constructor() { this.d = {}; } setData(k, v) { this.d[k] = v; } getData(k) { return this.d[k] || ''; } },
+    ClipboardEvent: class { constructor(type, init) { this.type = type; this.clipboardData = (init && init.clipboardData) || null; this.fromInit = !!(init && init.clipboardData); } },
+  });
+  vm.runInContext(parseSrc, sim);
+  vm.runInContext(contentSrc, sim);
+  const ok = sim.pastePlain({ focus() {}, dispatchEvent(e) { seen.push(e); return true; } }, 'pasted text');
+  check(ok && seen.length === 1 && seen[0].type === 'paste' && seen[0].fromInit && seen[0].clipboardData.getData('text/plain') === 'pasted text', 'paste carries its data from the moment the event is made');
+}
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
 }
+console.log('ok  A draft already in the box is kept: nothing written, nothing sent; the paste fallback carries its text');
 console.log('ok  Auto-send picks the real Send button, skips decoys/disabled, and guards stale composers');

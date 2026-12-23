@@ -203,7 +203,7 @@ function createRoundtripRuntime(deps) {
       question: run.frozenPair.question, answer: run.frozenPair.answer,
       selection: run.frozenPair.selection || null, picked: !!run.frozenPair.picked, options: run.options || null,
       outbound: run.outbound ? run.outbound.text : null,
-      limit: limitFor(run.target && run.target.endpointId, run.thread ? 'thread' : 'pair'), returnLimit: limitFor(run.source.endpointId),
+      limit: limitFor(run.target && run.target.endpointId, run.thread ? 'thread' : 'pair'), returnLimit: limitFor(run.source.endpointId, run.thread ? 'thread' : 'pair'),
       thread: run.thread ? { messages: run.thread.messages, coverage: run.thread.coverage, anchored: !!run.thread.anchored } : null,
       review: run.review ? run.review.text : null, provenance: run.provenance || null,
       steps: rtPlan(registry, run.source.endpointId, run.target && run.target.endpointId, facts(run)).map((step) =>
@@ -486,7 +486,8 @@ function createRoundtripRuntime(deps) {
         if (!text.trim()) return fail('empty_draft', { run: view(run) });
         const step = rtPlan(registry, run.source.endpointId, run.target.endpointId, facts(run))[3];
         if (step.status !== 'auto') return fail(step.reason || 'manual_only', { run: view(run) });
-        if (tooLong(text, run.source.endpointId)) return fail('too_long', { run: view(run) });
+        // What comes back is held to the same room as what went out for this kind of task.
+        if (tooLong(text, run.source.endpointId, run.thread ? 'thread' : 'pair')) return fail('too_long', { run: view(run) });
         // Site access can be taken away after the decision. Ask again now.
         const no = await refused(run.source.endpointId);
         if (no) return fail(no, { status: 'blocked', run: view(await save(run, { reasonCode: no })) });

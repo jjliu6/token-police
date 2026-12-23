@@ -470,6 +470,247 @@ add('C2', 'the branch changed (an edited message): the way back closes instead o
   assert.equal(await model(h, A), '');
 });
 
+// ---------------------------------------------------------------- R · found in review
+// A page whose beginning is only there while it is scrolled to the top.
+//   load:   earlier messages appear at the top and stay
+//   unload: they are dropped again as soon as the page is scrolled away
+//   nested: the list is at its own top; the box around it is scrolled, and loads at its top
+//   resist: as nested, but the box around it cannot be brought to its top
+async function lazy(A, kind) {
+  await A.evaluate((kind) => {
+    const log = document.querySelector('#log'), main = document.querySelector('main');
+    const early = [...log.children].slice(0, 2);
+    early.forEach((el) => el.remove());
+    const fill = document.createElement('div'); fill.style.height = '1600px';
+    window.lazy = { loads: 0 };
+    const show = () => { if (!early[0].isConnected) { log.prepend(...early); window.lazy.loads += 1; } };
+    main.style.cssText = 'display:block;height:320px;overflow:auto;flex:none;overflow-anchor:none';
+    if (kind === 'load' || kind === 'unload') {
+      log.append(fill);
+      main.addEventListener('scroll', () => { if (main.scrollTop < 20) show(); else if (kind === 'unload') early.forEach((el) => el.remove()); });
+      main.scrollTop = main.scrollHeight;
+    } else {
+      log.style.cssText = 'display:block;height:220px;overflow:auto';
+      log.append(fill);
+      const pad = document.createElement('div'); pad.style.height = '1500px'; main.append(pad);
+      main.addEventListener('scroll', () => { if (kind === 'resist') { if (main.scrollTop < 200) main.scrollTop = 400; } else if (main.scrollTop < 20) show(); });
+      main.scrollTop = 600;
+    }
+  }, kind);
+  await A.waitForTimeout(150);
+}
+const cover = (h) => ui(h, () => ({ n: rtUi.run.thread.messages.length, start: rtUi.run.thread.coverage.start, why: rtUi.run.thread.coverage.why, first: rtUi.run.thread.messages[0].text.slice(0, 40) }));
+
+for (const kind of ['load', 'unload', 'nested']) add('R2', `earlier messages that load at the top (${kind}): read whole while the page is there, then the page is put back`, async (h) => {
+  const A = await source(h, 'claude-chat', FOUR); h.serveReviewer('gemini');
+  await lazy(A, kind);
+  const before = await A.evaluate(() => document.querySelector('main').scrollTop);
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  const c = await cover(h);
+  assert.deepEqual([c.n, c.start], [4, 'reached'], JSON.stringify(c));
+  assert(c.first.includes('We are naming'), 'the first message is the first of the conversation');
+  assert(await A.evaluate(() => window.lazy.loads) >= 1);
+  const after = await A.evaluate(() => document.querySelector('main').scrollTop);
+  assert(after > 100 && Math.abs(after - before) < 400, `the page is back where it was: ${before} → ${after}`);
+  const B = await h.fill('gemini');
+  const got = await model(h, B);
+  assert(got.includes(A73) && got.includes(B94) && got.includes(S4) && !got.includes('更早的消息可能没有包含'), got.slice(0, 160));
+}, { fresh: true });
+add('R3', 'the list is at its top but the page around it cannot be brought to its top: not called complete, from the card or from the badge', async (h) => {
+  await withBadge(h);
+  const A = await source(h, 'claude-chat', FOUR); h.serveReviewer('gemini');
+  await lazy(A, 'resist');
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  const c = await cover(h);
+  assert.deepEqual([c.n, c.start, c.why], [2, 'unverified', 'not_at_top'], JSON.stringify(c));
+  assert(await h.panel.isVisible('#rt-coverage') && await h.panel.isDisabled('#rt-fill'), 'nothing opens until the user accepts the part that was read');
+  await ui(h, () => rtCall('cancel', {}).then(() => rtRefresh()));
+  // The badge has no room for that decision: it hands over to the panel instead of opening.
+  await A.bringToFront(); await A.waitForTimeout(2300);
+  await openBadge(h, A);
+  await axClick(h, A, '独立意见');
+  await axClick(h, A, 'Gemini');
+  const go = (await axNames(h, A, 'button')).find((n) => n.includes('Gemini') && /打开|发送/.test(n));
+  await axClick(h, A, go);
+  await A.waitForTimeout(3500);
+  assert.equal(h.context.pages().filter((p) => p.url().startsWith('https://gemini.google.com')).length, 0, 'no page was opened on an unconfirmed range');
+  assert.equal((await h.site(A)).writes, 0);
+}, { fresh: true });
+add('R4', 'bring back fails to take the waiting task in front once: the task is still there, and the next tap works', async (h) => {
+  await withBadge(h);
+  const A = await source(h, 'chatgpt', FOUR); h.serveReviewer('gemini', { reply: ['<p>Gemini view. KEEP-ME</p>'] });
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  const B = await h.fill('gemini');
+  await h.panel.bringToFront();
+  await h.panel.click('#rt-park');
+  await h.panel.waitForFunction(() => !rtUi.run && !rtUi.busy);
+  await h.send(B); await answered(B);
+  // Taking the task back fails once, as when the browser's storage refuses a write.
+  await h.worker.evaluate(() => { const real = rtRuntime.adopt; rtRuntime.adopt = async () => { rtRuntime.adopt = real; return { ok: false, reason: 'storage_failed' }; }; });
+  await B.bringToFront(); await B.waitForTimeout(2600);
+  await axClick(h, B, '带回 ChatGPT');
+  await B.waitForTimeout(1500);
+  assert.equal((await ui(h, () => rtCall('aside'))).tasks.length, 1, 'the waiting task was not lost');
+  assert.equal(await model(h, A), '');
+  await axClick(h, B, '带回 ChatGPT');
+  await A.waitForFunction(() => window.site && site.model.includes('KEEP-ME'), null, { timeout: 20000 });
+}, { fresh: true });
+add('R7', 'a long reply to a whole-conversation task comes back in one tap; nothing is cut', async (h) => {
+  await withBadge(h);
+  const long = 'Long view. ' + 'detail '.repeat(1400) + 'LONG-END-9';
+  const A = await source(h, 'chatgpt', FOUR); h.serveReviewer('gemini', { reply: [`<p>${long}</p>`] });
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  const B = await h.fill('gemini');
+  await h.send(B); await answered(B);
+  await B.bringToFront();
+  await B.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await B.waitForTimeout(2600);
+  await axClick(h, B, '带回 ChatGPT');
+  await A.waitForFunction(() => window.site && site.model.includes('LONG-END-9'), null, { timeout: 20000 }).catch(async () => { throw new Error('not brought back: ' + JSON.stringify({ phase: await h.phase(), reason: await h.reason() })); });
+  const back = await model(h, A);
+  assert(back.length > 9000 && back.includes('Long view.') && !back.includes(A73), 'the whole reply, and only the reply');
+  assert.equal((await h.site(A)).sends, 0);
+}, { fresh: true });
+for (const [name, cfg, keep] of [['a draft already in the box', { draft: 'MY-DRAFT-77' }, 'MY-DRAFT-77'], ['a draft the site puts back when its box is focused', { restoreOnFocus: 'RESTORED-88' }, 'RESTORED-88']]) {
+  add('R6', `the usage audit opens a chat that has ${name}: nothing is written over it`, async (h) => {
+    h.serveReviewer('chatgpt', cfg);
+    await h.panel.bringToFront();
+    await h.panel.click('#insights-open');
+    await h.panel.waitForSelector('#ins-audit');
+    await h.panel.click('#ins-scope-7');
+    await h.panel.click('#ins-who-chatgpt');
+    const opened = tabSoon(h);
+    await h.panel.click('#ins-prepare');
+    const B = await opened;
+    await B.waitForFunction(() => window.site, null, { timeout: 20000 });
+    await B.waitForTimeout(5000);
+    const got = await model(h, B);
+    assert.equal(got, keep, 'the draft is as it was: ' + got.slice(0, 80));
+    assert.equal((await h.site(B)).sends, 0);
+    assert(((await h.local()).featureLogs || []).some((e) => e.event === 'fill_result' && e.outcome === 'draft_kept'), 'and the outcome is recorded as such');
+  }, { fresh: true });
+}
+add('R10', 'an editor that only takes a paste gets a Dispatch prompt whole', async (h) => {
+  h.serveReviewer('cursor');
+  await h.panel.bringToFront();
+  const text = 'PASTE-ME first line\nsecond line 第二行';
+  const opened = tabSoon(h);
+  await ui(h, (t) => new Promise((done) => chrome.runtime.sendMessage({ type: 'reviewOpen', job: makeDispatchJob(dispatchById('cursor'), t, '', false, false) }, () => done())), text);
+  const B = await opened;
+  await B.waitForFunction(() => window.site && site.model.includes('PASTE-ME'), null, { timeout: 20000 }).catch(async () => { throw new Error('not filled: ' + JSON.stringify(await B.evaluate(() => (window.site ? { model: site.model, writes: site.writes } : null)))); });
+  assert.equal(canon(await model(h, B)), canon(text));
+  assert.equal((await h.site(B)).sends, 0);
+}, { fresh: true });
+
+add('R2', 'from the badge at the bottom of a long page: no warning for being scrolled, the whole conversation goes', async (h) => {
+  await withBadge(h);
+  const A = await source(h, 'claude-chat', FOUR); h.serveReviewer('gemini');
+  await lazy(A, 'load');
+  await A.bringToFront(); await A.waitForTimeout(2300);
+  await openBadge(h, A);
+  await axClick(h, A, '独立意见');
+  await axClick(h, A, 'Gemini');
+  const names = await axNames(h, A, 'button');
+  assert(names.some((n) => n === '打开 Gemini' || n.includes('打开 Gemini')) && !names.some((n) => n.includes('发送已加载的部分')), 'being scrolled down is not a reason to warn: ' + JSON.stringify(names.filter((n) => n.includes('Gemini'))));
+  assert(!(await axNames(h, A, 'StaticText')).some((n) => n.includes('更早的消息可能没有加载')));
+  const opened = tabSoon(h);
+  await axClick(h, A, '打开 Gemini');
+  const B = await opened;
+  await B.waitForFunction(() => window.site && site.model.length > 50, null, { timeout: 30000 });
+  const got = await model(h, B);
+  assert(got.includes(A73) && got.includes(B94) && got.includes(S4) && got.includes('第 1 至 4 条') && !got.includes('更早的消息可能没有包含'), got.slice(0, 200));
+  assert.deepEqual([(await h.site(A)).sends, (await h.site(A)).writes], [0, 0]);
+}, { fresh: true });
+add('R4', 'four tasks are already waiting: a fifth is refused with the reason, and none of the four is pushed out', async (h) => {
+  const A = await source(h, 'chatgpt', FOUR); h.serveReviewer('gemini'); h.serveReviewer('grok-build');
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  await h.fill('gemini');
+  await h.panel.bringToFront();
+  await h.panel.click('#rt-park');
+  await h.panel.waitForFunction(() => !rtUi.run && !rtUi.busy);
+  // Three more of the same shape, so the list is full.
+  const ids = await h.worker.evaluate(async () => {
+    const [first] = await rtParked();
+    for (let i = 0; i < 3; i++) await rtParkAdd(Object.assign({}, first, { runId: crypto.randomUUID() }));
+    return (await rtParked()).map((r) => r.runId);
+  });
+  assert.equal(ids.length, 4);
+  assert.equal(await h.worker.evaluate(async () => { const [first] = await rtParked(); return rtParkAdd(Object.assign({}, first, { runId: crypto.randomUUID() })); }), false, 'the list does not take a fifth');
+  // A real fifth: it reaches "waiting", and cannot be set aside.
+  await task(h, A, 'cont'); await h.choose('grok-build'); await frozen(h);
+  assert.equal(await h.phase(), 'preview');
+  await h.fill('grok-build');
+  await h.panel.bringToFront();
+  await h.panel.click('#rt-park');
+  await h.panel.waitForFunction(() => !rtUi.busy && !!rtUi.note);
+  assert.equal(await h.note(), await h.text('rtR_aside_full'));
+  assert.equal(await h.phase(), 'waiting', 'it stays in front');
+  assert.deepEqual(await h.worker.evaluate(async () => (await rtParked()).map((r) => r.runId)), ids, 'the four that were waiting are all still there, in order');
+}, { fresh: true });
+add('R8', 'this extension’s own script inside a web page cannot have tabs opened, read or closed, or a refresh started', async (h) => {
+  const A = await source(h, 'chatgpt', FOUR);
+  await A.bringToFront(); await A.waitForTimeout(1200);
+  const cdp = await h.context.newCDPSession(A);
+  const worlds = [];
+  cdp.on('Runtime.executionContextCreated', (e) => worlds.push(e.context));
+  await cdp.send('Runtime.enable');
+  await A.waitForTimeout(300);
+  const mine = worlds.filter((c) => c.auxData && c.auxData.type === 'isolated' && String(c.origin || '').startsWith('chrome-extension://'));
+  assert(mine.length >= 1, 'the content script’s world was found: ' + JSON.stringify(worlds.map((c) => [c.name, c.origin, c.auxData && c.auxData.type])));
+  const ask = async (msg) => {
+    const res = await cdp.send('Runtime.evaluate', { contextId: mine[0].id, awaitPromise: true, returnByValue: true,
+      expression: `new Promise((done) => { try { chrome.runtime.sendMessage(${JSON.stringify(msg)}, (r) => { void chrome.runtime.lastError; done(r === undefined ? null : r); }); } catch (e) { done({ threw: String(e) }); } setTimeout(() => done({ silent: true }), 3000); })` });
+    return res.result.value;
+  };
+  const tabId = await h.tabOf(A);
+  const before = h.context.pages().length;
+  const job = { url: 'https://gemini.google.com/app', fill: 'script', prompt: 'FROM-A-PAGE', send: true, agentId: 'gemini' };
+  for (const msg of [{ type: 'dispatchOpen', jobs: [job] }, { type: 'reviewOpen', job }, { type: 'captureConversation', tabId }, { type: 'dispatchCloseTabs', tabIds: [tabId] },
+    { type: 'dispatchFocus', tabId }, { type: 'refreshAll' }, { type: 'clearFeatureLogs' }]) {
+    assert.deepEqual(await ask(msg), { ok: false, reason: 'not_allowed' }, msg.type);
+  }
+  await A.waitForTimeout(800);
+  assert.equal(h.context.pages().length, before, 'no tab was opened or closed');
+  assert(!A.isClosed());
+  // What the badge does ask for still works from there.
+  const fine = await ask({ type: 'featureLog', event: 'float_menu_open' });
+  assert(fine === null || fine.silent || fine.ok !== false, JSON.stringify(fine));
+  // And the side panel still can.
+  await h.panel.bringToFront();
+  const read = await ui(h, (id) => new Promise((done) => chrome.runtime.sendMessage({ type: 'captureConversation', tabId: id }, done)), tabId);
+  assert(read && read.reason !== 'not_allowed', JSON.stringify(read).slice(0, 120));
+  await cdp.detach();
+}, { fresh: true });
+add('R11', 'usage audit with custom dates: a bad range prepares nothing; a good one is in the prompt, both days included', async (h) => {
+  await h.panel.bringToFront();
+  await h.panel.click('#insights-open');
+  await h.panel.waitForSelector('#ins-audit');
+  await h.panel.click('#ins-scope-custom');
+  await h.panel.waitForSelector('#ins-from');
+  await h.panel.click('#ins-who-chatgpt');
+  const day = (back) => { const d = new Date(); d.setDate(d.getDate() - back); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  assert.equal(await h.panel.inputValue('#ins-to'), day(0), 'starts from the past seven days');
+  assert.equal(await h.panel.getAttribute('#ins-to', 'max'), day(0));
+  const set = async (id, v) => { await h.panel.fill(id, v); await h.panel.dispatchEvent(id, 'change'); await h.panel.waitForTimeout(80); };
+  await set('#ins-from', day(2)); await set('#ins-to', day(5));
+  assert(await h.panel.isVisible('#ins-need-dates') && await h.panel.isDisabled('#ins-prepare') && await h.panel.isDisabled('#ins-copy'), 'start after end: nothing can be prepared or copied');
+  assert.equal(await ui(h, () => insAuditText()), '');
+  await set('#ins-to', '');
+  assert(await h.panel.isVisible('#ins-need-dates') && await h.panel.isDisabled('#ins-prepare'));
+  await set('#ins-from', day(9)); await set('#ins-to', day(3));
+  assert(await h.panel.isHidden('#ins-need-dates').catch(() => true) && !(await h.panel.isDisabled('#ins-prepare')));
+  const text = await ui(h, () => insAuditText());
+  assert(text.includes(`从 ${day(9)} 到 ${day(3)}`) && text.includes('含首尾两天') && text.includes('等我确认'), text.slice(0, 120));
+  await shot(h.panel, 'r11-audit-custom-dates');
+  for (const [lang, width] of [['en', 320], ['fr', 320], ['zh', 320]]) {
+    await h.worker.evaluate((l) => chrome.storage.local.set({ uiLang: l }), lang);
+    await h.panel.waitForFunction((l) => document.documentElement.lang.startsWith(l), lang);
+    await h.panel.setViewportSize({ width, height: 760 });
+    const bad = await h.panel.evaluate(() => [...document.querySelectorAll('#ins-audit *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.left < -1 || r.right > innerWidth + 1); }).map((el) => el.id || el.className || el.tagName));
+    assert.deepEqual(bad, [], `${lang} ${width}`);
+  }
+}, { fresh: true });
+
 // ---------------------------------------------------------------- D · the shell, Playbooks, Insights, what is kept
 add('D1', 'the panel opens on Quotas; Ask AIs and Insights are one tap; Share and logs still work', async (h) => {
   await h.panel.bringToFront();

@@ -31,11 +31,11 @@ const INS_STR = {
     t_ask: 'Ask multiple AIs', t_review: 'Cross-check (whole session)', t_audit: 'Usage audit', t_custom: 'Custom check', t_check: 'Check',
     s_prefilled: 'prepared, not confirmed sent', s_sent: 'opened with auto-send', s_byhand: 'handed over by hand', s_reply: 'reply collected', s_returned: 'brought back',
     audit: 'Usage audit', auditNote: 'Token Police only prepares the request. The AI reads its own history and writes the review; what it can see varies.',
-    scope: 'Scope', sc_chat: 'This chat', sc_7: 'Past 7 days', sc_30: 'Past 30 days', who: 'Whose history', focus: 'Focus',
+    scope: 'Scope', sc_chat: 'This chat', sc_7: 'Past 7 days', sc_30: 'Past 30 days', sc_custom: 'Custom dates', from: 'From', to: 'To', needDates: 'Pick a start and an end date. The start cannot be after the end, and neither can be after today.', who: 'Whose history', focus: 'Focus',
     f_use: 'What I used AI for', f_friction: 'Friction', f_repeat: 'Repeated effort', f_output: 'Output quality', f_next: 'Next steps',
     needFocus: 'Pick at least one focus.', needWho: 'Pick an AI.', preview: 'Exact prompt', copy: 'Copy prompt', copied: 'Copied. Paste it and send it yourself.', copyFail: 'Could not copy. Select the text in “Exact prompt” and copy it by hand.',
     chatHow: 'Paste it into the conversation you want reviewed. Nothing is opened and no chat is read.',
-    prep1: 'Prepare audit in {name}', prepN: 'Prepare {n} audits', prepNote: 'Opens a new chat with the prompt filled in. You send it. Each AI may see the draft once it is filled.', opened: 'Opened {n}. Filled in, not sent.',
+    prep1: 'Prepare audit in {name}', prepN: 'Prepare {n} audits', prepNote: 'Opens a new chat with the prompt filled in. You send it. Each AI may see the draft once it is filled.', opened: 'Opening {n}. The prompt goes in once the page is ready. Nothing is sent.', filled: 'Filled in, not sent: {n}.', kept: 'A chat that was opened already had text in its box. Nothing was written over it. Use “Copy prompt” and paste it yourself.', notFilled: 'The prompt could not be put into a chat that was opened. Use “Copy prompt” and paste it yourself.',
     mine: 'My contribution', mineNote: 'A prompt for the chat you are in: what the AI first proposed, where you stepped in and why, what changed, and what is still unverified. No percentages.', mineCopy: 'Copy prompt for this chat',
   },
   zh: {
@@ -50,11 +50,11 @@ const INS_STR = {
     t_ask: '同时问多个 AI', t_review: '交叉检查（整段会话）', t_audit: '使用复盘', t_custom: '自定义检查', t_check: '检查',
     s_prefilled: '已准备，未确认发送', s_sent: '已打开并自动发送', s_byhand: '已手动交接', s_reply: '已取回回复', s_returned: '已带回原对话',
     audit: '使用复盘', auditNote: 'Token Police 只负责准备请求。由 AI 读取它自己的历史并写出复盘；它能看到多少因平台而异。',
-    scope: '范围', sc_chat: '当前对话', sc_7: '最近 7 天', sc_30: '最近 30 天', who: '看谁的历史', focus: '关注点',
+    scope: '范围', sc_chat: '当前对话', sc_7: '最近 7 天', sc_30: '最近 30 天', sc_custom: '自定义日期', from: '从', to: '到', needDates: '请选择开始和结束日期。开始不能晚于结束，两者都不能晚于今天。', who: '看谁的历史', focus: '关注点',
     f_use: '我用 AI 做了什么', f_friction: '协作摩擦', f_repeat: '重复劳动', f_output: '产出质量', f_next: '下一步',
     needFocus: '至少选一个关注点。', needWho: '请选一个 AI。', preview: '完整提示词', copy: '复制提示词', copied: '已复制。请粘贴后由你自己发送。', copyFail: '复制失败。请在“完整提示词”里选中文字手动复制。',
     chatHow: '把它粘贴到你想复盘的那段对话里。不会打开任何页面，也不会读取聊天内容。',
-    prep1: '在 {name} 里准备复盘', prepN: '准备 {n} 份复盘', prepNote: '会打开新对话并填好提示词，由你发送。填入后，对应的 AI 可能读到这段草稿。', opened: '已打开 {n} 个，已填入，未发送。',
+    prep1: '在 {name} 里准备复盘', prepN: '准备 {n} 份复盘', prepNote: '会打开新对话并填好提示词，由你发送。填入后，对应的 AI 可能读到这段草稿。', opened: '正在打开 {n} 个对话。页面就绪后填入提示词，不会发送。', filled: '已填入、未发送：{n} 个。', kept: '打开的对话输入框里已经有内容，没有覆盖。请用“复制提示词”自己粘贴。', notFilled: '提示词没能填进打开的对话。请用“复制提示词”自己粘贴。',
     mine: '我的贡献', mineNote: '给你当前对话的一段提示词：AI 最初的建议、你在哪里介入及理由、之后的变化，以及还未验证的结果。不给百分比。', mineCopy: '复制给当前对话的提示词',
   },
   fr: {
@@ -69,11 +69,11 @@ const INS_STR = {
     t_ask: 'Demander à plusieurs IA', t_review: 'Contre-expertise (session entière)', t_audit: 'Bilan d’usage', t_custom: 'Vérification personnalisée', t_check: 'Vérification',
     s_prefilled: 'préparé, envoi non confirmé', s_sent: 'ouvert avec envoi automatique', s_byhand: 'transmis à la main', s_reply: 'réponse récupérée', s_returned: 'rapporté',
     audit: 'Bilan d’usage', auditNote: 'Token Police prépare seulement la demande. L’IA lit son propre historique et rédige le bilan ; ce qu’elle peut voir varie.',
-    scope: 'Périmètre', sc_chat: 'Cette discussion', sc_7: '7 derniers jours', sc_30: '30 derniers jours', who: 'Historique de', focus: 'Axes',
+    scope: 'Périmètre', sc_chat: 'Cette discussion', sc_7: '7 derniers jours', sc_30: '30 derniers jours', sc_custom: 'Dates au choix', from: 'Du', to: 'Au', needDates: 'Choisis une date de début et une date de fin. Le début ne peut pas suivre la fin, et aucune ne peut dépasser aujourd’hui.', who: 'Historique de', focus: 'Axes',
     f_use: 'Mes usages de l’IA', f_friction: 'Frictions', f_repeat: 'Efforts répétés', f_output: 'Qualité des résultats', f_next: 'Prochaines étapes',
     needFocus: 'Choisissez au moins un axe.', needWho: 'Choisissez une IA.', preview: 'Prompt exact', copy: 'Copier le prompt', copied: 'Copié. Collez-le et envoyez-le vous-même.', copyFail: 'Copie impossible. Sélectionnez le texte dans « Prompt exact » et copiez-le à la main.',
     chatHow: 'Collez-le dans la conversation à analyser. Rien n’est ouvert et aucune discussion n’est lue.',
-    prep1: 'Préparer le bilan dans {name}', prepN: 'Préparer {n} bilans', prepNote: 'Ouvre une nouvelle discussion avec le prompt rempli. Vous l’envoyez. Chaque IA peut lire le brouillon une fois rempli.', opened: '{n} ouvert(s). Rempli, non envoyé.',
+    prep1: 'Préparer le bilan dans {name}', prepN: 'Préparer {n} bilans', prepNote: 'Ouvre une nouvelle discussion avec le prompt rempli. Vous l’envoyez. Chaque IA peut lire le brouillon une fois rempli.', opened: 'Ouverture : {n}. Le prompt est placé quand la page est prête. Rien n’est envoyé.', filled: 'Rempli, non envoyé : {n}.', kept: 'Une discussion ouverte avait déjà du texte dans sa zone de saisie. Rien n’a été écrasé. Utilise « Copier le prompt » et colle-le toi-même.', notFilled: 'Le prompt n’a pas pu être placé dans une discussion ouverte. Utilise « Copier le prompt » et colle-le toi-même.',
     mine: 'Ma contribution', mineNote: 'Un prompt pour la discussion en cours : ce que l’IA proposait, où vous êtes intervenu et pourquoi, ce qui a changé, et ce qui reste non vérifié. Sans pourcentages.', mineCopy: 'Copier le prompt pour cette discussion',
   },
 };
@@ -170,14 +170,30 @@ function insAuditPrompt(o) {
 }
 
 // The rolling period: today and the days before it, in local dates.
-function insPeriod(scope, now) {
+function insPeriod(scope, now, custom) {
+  if (scope === 'custom') { const c = insCustomRange(custom && custom.from, custom && custom.to, now); return c.ok ? { from: c.from, to: c.to } : null; }
   const n = scope === '7' ? 7 : 30;
   const to = insMidnight(now);
   return { from: insDayKey(insAddDays(to, -(n - 1))), to: insDayKey(to) };
 }
 
+// Dates the user typed: both real calendar days, start ≤ end ≤ today (local).
+function insCustomRange(from, to, now) {
+  const day = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return insDayKey(d) === m[0] ? d : null;
+  };
+  const a = day(from), b = day(to);
+  if (!a || !b) return { ok: false, why: 'missing' };
+  if (a > b) return { ok: false, why: 'order' };
+  if (b > insMidnight(now)) return { ok: false, why: 'future' };
+  return { ok: true, from: insDayKey(a), to: insDayKey(b) };
+}
+
 const insUi = { open: false, mode: 'days', page: 0, platform: '', day: '', hour: -1, logs: [], off: false, note: '', noteBad: false,
-  audit: { scope: '30', focus: INS_FOCUS.slice(), who: [] } };
+  audit: { scope: '30', focus: INS_FOCUS.slice(), who: [], from: '', to: '', busy: false, at: 0, n: 0 } };
 
 const insNode = (tag, props, ...kids) => askNode(tag, props, ...kids);
 const insName = (id) => { const a = dispatchById(id); return a ? a.name : id; };
@@ -268,7 +284,8 @@ function insHeat() {
 
 function insAuditText() {
   const a = insUi.audit;
-  const p = insPeriod(a.scope, Date.now());
+  const p = a.scope === 'chat' ? { from: '', to: '' } : insPeriod(a.scope, Date.now(), a);
+  if (!p) return '';
   let tz = '';
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
   return insAuditPrompt({ lang: insLang(), scope: a.scope, focus: a.focus, from: p.from, to: p.to, tz: tz || 'local' });
@@ -282,6 +299,8 @@ function insCopy(text) {
 // Prefill only, whatever Dispatch's own auto-send switch says.
 function insPrepare() {
   const a = insUi.audit;
+  // One press, one set of chats.
+  if (a.busy) return;
   const text = insAuditText();
   if (!text) { insSay(insT('needFocus'), true); return; }
   const agents = a.who.map(dispatchById).filter((x) => x && canDispatch(x) && agentKind(x) === 'chat');
@@ -289,10 +308,32 @@ function insPrepare() {
   const jobs = agents.map((agent) => makeDispatchJob(agent, text, '', false, false));
   if (typeof tpAskLog === 'function') tpAskLog('audit_prepare', { kind: a.scope, targets: agents.map((x) => x.id), count: agents.length, promptChars: text.length });
   // One AI: its chat opens in front, since that is where the user sends from. Several: in the background, as Dispatch does.
+  a.busy = true; a.at = Date.now(); a.n = jobs.length;
+  renderInsights();
   chrome.runtime.sendMessage(jobs.length === 1 ? { type: 'reviewOpen', job: jobs[0] } : { type: 'dispatchOpen', jobs, tile: false }, (opened) => {
     void chrome.runtime.lastError;
+    a.busy = false;
     insSay(insT('opened', { n: Array.isArray(opened) ? opened.length : jobs.length }));
   });
+}
+
+// How the chats opened for the last audit took the prompt, from the local
+// record of fill outcomes. A draft that was already there is said first.
+function insAuditOutcome(logs, since) {
+  const out = { filled: 0, kept: 0, failed: 0 };
+  (logs || []).forEach((e) => {
+    if (!e || e.event !== 'fill_result' || !(e.timestamp >= since)) return;
+    if (e.outcome === 'draft_kept') out.kept += 1; else if (e.outcome === 'fill_failed') out.failed += 1; else if (e.outcome === 'filled') out.filled += 1;
+  });
+  return out;
+}
+function insAuditNote() {
+  const a = insUi.audit;
+  if (!a.at || Date.now() - a.at > 120000) return;
+  const got = insAuditOutcome(insUi.logs, a.at);
+  if (got.kept) { insUi.note = insT('kept'); insUi.noteBad = true; }
+  else if (got.failed) { insUi.note = insT('notFilled'); insUi.noteBad = true; }
+  else if (got.filled) { insUi.note = insT('filled', { n: got.filled }); insUi.noteBad = false; }
 }
 
 function insAudit() {
@@ -303,10 +344,21 @@ function insAudit() {
   const text = insAuditText();
   const hist = a.scope !== 'chat';
   const n = a.who.length;
+  const today = insDayKey(insMidnight(Date.now()));
+  const dates = a.scope === 'custom' ? insCustomRange(a.from, a.to, Date.now()) : null;
+  const date = (id, key, label) => insNode('label', { class: 'ins-date' }, insNode('span', { text: label }),
+    insNode('input', { type: 'date', id, value: a[key], max: today, on: { change: (e) => { a[key] = e.target.value; renderInsights(); } } }));
   return insNode('div', { class: 'ins-box', id: 'ins-audit' },
     insNode('p', { class: 'ask-fine', text: insT('auditNote') }),
     insNode('p', { class: 'ask-grp', text: insT('scope') }),
-    insNode('div', { class: 'ins-seg', role: 'group' }, [['chat', 'sc_chat'], ['7', 'sc_7'], ['30', 'sc_30']].map(([v, k]) => chip(a.scope === v, insT(k), () => { a.scope = v; renderInsights(); }, 'ins-scope-' + v))),
+    insNode('div', { class: 'ins-seg', role: 'group' }, [['chat', 'sc_chat'], ['7', 'sc_7'], ['30', 'sc_30'], ['custom', 'sc_custom']].map(([v, k]) => chip(a.scope === v, insT(k), () => {
+      a.scope = v;
+      // Custom starts from the past seven days, to be changed.
+      if (v === 'custom' && !a.from && !a.to) { const p = insPeriod('7', Date.now()); a.from = p.from; a.to = p.to; }
+      renderInsights();
+    }, 'ins-scope-' + v))),
+    a.scope === 'custom' ? insNode('div', { class: 'ins-dates', id: 'ins-dates' }, date('ins-from', 'from', insT('from')), date('ins-to', 'to', insT('to'))) : null,
+    dates && !dates.ok ? insNode('p', { class: 'ask-note bad', id: 'ins-need-dates', text: insT('needDates') }) : null,
     hist ? insNode('p', { class: 'ask-grp', text: insT('who') }) : null,
     hist ? insNode('div', { class: 'ins-chips', id: 'ins-who' }, chats.map((c) => chip(a.who.includes(c.id), c.name, () => { a.who = toggle(a.who, c.id); renderInsights(); }, 'ins-who-' + c.id))) : null,
     insNode('p', { class: 'ask-grp', text: insT('focus') }),
@@ -314,7 +366,7 @@ function insAudit() {
     !a.focus.length ? insNode('p', { class: 'ask-note bad', id: 'ins-need-focus', text: insT('needFocus') }) : null,
     insNode('details', { class: 'ins-fold', id: 'ins-prompt-box' }, insNode('summary', { text: insT('preview') }), insNode('pre', { id: 'ins-prompt', tabindex: '0', text })),
     insNode('div', { class: 'ask-actions' },
-      hist ? insNode('button', { type: 'button', class: 'btn ask-go', id: 'ins-prepare', disabled: !text || !n, text: n === 1 ? insT('prep1', { name: insName(a.who[0]) }) : n ? insT('prepN', { n }) : insT('needWho'), on: { click: insPrepare } }) : null,
+      hist ? insNode('button', { type: 'button', class: 'btn ask-go', id: 'ins-prepare', disabled: !text || !n || a.busy, text: n === 1 ? insT('prep1', { name: insName(a.who[0]) }) : n ? insT('prepN', { n }) : insT('needWho'), on: { click: insPrepare } }) : null,
       insNode('button', { type: 'button', class: 'btn' + (hist ? '' : ' ask-go'), id: 'ins-copy', disabled: !text, text: insT('copy'), on: { click: () => insCopy(text) } })),
     insNode('p', { class: 'ask-fine', id: 'ins-audit-how', text: hist ? insT('prepNote') : insT('chatHow') }));
 }
@@ -384,7 +436,7 @@ function setInsightsOpen(on, section) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.uiLang) setTimeout(renderInsights, 0);
-    if (insUi.open && (changes.featureLogs || changes.featureLogOff)) insLoad(renderInsights);
+    if (insUi.open && (changes.featureLogs || changes.featureLogOff)) insLoad(() => { insAuditNote(); renderInsights(); });
   });
   renderInsights();
 })();

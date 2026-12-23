@@ -320,6 +320,17 @@ function putDispatchPending(map, tabId, job) {
   return next;
 }
 
+// Rows whose tab is gone. A browser that was closed with a prompt still
+// waiting never tells the worker; without this the text would stay on disk.
+function pruneDispatchPending(map, liveTabIds) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+  const live = new Set((liveTabIds || []).map(String));
+  if (map.prompt && map.tabId != null) return live.has(String(map.tabId)) ? map : {};
+  const next = {};
+  Object.keys(map).forEach((key) => { if (live.has(String(key)) && map[key] && map[key].prompt) next[key] = map[key]; });
+  return next;
+}
+
 function takeDispatchPending(map, tabId) {
   if (!map || typeof map !== 'object') return { map: {}, job: null };
   if (map.prompt && map.tabId != null) {

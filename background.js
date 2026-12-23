@@ -212,6 +212,8 @@ clearBadge();
 syncUpdateAlarm();
 checkForUpdate(false);
 booting = recoverScrapeTabs().catch(() => {});
+// Prompts that were waiting for a tab when the browser closed are dropped.
+sweepDispatchPending();
 
 function setRefresh(partial) {
   chrome.storage.local.get(['refresh'], (res) => {
@@ -569,12 +571,28 @@ async function maybeCaptureFailureShot(tab, info) {
   if (reason && FAILURE_SHOT_SKIP[reason]) return null;
   // 只拍可见标签。静默刷新开 inactive 页时 captureVisibleTab 拍的是别的页 / 空白。
   if (!tab.active) return null;
+  // Only a tab this extension opened to read usage. A page the user opened
+  // themselves can be showing a conversation behind the usage view.
+  const opened = () => !!scrapeTabs[tab.id] || isScrapeUrl(tab.url || '');
+  if (!opened()) return null;
   if (failureShotTabs[tab.id]) return failureShotTabs[tab.id];
+
+  // The picture is of whatever is in front when it is taken. It is kept only
+  // if that same tab is in front, on its usage site, before and after.
+  const inFront = () => new Promise((resolve) => {
+    try {
+      chrome.tabs.get(tab.id, (now) => {
+        void chrome.runtime.lastError;
+        resolve(!!(now && now.active && now.windowId === tab.windowId && opened() && onAgentSite(info.agentId, now.url || now.pendingUrl || '')));
+      });
+    } catch (e) { resolve(false); }
+  });
 
   const job = (async () => {
     // captureVisibleTab takes whatever is in front by now, which during a
     // review-and-return task can be a page holding the user's draft.
     if (await rtRuntime.active()) return null;
+    if (!(await inFront())) return null;
     let dataUrl = await captureVisibleTabJpeg(tab.windowId, 55);
     if (!dataUrl) return null;
     if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) {
@@ -584,6 +602,7 @@ async function maybeCaptureFailureShot(tab, info) {
     if (dataUrl.length < FAILURE_SHOT_MIN_CHARS) return null;
     if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) return null;
     if (await rtRuntime.active()) return null;
+    if (!(await inFront())) return null;
     const shot = {
       dataUrl,
       agent_id: info.agentId,
@@ -701,8 +720,34 @@ if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.ad
   });
 }
 
+// Requests that open, close, focus or read tabs, start a refresh or wipe local
+// records come from this extension's own pages: the side panel and Analytics.
+// A script inside a web page is not one of them, this extension's included —
+// if such a page were ever taken over, it could not use these.
+const OWN_PAGE_ONLY = ['dispatchOpen', 'dispatchFocus', 'dispatchLiveTabs', 'dispatchCloseTabs', 'captureConversation', 'reviewOpen',
+  'refreshAll', 'clearCaptureLogs', 'clearFailureShot', 'clearFeatureLogs', 'takePanelIntent'];
+function fromOwnPage(sender) {
+  if (!sender || sender.id !== chrome.runtime.id || !sender.url) return false;
+  return String(sender.url).startsWith(chrome.runtime.getURL(''));
+}
+// A reading belongs to the site it was taken from: a page on one service
+// cannot file numbers for another.
+function agentSite(agentId) {
+  const agent = AGENTS.find((a) => a.id === agentId);
+  try { return agent && agent.page ? new URL(agent.page).origin : ''; } catch (e) { return ''; }
+}
+function onAgentSite(agentId, url) {
+  const site = agentSite(agentId);
+  if (!site || !url) return false;
+  try { return new URL(url).origin === site; } catch (e) { return false; }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && ['roundtrip', 'rtPermit', 'rtQuick', 'rtBringBack'].includes(msg.type)) return rtHandleMessage(msg, sender, sendResponse);
+  if (msg && OWN_PAGE_ONLY.includes(msg.type) && !fromOwnPage(sender)) {
+    try { sendResponse({ ok: false, reason: 'not_allowed' }); } catch (e) {}
+    return false;
+  }
   if (msg && msg.type === 'openAnalytics') {
     openAnalytics((ok) => sendResponse({ ok }));
     return true;
@@ -732,6 +777,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === 'agentData' && msg.agent && typeof msg.agent.id === 'string') {
+    const from = sender && sender.tab && sender.tab.url;
+    if (from && !onAgentSite(msg.agent.id, from)) { sendResponse({ ok: false, reason: 'not_allowed' }); return false; }
     saveAgent(quotaCleanAgent(msg.agent)).then(() => sendResponse({ ok: true }));
     return true; // 等写完再 sendResponse
   }
@@ -957,6 +1004,16 @@ function captureConversation(tabId) {
       resolve(res || { ok: false, reason: 'empty' });
     });
   });
+}
+
+function sweepDispatchPending() {
+  return Promise.all([getLocal(['dispatchPending']), queryTabs()]).then(([res, tabs]) => {
+    const have = res && res.dispatchPending;
+    if (!have || typeof have !== 'object' || !Object.keys(have).length) return null;
+    const next = pruneDispatchPending(have, (tabs || []).map((t) => t && t.id).filter((id) => id != null));
+    if (JSON.stringify(next) === JSON.stringify(have)) return null;
+    return new Promise((resolve) => chrome.storage.local.set({ dispatchPending: next }, resolve));
+  }).catch(() => {});
 }
 
 function claimDispatchFill(tabId) {

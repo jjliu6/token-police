@@ -299,19 +299,37 @@
     return null;
   }
 
-  // Older messages some pages only load when scrolled to. Look, then put the
-  // page back where the user had it.
+  // Older messages some pages only load when scrolled to. Go to the top of
+  // every box the conversation sits in, as often as that brings more, and
+  // hand back a way to put the page where the user had it. The caller reads
+  // while the page is still at the top: some pages drop what they loaded as
+  // soon as it is scrolled away again.
   async function loadEarlier(adapter) {
-    if (adapter.virtual || typeof loadChatGptHistory !== 'function') return;
-    const first = adapter.messages()[0];
-    if (!first) return;
+    if (adapter.virtual) return null;
+    const head = () => { const list = adapter.messages(); return { n: list.length, el: list[0] && list[0].el }; };
+    const start = head();
+    if (!start.el) return null;
+    // Where each box was, counted from its end: what loads above does not move that.
     const moved = [];
-    for (let p = first.el.parentElement; p; p = p.parentElement) if (p.scrollTop > 0) moved.push([p, p.scrollTop]);
-    const y = window.scrollY;
-    if (!moved.length && !y) return;
-    try { await loadChatGptHistory(document, { scrollRounds: 6, scrollWaitMs: 200 }); } catch (e) {}
-    await sleep(150);
-    return () => { moved.forEach(([p, top]) => { if (p.isConnected) p.scrollTop = top; }); if (y) window.scrollTo(0, y); };
+    for (let p = start.el.parentElement; p; p = p.parentElement) if (p.scrollTop > 0) moved.push([p, p.scrollHeight - p.scrollTop]);
+    const page = document.scrollingElement;
+    const y = window.scrollY > 0 && page ? page.scrollHeight - window.scrollY : 0;
+    if (!moved.length && !y) return null;
+    let count = -1;
+    let same = 0;
+    for (let i = 0; i < 10 && same < 2; i++) {
+      const now = head();
+      for (let p = now.el && now.el.parentElement; p; p = p.parentElement) if (p.scrollTop > 0) p.scrollTop = 0;
+      if (window.scrollY > 0) window.scrollTo(0, 0);
+      await sleep(220);
+      const n = head().n;
+      same = n === count ? same + 1 : 0;
+      count = n;
+    }
+    return () => {
+      moved.forEach(([p, fromEnd]) => { if (p.isConnected) p.scrollTop = Math.max(0, p.scrollHeight - fromEnd); });
+      if (y && page) window.scrollTo(0, Math.max(0, page.scrollHeight - y));
+    };
   }
 
   try {
@@ -367,16 +385,23 @@
       }
       if (!answer.ok) return answer;
       // Bring in what the page had not loaded yet, then read twice: a reply
-      // that is still growing must not be frozen.
-      const restore = await loadEarlier(adapter);
-      const one = adapter.readThread(pick);
-      if (restore) restore();
-      if (!one.ok) return one;
-      await sleep(700);
-      const two = adapter.readThread(pick);
-      if (!two.ok) return two;
-      if (two.marks.join() !== one.marks.join() || two.conversationId !== one.conversationId) return { ok: false, reason: 'streaming' };
-      return Object.assign({ docId, salt: msg.salt || null, accountKey: await accountKey(msg.salt) }, two);
+      // that is still growing must not be frozen. Both readings happen before
+      // the page goes back to where the user had it, and the conversation
+      // counts as read from its start only if both say so.
+      let restore = null;
+      try { restore = await loadEarlier(adapter); } catch (e) { restore = null; }
+      try {
+        const one = adapter.readThread(pick);
+        if (!one.ok) return one;
+        await sleep(700);
+        const two = adapter.readThread(pick);
+        if (!two.ok) return two;
+        if (two.marks.join() !== one.marks.join() || two.conversationId !== one.conversationId) return { ok: false, reason: 'streaming' };
+        if (one.coverage.start !== 'reached' && two.coverage.start === 'reached') two.coverage = Object.assign({}, two.coverage, { start: one.coverage.start, why: one.coverage.why });
+        return Object.assign({ docId, salt: msg.salt || null, accountKey: await accountKey(msg.salt) }, two);
+      } finally {
+        if (restore) { try { restore(); } catch (e) {} }
+      }
     },
 
     async rtFill(msg) {

@@ -990,8 +990,15 @@ function pastePlain(el, prompt) {
     if (!el || typeof DataTransfer === 'undefined' || typeof ClipboardEvent === 'undefined') return false;
     const dt = new DataTransfer();
     dt.setData('text/plain', prompt);
-    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
-    try { Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch (e) {}
+    // The data goes in when the event is made. A property added afterwards
+    // lives only in this script's world: the page's own listener would get an
+    // event with nothing in it.
+    let ev = null;
+    try { ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }); } catch (e) { ev = null; }
+    if (!ev || !ev.clipboardData) {
+      ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+      try { Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch (e) {}
+    }
     el.focus();
     return !!el.dispatchEvent(ev);
   } catch (e) {
@@ -1041,7 +1048,11 @@ function findComposer() {
   return best;
 }
 
-function fillComposer(prompt) {
+// `guard` protects a draft that is not ours: { on: true, draft: false }. On the
+// first write into a box, text that is already there — or that the site puts
+// back when the box is focused — stays, and guard.draft says so. Once this
+// script has written, what is in the box came from it, and retries go on.
+function fillComposer(prompt, guard) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
   if (!prompt || !inTopFrame() || !isDispatchSurface()) return null;
@@ -1049,6 +1060,14 @@ function fillComposer(prompt) {
     if (!el || !composerVisible(el) || !isFillableComposer(el)) return false;
     try {
       el.focus();
+      if (guard && guard.on) {
+        if (String(composerText(el) || '').replace(/\s+/g, '')) { guard.draft = true; return false; }
+        guard.on = false;
+      }
+      // A second write means the first did not hold: the editor took the typed
+      // text and then put its own state back. Such editors do take a paste.
+      const again = !!guard && guard.tries > 0;
+      if (guard) guard.tries = (guard.tries || 0) + 1;
       if (el.isContentEditable) {
         // The coding surfaces (Codex, Claude Code, Cursor) and the 2026 ChatGPT
         // composer run rich-text editors (ProseMirror / Lexical / Quill). A raw
@@ -1057,7 +1076,7 @@ function fillComposer(prompt) {
         // insertText goes through the editor; a paste is the fallback when a
         // newline would otherwise be treated as Enter, or insertText no-ops.
         let ok = false;
-        try {
+        const selectAll = () => {
           const sel = window.getSelection && window.getSelection();
           if (sel && document.createRange) {
             const range = document.createRange();
@@ -1065,6 +1084,14 @@ function fillComposer(prompt) {
             sel.removeAllRanges();
             sel.addRange(range);
           }
+        };
+        if (again) {
+          try { selectAll(); } catch (e) {}
+          pastePlain(el, prompt);
+          if (composerHasPrompt(el, prompt)) return true;
+        }
+        try {
+          selectAll();
           ok = !!(document.execCommand && document.execCommand('insertText', false, prompt));
         } catch (e) { ok = false; }
         if (!ok || !composerHasPrompt(el, prompt)) pastePlain(el, prompt);
@@ -1406,6 +1433,8 @@ function onDispatchFill(msg) {
   let el = null;
   let committedAt = 0; // the tick we first confirmed the prompt was in the box
   let n = 0;
+  const guard = { on: true, draft: false, tries: 0 };
+  let wroteAt = 0; // the tick of the last write
   const iv = setInterval(() => {
     n++;
     // Grok coding dispatch must be in Build mode before we fill — the switch
@@ -1413,16 +1442,42 @@ function onDispatchFill(msg) {
     if (needBuild && !selectGrokBuildMode()) { if (n > 90) done(); return; }
     // Wait for the editor to accept the prompt. A raw write into a ProseMirror /
     // Lexical editor may be reconciled away. Once committed, stop writing.
-    if (!committedAt && !composerHasPrompt(el, msg.prompt)) {
-      const filled = fillComposer(msg.prompt);
-      if (filled) el = filled;
+    let hold = false;
+    if (!committedAt && !composerHasPrompt(el, msg.prompt) && el && el.isConnected !== false && wroteAt > 0) {
+      // After a first write, what is in the box decides. Nothing: the editor
+      // put its own state back, so write again. The start of the prompt: it is
+      // still arriving, wait. Anything else: someone typed. It is theirs, and
+      // it is neither written over nor sent.
+      const tight = (v) => String(v || '').replace(/\s+/g, '');
+      const have = tight(composerText(el));
+      if (have && tight(msg.prompt).startsWith(have)) hold = true;
+      else if (have) {
+        clearInterval(iv);
+        claimDispatchFill();
+        reportFill('prompt_lost', { send: !!msg.send });
+        return;
+      }
+    }
+    if (!hold && !committedAt && !composerHasPrompt(el, msg.prompt)) {
+      const filled = fillComposer(msg.prompt, guard);
+      // Someone's unsent text is in the box. It is theirs: nothing is written,
+      // nothing is sent, and the job ends here.
+      if (guard.draft) {
+        clearInterval(iv);
+        claimDispatchFill();
+        reportFill('draft_kept', { send: !!msg.send });
+        return;
+      }
+      if (filled) { el = filled; wroteAt = n; }
     }
     if (el && attachName && attachText && !attached) {
       attached = !!attachMarkdownFile(attachName, attachText);
     }
     // Commit only once the prompt is genuinely sitting in the composer — never
-    // on "fillComposer returned an element", which the reconcile can undo.
-    if (el && composerHasPrompt(el, msg.prompt) && !committedAt) {
+    // on "fillComposer returned an element", which the reconcile can undo. An
+    // editor puts its own state back a moment after a write it did not take,
+    // so the text has to still be there on a later tick than the write.
+    if (el && composerHasPrompt(el, msg.prompt) && !committedAt && n > wroteAt) {
       committedAt = n;
       claimDispatchFill();
       // Hand off ownership before the click. Never refill a box emptied
@@ -1439,7 +1494,8 @@ function onDispatchFill(msg) {
   function done() {
     clearInterval(iv);
     if (!committedAt) { claimDispatchFill(); reportFill('fill_failed', { send: !!msg.send }); }
-    else reportFill('filled', { send: false });
+    // Said to be filled only if something is still in the box at the end.
+    else reportFill(el && el.isConnected !== false && String(composerText(el) || '').trim() ? 'filled' : 'prompt_lost', { send: false });
   }
 }
 

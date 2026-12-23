@@ -224,18 +224,23 @@ async function rtParkedSave(list) {
     return true;
   } catch (e) { return false; }
 }
-async function rtParkAdd(run) {
+// Full means full: no task that is already waiting is pushed out to make
+// room. `spare` allows one more for the moment two tasks change places.
+async function rtParkAdd(run, spare) {
   const list = (await rtParked()).filter((r) => r.runId !== run.runId);
-  // The oldest gives way; its pages are told to forget it.
-  while (list.length >= RT_PARKED_MAX) { const old = list.shift(); [old.source, old.target].forEach((ref) => { if (ref && ref.tabId != null) rtPort.forget(ref.tabId, old.runId); }); }
+  if (list.length >= RT_PARKED_MAX + (spare ? 1 : 0)) return false;
   list.push(run);
   return rtParkedSave(list);
 }
-async function rtParkTake(pick) {
+// A waiting task is looked up first and only taken off the list once it is
+// safely in front again: a step that fails in between must not lose it.
+async function rtParkFind(pick) {
+  return (await rtParked()).find(pick) || null;
+}
+async function rtParkDrop(runId) {
   const list = await rtParked();
-  const mine = list.find(pick) || null;
-  if (mine) await rtParkedSave(list.filter((r) => r !== mine));
-  return mine;
+  if (!list.some((r) => r.runId === runId)) return true;
+  return rtParkedSave(list.filter((r) => r.runId !== runId));
 }
 
 const rtRuntime = createRoundtripRuntime({
@@ -298,8 +303,18 @@ async function rtStart(args) {
     if (res.run.phase === 'preview') res = await rtRuntime.start(Object.assign({}, args, { replaceRunId: res.run.runId }));
     else {
       const set = await rtRuntime.park();
-      if (set.ok && await rtParkAdd(set.parked)) res = await rtRuntime.start(args);
-      else if (set.ok) await rtRuntime.adopt({ parked: set.parked });
+      if (set.ok && await rtParkAdd(set.parked)) {
+        res = await rtRuntime.start(args);
+        // The new task did not start: the one that stepped aside comes back in front.
+        if (!res.ok && !(await rtRuntime.active())) {
+          const back = await rtRuntime.adopt({ parked: set.parked });
+          if (back.ok) await rtParkDrop(set.parked.runId);
+        }
+      } else if (set.ok) {
+        // No room to wait aside: the task in front stays there, and says why.
+        const back = await rtRuntime.adopt({ parked: set.parked });
+        res = { ok: false, reason: 'aside_full', run: back.ok ? back.run : res.run };
+      }
     }
   }
   if (res.ok && res.run && res.run.source.tabId != null) rtAsk(res.run.source.tabId, { type: 'rtHold', runId: res.run.runId });
@@ -362,15 +377,21 @@ async function rtBringBack(msg, sender) {
   let active = now.ok ? now.run : null;
   let aside = null;
   if (!active || !active.target || active.target.tabId !== tabId) {
-    const mine = await rtParkTake((r) => r.target && r.target.tabId === tabId);
+    const mine = await rtParkFind((r) => r.target && r.target.tabId === tabId);
     if (!mine) return { ok: false, reason: 'no_task' };
     if (active) {
       const set = await rtRuntime.park();
-      if (!set.ok) { await rtParkAdd(mine); return { ok: false, reason: 'in_progress' }; }
+      if (!set.ok) return { ok: false, reason: 'in_progress' };
       aside = set.parked;
     }
     const took = await rtRuntime.adopt({ parked: mine });
-    if (!took.ok) { if (aside) await rtRuntime.adopt({ parked: aside }); return { ok: false, reason: took.reason }; }
+    if (!took.ok) {
+      // Nothing was taken off the list, so the waiting task is still there. The
+      // one that stepped aside goes back in front, or waits on the list too.
+      if (aside) { const back = await rtRuntime.adopt({ parked: aside }); if (!back.ok) await rtParkAdd(aside, true); }
+      return { ok: false, reason: took.reason };
+    }
+    await rtParkDrop(mine.runId);
     active = took.run;
   }
   rtSeen = active;
@@ -381,7 +402,10 @@ async function rtBringBack(msg, sender) {
   if (res.ok) rtNote('returned', null);
   // The task that stepped aside comes back once this one is done; if this one
   // stopped, it stays in front so its reply can be copied by hand.
-  if (aside) { if (res.ok) await rtRuntime.adopt({ parked: aside }); else await rtParkAdd(aside); }
+  if (aside) {
+    const back = res.ok ? await rtRuntime.adopt({ parked: aside }) : null;
+    if (!back || !back.ok) await rtParkAdd(aside, true);
+  }
   if (res.ok && res.sourceTabId != null) await focusDispatchTab(res.sourceTabId, null);
   return { ok: !!res.ok, reason: res.ok ? null : res.reason, sourceId: active.source.endpointId };
 }
@@ -430,18 +454,24 @@ function rtHandleMessage(msg, sender, sendResponse) {
     rtRuntime.park().then(async (set) => {
       if (!set.ok) return set;
       if (await rtParkAdd(set.parked)) { rtTellPages(); return { ok: true, run: null }; }
-      return rtRuntime.adopt({ parked: set.parked });
+      const back = await rtRuntime.adopt({ parked: set.parked });
+      return { ok: false, reason: 'aside_full', run: back.ok ? back.run : undefined };
     }).then(sendResponse);
     return true;
   }
   if (msg.call === 'swap') {
     (async () => {
-      const mine = await rtParkTake((r) => r.runId === args.runId);
+      const mine = await rtParkFind((r) => r.runId === args.runId);
       if (!mine) return { ok: false, reason: 'no_task' };
       const set = await rtRuntime.park();
-      if (!set.ok && set.reason !== 'no_task') { await rtParkAdd(mine); return set; }
-      if (set.ok) await rtParkAdd(set.parked);
-      return rtRuntime.adopt({ parked: mine });
+      if (!set.ok && set.reason !== 'no_task') return set;
+      // The one in front waits on the list before the other comes forward, and
+      // the other leaves the list only once it is in front.
+      if (set.ok && !(await rtParkAdd(set.parked, true))) return rtRuntime.adopt({ parked: set.parked });
+      const took = await rtRuntime.adopt({ parked: mine });
+      if (took.ok) { await rtParkDrop(mine.runId); return took; }
+      if (set.ok) { const back = await rtRuntime.adopt({ parked: set.parked }); if (back.ok) { await rtParkDrop(set.parked.runId); return { ok: false, reason: took.reason, run: back.run }; } }
+      return took;
     })().then(sendResponse);
     return true;
   }

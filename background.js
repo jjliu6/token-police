@@ -725,7 +725,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg && msg.type === 'agentData' && msg.agent && typeof msg.agent.id === 'string') {
-    saveAgent(msg.agent).then(() => sendResponse({ ok: true }));
+    saveAgent(quotaCleanAgent(msg.agent)).then(() => sendResponse({ ok: true }));
     return true; // 等写完再 sendResponse
   }
   if (msg && msg.type === 'pageCaptureFailed' && typeof msg.agent_id === 'string') {

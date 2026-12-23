@@ -11,8 +11,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = (f) => readFileSync(resolve(root, f), 'utf8');
 const plain = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 let count = 0;
+let failed = 0;
+// RT_KEEP_GOING=1 runs every check and lists all failures (used to show which
+// checks an older build does not pass).
 const test = async (name, fn) => {
-  try { await fn(); count += 1; console.log('ok ', name); } catch (e) { console.error('FAIL', name, '\n', e); process.exit(1); }
+  try { await fn(); count += 1; console.log('ok ', name); } catch (e) {
+    failed += 1;
+    if (!process.env.RT_KEEP_GOING) { console.error('FAIL', name, '\n', e); process.exit(1); }
+    console.log('FAIL', name, '\n     ' + String(e && e.message).split('\n').slice(0, 4).join(' ').slice(0, 300));
+  }
 };
 
 function load(files, extra) {
@@ -76,7 +83,7 @@ function world(over = {}) {
   w.port = {
     probe: async () => ({ status: 'auto' }),
     readPair: async () => ({ ok: true, endpointId: 'chatgpt', conversationId: 'conv-a', docId: 'doc-a', site: 'https://chatgpt.com', question: 'Q', answer: 'A' }),
-    openClean: async (id, o) => { w.calls.push(['open', id, o.tabId]); return { ok: true, tabId: 77 }; },
+    openClean: async (id, o) => { w.calls.push(['open', id, o.tabId]); return { ok: true, tabId: 77, docId: 'doc-b' }; },
     fillDraft: async (id, tab, job) => { w.calls.push(['fill', id, tab, job.text]); return { ok: true, written: true, docId: 'doc-b' }; },
     collectReply: async (id, tab, job) => { w.calls.push(['collect', id, tab]); return { ok: true, text: 'R', conversationId: 'conv-b', docId: 'doc-b' }; },
     restoreDraft: async (id, tab, job) => { w.calls.push(['restore', id, tab, job.text]); return { ok: true, written: true }; },
@@ -255,10 +262,11 @@ await test('05 storage failures stop the task and are reported', async () => {
   const x = world(); const run = await toPreview(x); x.failSet = true;
   assert.equal((await x.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound })).reason, 'storage_failed');
   assert.deepEqual([x.calls.length, x.record], [0, null], 'nothing was opened and nothing is left');
-  const y = world(); const z = await toDeciding(y); y.failRemove = true;
+  // Nothing can be deleted or overwritten: say so, and never use the record again.
+  const y = world(); const z = await toDeciding(y); y.failRemove = true; y.failSet = true;
   assert.equal((await y.rt.decide({ ...at(z), choice: 'keep' })).reason, 'cleanup_failed');
   assert.equal((await y.rt.returnDraft({ ...at(z), text: 'x' })).reason, 'cleanup_failed', 'a condemned record is never used again');
-  y.failRemove = false;
+  y.failRemove = false; y.failSet = false;
   assert.equal((await y.rt.status()).run, null);
   assert.equal(y.record, null);
 });
@@ -282,7 +290,7 @@ await test('04 a pasted source can never be filled back automatically', async ()
   const p = await w.rt.prepare({ ...at(s.run), targetId: 'codex', lang: 'en' });
   const c = await w.rt.confirmFill({ ...at(p.run), targetId: p.run.target.endpointId, text: p.run.outbound });
   const d = await w.rt.collect(at(c.run));
-  assert.deepEqual(plain(d.run.steps[3]), { step: 'restoreDraft', endpointId: 'gemini', status: 'manual', reason: 'source_unverified' });
+  assert.deepEqual(plain(d.run.steps[3]), { step: 'restoreDraft', endpointId: 'gemini', status: 'manual', reason: 'source_unverified', checked: true });
   assert.equal((await w.rt.returnDraft({ ...at(d.run), text: 'x' })).reason, 'source_unverified');
   assert(!w.calls.some((x) => x[0] === 'restore'));
 });
@@ -418,8 +426,14 @@ await test('06 the task lives under one temporary key; broadcasts carry no conte
 await test('05 temporary storage that fails, sticks or is missing never falls back', async () => {
   let w = worker(); w.failSet = true;
   assert.equal((await w.say({ type: 'roundtrip', call: 'start', args: { tabId: 3 } }, PANEL)).reason, 'storage_failed');
+  // A record that will not go away is emptied instead: no text, never a task again.
   w = worker(); const s = await w.say({ type: 'roundtrip', call: 'start', args: { tabId: 3 } }, PANEL); w.stuck = true;
-  assert.equal((await w.say({ type: 'roundtrip', call: 'cancel', args: { runId: s.run.runId } }, PANEL)).reason, 'cleanup_failed');
+  assert.equal((await w.say({ type: 'roundtrip', call: 'cancel', args: { runId: s.run.runId } }, PANEL)).ended, 'cancelled');
+  assert.deepEqual(Object.keys(w.session.roundtripTask).sort(), ['ended', 'expiresAt', 'runId', 'schemaVersion']);
+  assert.equal((await w.say({ type: 'roundtrip', call: 'status', args: {} }, PANEL)).run, null);
+  // Neither deleting nor overwriting works: the user is told.
+  w = worker(); const s2 = await w.say({ type: 'roundtrip', call: 'start', args: { tabId: 3 } }, PANEL); w.stuck = true; w.failSet = true;
+  assert.equal((await w.say({ type: 'roundtrip', call: 'cancel', args: { runId: s2.run.runId } }, PANEL)).reason, 'cleanup_failed');
   w = worker(); delete w.chrome.storage.session;
   assert.equal((await w.say({ type: 'roundtrip', call: 'start', args: { tabId: 3 } }, PANEL)).reason, 'storage_unavailable');
 });
@@ -452,4 +466,174 @@ await test('06 the new files never reach for persistent storage, logs, files or 
   }
 });
 
-console.log(`Review-and-return: ${count} checks passed.`);
+
+// --- Round 2: findings of the independent review (2026-12-23) --------------------------
+// Each check below failed on cdc1306.
+
+await test('R2 P0-05 cancelled while the page is opening: the text is never handed over', async () => {
+  let open;
+  const w = world({ port: { openClean: (id, o) => new Promise((r) => { open = () => r({ ok: true, tabId: 77, docId: 'doc-b' }); }) } });
+  const run = await toPreview(w);
+  const going = w.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound });
+  while (!open) await new Promise((r) => setTimeout(r, 1));
+  assert.equal((await w.rt.cancel({ runId: run.runId })).ended, 'cancelled');
+  open();
+  assert.equal((await going).reason, 'cancelled');
+  assert.deepEqual(w.calls.filter((c) => c[0] === 'fill'), [], 'fillDraft was not called');
+  assert.equal(w.record, null);
+});
+
+await test('R2 P0-05 cancel reaches the tab that is being filled', async () => {
+  let release;
+  const w = world({ port: { fillDraft: () => new Promise((r) => { release = r; }) } });
+  const run = await toPreview(w);
+  const going = w.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound });
+  while (!release) await new Promise((r) => setTimeout(r, 1));
+  await w.rt.cancel({ runId: run.runId });
+  assert(w.forgot.includes(77), `forgot ${w.forgot}`);
+  release({ ok: true, written: true }); await going;
+});
+
+await test('R2 P0-05 a permit is for one write: no replay, no third try, none near the deadline', async () => {
+  let release, job;
+  const w = world({ port: { fillDraft: (id, tab, j) => new Promise((r) => { job = j; release = r; }) } });
+  const run = await toPreview(w);
+  const going = w.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound });
+  while (!release) await new Promise((r) => setTimeout(r, 1));
+  const ask = (attempt, extra) => w.rt.permit({ runId: job.runId, operationId: job.operationId, tabId: 77, attempt, ...extra }).then((r) => r.ok);
+  assert.equal(await ask(2), false, 'the second try cannot come first');
+  assert.equal(await ask(1), true);
+  assert.equal(await ask(1), false, 'a replayed request');
+  assert.equal(await ask(2), true);
+  assert.equal(await ask(2), false);
+  assert.equal(await ask(3), false, 'never a third');
+  release({ ok: true, written: true }); await going;
+  // Close to the end of the thirty minutes no write is allowed any more.
+  let r2, j2;
+  const x = world({ port: { fillDraft: (id, tab, j) => new Promise((r) => { j2 = j; r2 = r; }) } });
+  const run2 = await toPreview(x);
+  const going2 = x.rt.confirmFill({ ...at(run2), targetId: run2.target.endpointId, text: run2.outbound });
+  while (!r2) await new Promise((r) => setTimeout(r, 1));
+  assert.equal(j2.expiresAt, x.record.expiresAt);
+  x.now = x.record.expiresAt - 1500;
+  assert.equal((await x.rt.permit({ runId: j2.runId, operationId: j2.operationId, tabId: 77, attempt: 1 })).ok, false);
+  r2({ ok: false, reason: 'expired', written: false }); await going2;
+});
+
+await test('R2 P0-02 a permit needs the browser to vouch for the page, and the same document twice', async () => {
+  let release, job;
+  const asked = [];
+  const w = world({ port: {
+    fillDraft: (id, tab, j) => new Promise((r) => { job = j; release = r; }),
+    attest: (id, want, sender) => { asked.push([id, want.leg, sender && sender.url]); return sender && sender.url === 'https://claude.ai/new' ? null : 'wrong_site'; },
+  } });
+  const run = await toPreview(w);
+  const going = w.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound });
+  while (!release) await new Promise((r) => setTimeout(r, 1));
+  const ask = (attempt, sender) => w.rt.permit({ runId: job.runId, operationId: job.operationId, tabId: 77, attempt, sender }).then((r) => r.ok);
+  assert.equal(job.docId, 'doc-b', 'the document met while opening travels with the text');
+  assert.equal(await ask(1, { url: 'https://grok.com/', documentId: 'D1' }), false, 'same tab, other site');
+  assert.equal(await ask(1, { url: 'https://claude.ai/new', documentId: 'D1' }), true);
+  assert.equal(await ask(2, { url: 'https://claude.ai/new', documentId: 'D2' }), false, 'a different document');
+  assert.equal(await ask(2, { url: 'https://claude.ai/new', documentId: 'D1' }), true);
+  assert.deepEqual(asked[0], ['claude-chat', 'fill', 'https://grok.com/']);
+  release({ ok: true, written: true }); await going;
+});
+
+await test('R2 P0-02 the way back carries the deadline, the document and the account proof', async () => {
+  let got;
+  const w = world({ port: {
+    readPair: async () => ({ ok: true, endpointId: 'chatgpt', conversationId: 'conv-a', docId: 'doc-a', site: 'https://chatgpt.com', question: 'Q', answer: 'A', salt: 's-a', accountKey: 'k-a' }),
+    restoreDraft: async (id, tab, job) => { got = job; return { ok: true, written: true }; },
+  } });
+  const run = await toDeciding(w);
+  await w.rt.returnDraft({ ...at(run), text: 'draft' });
+  assert.deepEqual([got.docId, got.salt, got.accountKey, got.expiresAt], ['doc-a', 's-a', 'k-a', 1000 + 30 * 60000]);
+});
+
+await test('R2 P1-01 a normal fill is saved as what it is, never as a lost receipt', async () => {
+  const w = world();
+  const seen = [];
+  const set = w.store.set;
+  w.store.set = async (r) => { seen.push([r.phase, r.reasonCode || null]); return set(r); };
+  await toWaiting(w);
+  assert.deepEqual(seen.filter((x) => x[0] !== 'preview'), [['filling', null], ['waiting', null]]);
+  const d = (await w.rt.status()).run;
+  const c = await w.rt.collect(at(d));
+  const back = await w.rt.decide({ ...at(c.run), choice: 'return', lang: 'en' });
+  seen.length = 0;
+  await w.rt.returnDraft({ ...at(back.run), text: back.draft });
+  assert.deepEqual(seen, [['returning', null]]);
+});
+
+await test('R2 P1-01 a record that cannot be deleted is emptied, and a restart does not bring it back', async () => {
+  const w = world(); const run = await toWaiting(w); w.failRemove = true;
+  const c = await w.rt.cancel({ runId: run.runId });
+  assert.deepEqual([c.ok, c.ended], [true, 'cancelled']);
+  assert(!JSON.stringify(w.record).includes(run.outbound.slice(0, 20)) && !('frozenPair' in w.record) && w.record.ended === true, JSON.stringify(w.record));
+  w.rt = w.make();
+  assert.equal((await w.rt.status()).run, null, 'no task after a worker restart');
+  assert.equal(await w.rt.active(), false);
+  w.failRemove = false;
+  assert((await w.rt.start({ tabId: 5 })).ok, 'and a new task can begin');
+});
+
+await test('R2 P1-02 site access is asked again when collecting, returning and permitting', async () => {
+  let blocked = false, release, job;
+  const w = world({ port: {
+    probe: async () => (blocked ? { status: 'blocked', reason: 'site_access_denied' } : { status: 'auto' }),
+    fillDraft: (id, tab, j) => new Promise((r) => { job = j; release = r; }),
+  } });
+  const run = await toPreview(w);
+  const going = w.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound });
+  while (!release) await new Promise((r) => setTimeout(r, 1));
+  blocked = true;
+  assert.equal((await w.rt.permit({ runId: job.runId, operationId: job.operationId, tabId: 77, attempt: 1 })).ok, false, 'no permit once access is gone');
+  blocked = false;
+  release({ ok: true, written: true });
+  const waiting = (await going).run;
+  blocked = true;
+  const c = await w.rt.collect(at(waiting));
+  assert.deepEqual([c.reason, c.status, w.calls.filter((x) => x[0] === 'collect').length], ['site_access_denied', 'blocked', 0]);
+  assert.equal(c.run.phase, 'waiting', 'the user can still paste the review by hand');
+  blocked = false;
+  const d = await w.rt.collect(at(c.run));
+  const back = await w.rt.decide({ ...at(d.run), choice: 'return', lang: 'en' });
+  blocked = true;
+  const r = await w.rt.returnDraft({ ...at(back.run), text: back.draft });
+  assert.deepEqual([r.reason, r.status, w.calls.filter((x) => x[0] === 'restore').length], ['site_access_denied', 'blocked', 0]);
+  assert.equal(r.run.phase, 'deciding', 'and the draft can still be copied');
+});
+
+await test('R2 P1-02 "automatic" is a plan until the page has been through the step', async () => {
+  const w = world();
+  const run = await toPreview(w);
+  assert.deepEqual(plain(run.steps.map((s) => [s.status, s.checked])), [['auto', true], ['auto', false], ['auto', false], ['auto', false]]);
+  const c = await w.rt.confirmFill({ ...at(run), targetId: run.target.endpointId, text: run.outbound });
+  assert.deepEqual(plain(c.run.steps.map((s) => s.checked)), [true, true, false, false]);
+  const d = await w.rt.collect(at(c.run));
+  assert.deepEqual(plain(d.run.steps.map((s) => s.checked)), [true, true, true, false]);
+});
+
+await test('R2 P0-02 the service worker vouches from the sender address, not from the page', async () => {
+  const w = worker();
+  const attest = get(w.ctx, 'rtPort').attest;
+  const fill = { leg: 'fill', conversationId: null };
+  assert.equal(attest('chatgpt', fill, { url: 'https://chatgpt.com/', origin: 'https://chatgpt.com' }), null);
+  assert.equal(attest('chatgpt', fill, { url: 'https://grok.com/', origin: 'https://grok.com' }), 'wrong_site', 'same path, other site');
+  assert.equal(attest('chatgpt', fill, { url: 'https://chatgpt.com/c/abcdef-12' }), 'not_blank');
+  assert.equal(attest('chatgpt', fill, null), 'wrong_site');
+  const back = { leg: 'return', conversationId: 'abcdef-12' };
+  assert.equal(attest('chatgpt', back, { url: 'https://chatgpt.com/c/abcdef-12' }), null);
+  assert.equal(attest('chatgpt', back, { url: 'https://chatgpt.com/c/zzzzzz-99' }), 'source_moved');
+  assert.equal(attest('chatgpt', back, { url: 'https://chatgpt.com/' }), 'source_moved');
+});
+
+await test('R2 P0-03 the Build entry asks the page nothing but what it shows', () => {
+  const code = src('roundtrip-adapters.js').replace(/^\s*\/\/.*$/gm, '');
+  assert(!/selectGrokBuildMode|\.click\(|\.submit\(|enter:/.test(code), 'adapters never click, submit or switch modes');
+  assert(!/\.click\(|\.submit\(|requestSubmit/.test(src('roundtrip-page.js').replace(/^\s*\/\/.*$/gm, '')));
+});
+
+console.log(`Review-and-return: ${count} checks passed${failed ? `, ${failed} FAILED` : ''}.`);
+if (failed) process.exit(1);

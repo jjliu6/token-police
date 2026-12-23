@@ -26,30 +26,64 @@
     return !!(a && a.account && mark && a.account !== mark);
   };
 
+  // The account label never leaves this page. What does is a digest of it mixed
+  // with a random value made for this task, kept with the task and deleted with
+  // it: enough to tell "same account" after a reload, useless anywhere else.
+  async function accountKey(salt) {
+    const mark = rtAccountMark();
+    if (!mark || !salt || !crypto.subtle) return '';
+    try {
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}\n${mark}`));
+      return Array.from(new Uint8Array(bytes)).slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { return ''; }
+  }
+
+  // Is this still the document, and the account, the task was bound to? A new
+  // document has to prove the account; one that cannot is not written to.
+  async function bound(msg, strict) {
+    const key = await accountKey(msg.salt);
+    const known = !!(key && msg.accountKey);
+    if (known && key !== msg.accountKey) return 'account_changed';
+    if (msg.docId && msg.docId !== docId) return known || !strict ? null : 'source_reloaded';
+    return accountChanged(anchors.get(msg.runId)) ? 'account_changed' : null;
+  }
+
+  // --- The user's own send --------------------------------------------------------
+  // Listening starts before the text is written, so a send made the instant the
+  // draft appears is seen. Only a real key press or click counts, and only
+  // while the box holds exactly this task's text.
+  function sendWatch(adapter, text, onSend) {
+    const inBox = (target) => { const el = adapter.composer(); return !!(el && target && el.contains(target)); };
+    const act = (e) => {
+      if (!e.isTrusted) return;
+      const path = e.composedPath ? e.composedPath() : [e.target];
+      const link = path.find((n) => n && n.tagName === 'A' && n.href);
+      if (link && rtRegistry.forUrl(link.href).some((r) => r.surface === 'conversation')) { onSend(false); return; }
+      if (!holds(adapter.composer(), text)) return;
+      if (e.type === 'keydown') {
+        if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && inBox(e.target)) onSend(true);
+        return;
+      }
+      const button = path.find((n) => n && (n.tagName === 'BUTTON' || (n.getAttribute && n.getAttribute('role') === 'button')));
+      const send = button && (isNamedSendControl(button) || isSendLabel(sendLabelOf(button)) || button === findSendButton(adapter.composer()));
+      onSend(!!send);
+    };
+    ['keydown', 'pointerdown', 'click'].forEach((t) => window.addEventListener(t, act, true));
+    return () => ['keydown', 'pointerdown', 'click'].forEach((t) => window.removeEventListener(t, act, true));
+  }
+
   // --- First address of the new conversation --------------------------------
   // The reviewer page starts without an address and gets one after the user
   // sends. That first address is accepted only when the user's own send action,
   // made while the box still held exactly our text, came right before it.
   function watch(a, adapter, text) {
+    if (a.stop) a.stop();
     a.adapter = adapter;
     a.text = text;
     a.sentBy = false;
     a.conversationId = null;
-    const inBox = (target) => { const el = adapter.composer(); return !!(el && target && el.contains(target)); };
-    const act = (e) => {
-      if (!e.isTrusted || a.conversationId) return;
-      const path = e.composedPath ? e.composedPath() : [e.target];
-      const link = path.find((n) => n && n.tagName === 'A' && n.href);
-      if (link && rtRegistry.forUrl(link.href).some((r) => r.surface === 'conversation')) { a.sentBy = false; return; }
-      if (!holds(adapter.composer(), text)) return;
-      if (e.type === 'keydown') {
-        if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && inBox(e.target)) a.sentBy = true;
-        return;
-      }
-      const button = path.find((n) => n && (n.tagName === 'BUTTON' || (n.getAttribute && n.getAttribute('role') === 'button')));
-      const send = button && (isNamedSendControl(button) || isSendLabel(sendLabelOf(button)) || button === findSendButton(adapter.composer()));
-      a.sentBy = !!send;
-    };
+    a.arrived = null;
+    const unlisten = sendWatch(adapter, text, (sent) => { if (!a.conversationId) a.sentBy = sent; });
     const step = () => {
       if (rtBusy()) a.sawBusy = true;
       if (a.conversationId) return;
@@ -59,16 +93,17 @@
       // Some sites change the address a moment before they empty the box.
       if (a.proven && !holds(adapter.composer(), text)) a.conversationId = r.conversationId;
     };
-    ['keydown', 'pointerdown', 'click'].forEach((t) => window.addEventListener(t, act, true));
     if (window.navigation && window.navigation.addEventListener) window.navigation.addEventListener('currententrychange', step);
     window.addEventListener('popstate', step);
     const timer = setInterval(() => { if (Date.now() > a.until) drop(a.runId); else step(); }, 700);
     a.step = step;
     a.stop = () => {
       clearInterval(timer);
-      ['keydown', 'pointerdown', 'click'].forEach((t) => window.removeEventListener(t, act, true));
+      unlisten();
       if (window.navigation && window.navigation.removeEventListener) window.navigation.removeEventListener('currententrychange', step);
       window.removeEventListener('popstate', step);
+      a.stop = null;
+      a.step = null;
     };
   }
 
@@ -81,12 +116,11 @@
 
   // --- Writing a draft ----------------------------------------------------------
 
-  // The caller has just checked, in this same task, that the box is empty.
   // Rich editors take text through insertText; a paste is the second try, and
   // only while the box is still empty. No raw DOM write: an editor that ignores
-  // both has rejected the draft.
+  // both has rejected the draft. The caller focuses the box and looks at it
+  // again before either of these runs.
   function write(el, text) {
-    el.focus();
     if (!el.isContentEditable) {
       const proto = Object.getPrototypeOf(el);
       const value = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -108,13 +142,18 @@
   function paste(el, text) {
     const data = new DataTransfer();
     data.setData('text/plain', text);
-    el.focus();
     el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
   }
 
-  const permit = (msg) => new Promise((resolve) => {
+  const focused = (el) => {
+    const root = el.getRootNode && el.getRootNode();
+    const active = (root && root.activeElement) || document.activeElement;
+    return !!active && (active === el || el.contains(active));
+  };
+
+  const permit = (msg, attempt) => new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage({ type: 'rtPermit', runId: msg.runId, operationId: msg.operationId }, (res) => {
+      chrome.runtime.sendMessage({ type: 'rtPermit', runId: msg.runId, operationId: msg.operationId, attempt }, (res) => {
         resolve(!chrome.runtime.lastError && !!(res && res.ok));
       });
     } catch (e) { resolve(false); }
@@ -124,15 +163,20 @@
   // while they load; a text already in the box does not.
   const GRACE = { composer_missing: 45, mode_mismatch: 25, mode_unknown: 20, environment_unverified: 15, dialog_open: 8, login_required: 8, not_blank: 8, streaming: 3 };
 
-  async function fill(msg, check) {
+  // hooks.arm() runs in the instant before the first write; hooks.sent() says
+  // whether the user has already sent what was written.
+  async function fill(msg, check, hooks) {
     if (seen.has(msg.operationId)) return { ok: false, reason: 'duplicate', written: 'unknown' };
     seen.add(msg.operationId);
     const no = (reason, written) => ({ ok: false, reason, written: written || false });
+    // The task's own end: cancelled here, or past its deadline on this clock.
+    const over = () => (dropped.has(msg.runId) ? 'cancelled' : (Number.isFinite(msg.expiresAt) && Date.now() < msg.expiresAt ? null : 'expired'));
+    const sent = () => !!(hooks && hooks.sent && hooks.sent());
     const counts = {};
     let last = null;
     let steady = 0;
     for (;;) {
-      if (dropped.has(msg.runId)) return no('cancelled');
+      if (over()) return no(over());
       const look = check();
       if (look.ok) {
         steady = look.el === last ? steady + 1 : 0;
@@ -145,31 +189,57 @@
       }
       await sleep(TICK);
     }
-    const max = last.maxLength;
+    const el = last;
+    const max = el.maxLength;
     if (max > 0 && msg.text.length > max) return no('too_long');
-    if (!(await permit(msg)) || dropped.has(msg.runId)) return no('cancelled');
-    // Nothing may happen between this look and the write.
-    const now = check();
-    if (!now.ok) return no(now.reason);
-    const el = now.el;
-    write(el, msg.text);
+
+    // One write: a permit of its own, then, with no pause in between, the
+    // clock, the page, the box, the focus, the page and the box once more.
+    // Focusing can make a page put an old draft back; that is why it is looked
+    // at again afterwards, and why a changed box is never written to.
+    const attempt = async (n, how) => {
+      if (!(await permit(msg, n))) return 'cancelled';
+      if (over()) return over();
+      const before = check();
+      if (!before.ok) return before.reason;
+      if (before.el !== el) return 'composer_changed';
+      el.focus();
+      const after = check();
+      if (!after.ok) return after.reason;
+      if (after.el !== el || !focused(el)) return 'composer_changed';
+      if (n === 1 && hooks && hooks.arm) hooks.arm();
+      how(el, msg.text);
+      return null;
+    };
+
+    let why = await attempt(1, write);
+    if (why) return no(why);
     await sleep(120);
-    let live = el.isConnected ? el : findComposer();
-    if (live && live.isContentEditable && !canonicalText(rtReadText(live)) && !rtComposerFiles(live)) {
-      if (dropped.has(msg.runId)) return no('cancelled', 'unknown');
-      paste(live, msg.text);
+    // A second try only for an editor that ignored the first, is still the
+    // same empty box, and whose user has not already sent. It needs its own
+    // permit; without one the box is left as it is.
+    if (!sent() && el.isConnected && el.isContentEditable && !canonicalText(rtReadText(el)) && !rtComposerFiles(el)) {
+      why = await attempt(2, paste);
+      if (why) return no(['cancelled', 'expired'].includes(why) ? why : 'editor_rejected', el.isConnected && !canonicalText(rtReadText(el)) ? false : 'unknown');
     }
     // An editor may accept the text and take it back a moment later.
     for (const ms of [200, 500, 700]) {
       await sleep(ms);
-      live = el.isConnected ? el : findComposer();
+      if (sent()) return { ok: true, written: true, sent: true, docId, site: location.origin };
+      const live = el.isConnected ? el : (hooks && hooks.find ? hooks.find() : null);
       if (!holds(live, msg.text)) return no('editor_rejected', 'unknown');
     }
-    live.focus();
     return { ok: true, written: true, docId, site: location.origin };
   }
 
   // --- Requests from the service worker --------------------------------------------
+
+  // A message names its endpoint. This page must be that endpoint's site.
+  const here = (msg) => {
+    const adapter = adapterOf(msg.endpointId);
+    return adapter && adapter.origin === location.origin ? adapter : null;
+  };
+  const elsewhere = { ok: false, reason: 'wrong_site', written: false };
 
   const handlers = {
     rtPing: async () => ({ ok: true, docId, origin: location.origin }),
@@ -187,20 +257,32 @@
       const again = adapterOf(answer.endpointId).readPair();
       if (!again.ok) return again;
       if (again.answer !== answer.answer || again.question !== answer.question || again.conversationId !== answer.conversationId) return { ok: false, reason: 'streaming' };
-      return Object.assign({ docId }, again);
+      return Object.assign({ docId, salt: msg.salt || null, accountKey: await accountKey(msg.salt) }, again);
     },
 
     async rtFill(msg) {
-      const adapter = adapterOf(msg.endpointId);
+      const adapter = here(msg);
+      if (!adapter) return elsewhere;
+      // The worker met this document a moment ago. Another one is not it.
+      if (!msg.docId || msg.docId !== docId) return { ok: false, reason: 'document_changed', written: false };
       const a = anchor(msg.runId);
-      const res = await fill(Object.assign({ grace: true }, msg), () => adapter.fillDraft(true));
+      a.runId = msg.runId;
+      a.until = msg.expiresAt;
+      const res = await fill(Object.assign({ grace: true }, msg), () => adapter.fillDraft(true), {
+        arm: () => { a.account = rtAccountMark(); watch(a, adapter, msg.text); },
+        sent: () => !!a.sentBy,
+        find: () => adapter.composer(),
+      });
       if (dropped.has(msg.runId)) { drop(msg.runId); return res; }
-      if (res.written) { a.runId = msg.runId; a.until = msg.expiresAt; a.account = rtAccountMark(); watch(a, adapter, msg.text); }
+      // Nothing of ours is in the box: stop listening, so a later try starts clean.
+      if (res.written === false && a.stop) a.stop();
+      if (res.written) Object.assign(res, { salt: msg.salt || null, accountKey: await accountKey(msg.salt) });
       return res;
     },
 
     async rtCollect(msg) {
-      const adapter = adapterOf(msg.endpointId);
+      const adapter = here(msg);
+      if (!adapter) return elsewhere;
       const a = anchors.get(msg.runId);
       const mine = () => {
         if (a && a.step) a.step();
@@ -212,9 +294,10 @@
       };
       const first = mine();
       if (!first.ok) return first;
-      const bound = { conversationId: first.conversationId, docId };
-      const say = (r) => Object.assign({}, r.ok ? { ok: true, text: r.text } : { ok: false, reason: r.reason }, bound);
-      if (accountChanged(a)) return { ok: false, reason: 'account_changed' };
+      const bound1 = { conversationId: first.conversationId, docId };
+      const say = (r) => Object.assign({}, r.ok ? { ok: true, text: r.text } : { ok: false, reason: r.reason }, bound1);
+      const other = await bound(msg, false);
+      if (other) return { ok: false, reason: other };
       const one = adapter.collectReply(msg.request);
       if (!one.ok) return say(one);
       await sleep(900);
@@ -230,14 +313,29 @@
     },
 
     async rtCheckSource(msg) {
-      const look = adapterOf(msg.endpointId).restoreDraft(msg);
+      const adapter = here(msg);
+      if (!adapter) return elsewhere;
+      const other = await bound(msg, true);
+      if (other) return { ok: false, reason: other };
+      const look = adapter.restoreDraft(msg);
       return look.ok ? { ok: true } : { ok: false, reason: look.reason };
     },
 
     async rtRestore(msg) {
-      const adapter = adapterOf(msg.endpointId);
+      const adapter = here(msg);
+      if (!adapter) return elsewhere;
+      const other = await bound(msg, true);
+      if (other) return { ok: false, reason: other, written: false };
       const a = anchors.get(msg.runId);
-      return fill(msg, () => (accountChanged(a) ? { ok: false, reason: 'account_changed' } : adapter.restoreDraft(msg)));
+      let sentIt = false;
+      let unlisten = null;
+      const res = await fill(msg, () => (accountChanged(a) ? { ok: false, reason: 'account_changed' } : adapter.restoreDraft(msg)), {
+        arm: () => { unlisten = sendWatch(adapter, msg.text, (sent) => { sentIt = sentIt || sent; }); },
+        sent: () => sentIt,
+        find: () => adapter.composer(),
+      });
+      if (unlisten) unlisten();
+      return res;
     },
 
     // Keep an account mark for the source page once the task exists.

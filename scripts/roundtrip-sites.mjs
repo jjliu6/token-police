@@ -22,7 +22,7 @@ function app(cfg) {
   const $ = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const lines = (s, cls) => String(s).split(/\n+/).map((l) => `<p${cls ? ` class="${cls}"` : ''}>${esc(l) || '<br>'}</p>`).join('');
-  const site = window.site = { sends: [], enters: 0, submits: 0, model: '', mode: cfg.mode, cfg, writes: 0 };
+  const site = window.site = { sends: [], enters: 0, submits: 0, model: '', mode: cfg.mode, cfg, writes: 0, clicks: [], inputs: 0 };
   const log = document.querySelector('#log');
   let n = 0;
 
@@ -88,6 +88,15 @@ function app(cfg) {
     draw();
   }
   site.type = (text) => { site.model = text; draw(); refresh(); };
+  // A page that puts an unsent draft back the first time its box is focused.
+  if (cfg.restoreOnFocus) box.addEventListener('focus', () => { if (!site.restored) { site.restored = true; site.type(cfg.restoreOnFocus); } });
+  // A page that moves to another conversation as soon as something is typed.
+  box.addEventListener('input', () => { site.inputs += 1; if (cfg.moveOnInput && site.inputs === 1) history.pushState({}, '', cfg.moveOnInput); });
+  // Every click on a control other than send, whoever made it.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('button, [role="menuitem"]');
+    if (b && b.id !== 'send') site.clicks.push({ what: b.id || b.textContent.trim(), trusted: e.isTrusted });
+  }, true);
 
   function submit(trusted) {
     const text = site.model;
@@ -154,9 +163,9 @@ form{border:1px solid #c9d0da;border-radius:14px;margin:0 auto 18px;max-width:72
 #box{width:100%;min-height:70px;max-height:230px;overflow:auto;border:0;outline:0;font:inherit;box-sizing:border-box}#box p{margin:0 0 8px}
 .whitespace-pre-wrap{white-space:pre-wrap}.sr-only,.cdk-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .done button::after{content:"⧉"}[hidden]{display:none!important}button{font:inherit;font-size:12px}p{margin:0 0 8px}
-</style></head><body><nav><span>${full.title || 'Synthetic page'} · test page, invented text</span><button data-testid="user-menu-button">${full.account || 'Test User A'}</button></nav>
+</style></head><body><nav><span>${full.title || 'Synthetic page'} · test page, invented text</span>${full.account === '' ? '' : `<button data-testid="user-menu-button">${full.account || 'Test User A'}</button>`}</nav>
 <main><div data-testid="chat-transcript-scroller" id="log"></div></main>
-<form data-testid="composer" onsubmit="return false">${editor}<div>${mode}${env}<button type="button" id="stop" data-testid="stop-button" aria-label="Stop" hidden>Stop</button><button type="button" id="send" ${send} disabled>↑</button></div></form>
+<form data-testid="composer" onsubmit="return false">${editor}<div>${mode}${env}${full.formExtra || ''}<button type="button" id="stop" data-testid="stop-button" aria-label="Stop" hidden>Stop</button><button type="button" id="send" ${send} disabled>↑</button></div></form>
 <script>(${app.toString()})(${JSON.stringify(full).replace(/</g, '\\u003c')})</script></body></html>`;
 }
 

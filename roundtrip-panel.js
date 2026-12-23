@@ -7,7 +7,7 @@
 const rtUi = {
   on: false, run: null, sources: null, pick: '', target: '', instruction: '', body: '', bodyEdited: false,
   manual: { endpointId: '', question: '', answer: '' }, paste: '', back: null,
-  busy: '', note: '', noteBad: false, done: null, windowId: null, drawn: '', phase: '', titles: {},
+  busy: '', ending: false, note: '', noteBad: false, done: null, windowId: null, drawn: '', phase: '', titles: {},
 };
 
 function rtPanelOn() { return rtUi.on || !!rtUi.run; }
@@ -88,7 +88,7 @@ function rtRefresh() {
 
 // Every action: one at a time, then show whatever the worker says is true now.
 async function rtDo(name, args, after) {
-  if (rtUi.busy) return null;
+  if (rtUi.busy || rtUi.ending) return null;
   rtUi.busy = name;
   rtSay('');
   renderRoundtrip();
@@ -99,6 +99,8 @@ async function rtDo(name, args, after) {
     if (now.ok) res = { ok: false, reason: (now.run && now.run.reasonCode) || 'error', run: now.run };
   }
   rtUi.busy = '';
+  // Ended while this step was on its way: its answer belongs to no task.
+  if (rtUi.ending || (rtUi.done === 'cancelled' && !rtUi.run)) { renderRoundtrip(); return res; }
   if (res.run !== undefined) rtAdopt(res.run);
   // A reason stored with the task is shown next to the buttons it concerns.
   if (!res.ok && res.reason !== 'cancelled' && !(res.run && res.run.reasonCode === res.reason)) rtSay(rtReason(res.reason), true);
@@ -146,7 +148,7 @@ function rtSetOn(on) {
   if (chrome.storage && chrome.storage.local) chrome.storage.local.set({ roundtripEnabled: rtUi.on });
   if (rtUi.on) { rtUi.done = null; rtEnter(); return; }
   const leave = () => { renderRoundtrip(); if (typeof captureCrosscheckSource === 'function') captureCrosscheckSource(); };
-  if (rtUi.run) rtDo('cancel', rtAt(), leave); else leave();
+  if (rtUi.run) rtEnd().then(leave); else leave();
 }
 
 // --- Freezing the outgoing text --------------------------------------------------
@@ -205,8 +207,20 @@ function rtCopy(text) {
   try { navigator.clipboard.writeText(text).then(ok, bad); } catch (e) { bad(); }
 }
 
-function rtEnd() {
-  rtDo('cancel', { runId: rtUi.run && rtUi.run.runId }, (res) => { if (res.ok) { rtForgetText(); rtUi.done = 'cancelled'; } });
+// Ending a task never waits for the step that is running. It goes straight to
+// the worker, and nothing else can be started until the answer is back.
+async function rtEnd() {
+  if (rtUi.ending) return;
+  rtUi.ending = true;
+  rtSay('');
+  renderRoundtrip();
+  const res = await rtCall('cancel', { runId: rtUi.run && rtUi.run.runId });
+  rtUi.ending = false;
+  if (res.ok) { rtAdopt(null); rtForgetText(); rtUi.done = 'cancelled'; } else {
+    if (res.run !== undefined) rtAdopt(res.run);
+    rtSay(rtReason(res.reason === 'error' ? 'cleanup_failed' : res.reason), true);
+  }
+  renderRoundtrip();
 }
 
 // --- Card ------------------------------------------------------------------------
@@ -226,8 +240,9 @@ function rtSteps(run) {
     rtNode('p', { class: 'rt-label', text: t('rtStepsTitle') }),
     rtNode('ol', { class: 'rt-steps' }, run.steps.map((s) => rtNode('li', {},
       rtNode('span', { text: t(names[s.step], { name: rtName(s.endpointId) || t('rtReviewer') }) }),
-      rtNode('b', { class: s.status, text: t(word[s.status]) }),
+      rtNode('b', { class: s.status + (s.checked === false ? ' pending' : ''), text: t(s.checked === false ? 'rtToCheck' : word[s.status]) }),
       s.reason ? rtNode('i', { text: rtReason(s.reason) }) : null))),
+    run.steps.some((s) => s.checked === false) ? rtNode('p', { class: 'rt-hint', id: 'rt-steps-hint', text: t('rtStepsHint') }) : null,
     rtNode('p', { class: 'rt-hint', text: t('rtYouSend') }));
 }
 
@@ -435,7 +450,7 @@ function rtCard(run) {
   if (run) {
     const mins = Math.max(1, Math.ceil((run.expiresAt - Date.now()) / 60000));
     out.push(rtNode('div', { class: 'rt-foot' }, rtNode('span', { class: 'rt-hint', text: t('rtExpires', { n: mins }) }),
-      rtButton('rt-end', t(run.phase === 'preview' || busy ? 'rtCancel' : 'rtEnd'), rtEnd)));
+      rtButton('rt-end', t(run.phase === 'preview' || busy || rtUi.busy ? 'rtCancel' : 'rtEnd'), rtEnd, { props: { disabled: rtUi.ending } })));
   }
   return out;
 }
@@ -452,7 +467,7 @@ function renderRoundtrip() {
   card.hidden = !on;
   const toggle = document.getElementById('rt-enable');
   toggle.checked = on;
-  toggle.disabled = !!(run && run.phase !== 'preview') || !!rtUi.busy;
+  toggle.disabled = !!(run && run.phase !== 'preview') || !!rtUi.busy || rtUi.ending;
   document.getElementById('rt-enable-label').textContent = t('rtToggle');
   document.getElementById('rt-enable-hint').textContent = t('rtToggleHint');
   // Past the preview the card is the task; ending it is the way out.
@@ -462,7 +477,7 @@ function renderRoundtrip() {
   resume.textContent = run ? t('rtResume', { a: rtName(run.source.endpointId), b: run.target ? rtName(run.target.endpointId) : '…', what: rtTitle(run) }) : '';
   if (!on) { card.replaceChildren(); rtUi.drawn = ''; rtUi.phase = ''; return; }
   if (rtPickTimer) return;
-  const sig = JSON.stringify([rtLang(), run && [run.runId, run.phase, run.reasonCode, run.steps, run.source, run.target], rtUi.busy, rtUi.note, rtUi.pick,
+  const sig = JSON.stringify([rtLang(), run && [run.runId, run.phase, run.reasonCode, run.steps, run.source, run.target], rtUi.busy, rtUi.ending, rtUi.note, rtUi.pick,
     rtUi.target, rtUi.bodyEdited, rtUi.back != null, rtUi.done, rtUi.stalePair, (rtUi.sources || []).map((s) => [s.tabId, s.title])]);
   if (sig === rtUi.drawn) return;
   rtUi.drawn = sig;
@@ -483,7 +498,7 @@ function renderRoundtrip() {
   if (!toggle) return;
   toggle.addEventListener('change', () => rtSetOn(toggle.checked));
   document.getElementById('rt-resume').addEventListener('click', () => setCrosscheckOpen(true));
-  chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'rtChanged' && !rtUi.busy && !rtFreezeTimer && !rtFreezing) rtRefresh(); });
+  chrome.runtime.onMessage.addListener((msg) => { if (msg && msg.type === 'rtChanged' && !rtUi.busy && !rtUi.ending && !rtFreezeTimer && !rtFreezing) rtRefresh(); });
   chrome.storage.local.get(['roundtripEnabled'], (res) => {
     rtUi.on = !!(res && res.roundtripEnabled);
     rtRefresh();

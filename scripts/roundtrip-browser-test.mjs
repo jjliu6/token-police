@@ -415,7 +415,7 @@ for (const id of ['claude-chat', 'chatgpt', 'gemini', 'grok-build', 'cursor', 'c
 add('06', 'the usage dialog over a Claude conversation is still read', async (h) => {
   const A = await h.openSource('claude-chat');
   await A.evaluate(() => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.innerText = 'Your usage\nCurrent session\n12% used\nResets in 2 hours\nThis week\nAll models\n41% used\nResets in 3 days'; document.body.append(d); location.hash = 'settings/usage'; });
-  await h.panel.waitForFunction(async () => { const { agents } = await chrome.storage.local.get('agents'); return agents && agents['claude-code'] && agents['claude-code'].limits.some((l) => l.percent_left === 59); }, null, { timeout: 30000, polling: 500 });
+  await h.until('a Claude reading of 59% left', async () => { const c = await h.reading('claude-code'); return !!c && c.limits.some((l) => l.percent_left === 59); });
   clean(await h.local(), 'local');
 }, { fresh: true });
 add('06', 'nothing of the task reaches the disk, and a browser restart forgets it', async (h) => {

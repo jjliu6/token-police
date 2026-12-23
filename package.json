@@ -9,7 +9,7 @@
     "test": "node scripts/parse-test.mjs && node scripts/content-test.mjs && node scripts/content-submit-test.mjs && node scripts/content-capture-test.mjs && node scripts/update-test.mjs && node scripts/capture-logs-test.mjs && node scripts/popup-card-test.mjs && node scripts/background-test.mjs && node scripts/analytics-test.mjs && node scripts/pages-test.mjs && node scripts/dispatch-test.mjs && node scripts/conversation-adapters-test.mjs && node scripts/review-test.mjs && node scripts/float-test.mjs && node scripts/crosscheck-confirm-test.mjs && node scripts/roundtrip-test.mjs",
     "build:pages": "node scripts/build-pages.mjs",
     "build": "web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --ignore-files package.json package-lock.json node_modules scripts dist .gitignore docs .github .cursor AGENTS.md README.md",
-    "test:preview": "npm run build && node scripts/preview-test.mjs && node scripts/roundtrip-browser-test.mjs",
+    "test:preview": "npm run build && node scripts/preview-test.mjs && node scripts/roundtrip-browser-test.mjs && node scripts/roundtrip-round2-browser-test.mjs",
     "start": "web-ext run --source-dir . --target chromium --chromium-binary \"$(command -v google-chrome)\" --ignore-files package.json package-lock.json node_modules scripts dist .gitignore docs .github .cursor"
   },
   "devDependencies": {

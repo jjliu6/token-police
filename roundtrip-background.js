@@ -88,7 +88,7 @@ const rtPort = {
     if (options.every((o) => o.surface === 'restricted')) return { ok: false, reason: 'restricted_page', status: 'blocked' };
     const gate = await rtPort.probe(options[0].id);
     if (gate.status === 'blocked') return { ok: false, reason: gate.reason, status: 'blocked' };
-    return (await rtAsk(tab.id, { type: 'rtRead', endpointId })) || { ok: false, reason: 'page_not_ready' };
+    return (await rtAsk(tab.id, { type: 'rtRead', endpointId, salt: crypto.randomUUID() })) || { ok: false, reason: 'page_not_ready' };
   },
 
   // Open the reviewer's clean entry page, or go back to the one opened for this
@@ -107,7 +107,7 @@ const rtPort = {
     if (!tab || tab.id == null) return { ok: false, reason: 'target_closed' };
     for (let i = 0; i < 36; i++) {
       const hello = await rtAsk(tab.id, { type: 'rtPing' });
-      if (hello && hello.origin === rtRegistry.adapter(id).origin) return { ok: true, tabId: tab.id };
+      if (hello && hello.origin === rtRegistry.adapter(id).origin) return { ok: true, tabId: tab.id, docId: hello.docId || null };
       await rtPause(400);
       const now = await rtTabs('get', tab.id);
       if (!now) return { ok: false, reason: 'target_closed' };
@@ -118,7 +118,12 @@ const rtPort = {
   },
 
   async fillDraft(id, tabId, job) {
-    const res = await rtAsk(tabId, Object.assign({ type: 'rtFill', endpointId: id }, job));
+    // The tab may have gone somewhere else since it answered. Look again; the
+    // page itself refuses a document or a site other than the one greeted.
+    const tab = await rtTabs('get', tabId);
+    if (!tab) return { ok: false, reason: 'target_closed', written: false };
+    if (rtRouteOf(id, tab.url).surface !== 'blank') return { ok: false, reason: 'not_blank', written: false };
+    const res = await rtAsk(tabId, Object.assign({ type: 'rtFill', endpointId: id, salt: crypto.randomUUID() }, job));
     return res || { ok: false, reason: 'receipt_lost', written: 'unknown' };
   },
 
@@ -146,6 +151,20 @@ const rtPort = {
   },
 
   forget(tabId, runId) { rtAsk(tabId, { type: 'rtForget', runId }); },
+
+  // Asked for every write permit. `sender` is what the browser itself reports
+  // about the page that is asking; the page's own claims are not used. Returns
+  // a reason to refuse, or null.
+  attest(id, want, sender) {
+    const adapter = rtRegistry.adapter(id);
+    if (!adapter || !sender || !sender.url) return 'wrong_site';
+    let u = null;
+    try { u = new URL(sender.url); } catch (e) { return 'wrong_site'; }
+    if (u.origin !== adapter.origin || (sender.origin && sender.origin !== adapter.origin)) return 'wrong_site';
+    const r = adapter.route(u);
+    if (want.leg === 'fill') return r.surface === 'blank' ? null : 'not_blank';
+    return r.surface === 'conversation' && r.conversationId === want.conversationId ? null : 'source_moved';
+  },
 };
 
 const rtRuntime = createRoundtripRuntime({
@@ -183,7 +202,8 @@ const RT_CALLS = ['status', 'start', 'prepare', 'confirmFill', 'collect', 'provi
 function rtHandleMessage(msg, sender, sendResponse) {
   if (msg.type === 'rtPermit') {
     const tabId = sender && sender.tab && sender.frameId === 0 ? sender.tab.id : null;
-    rtRuntime.permit({ runId: msg.runId, operationId: msg.operationId, tabId }).then(sendResponse);
+    const from = sender ? { url: sender.url || '', origin: sender.origin || '', documentId: sender.documentId || null } : null;
+    rtRuntime.permit({ runId: msg.runId, operationId: msg.operationId, attempt: msg.attempt, tabId, sender: from }).then(sendResponse);
     return true;
   }
   if (msg.type !== 'roundtrip') return false;

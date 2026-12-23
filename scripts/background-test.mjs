@@ -890,11 +890,33 @@ for (const [offset, pct, reset] of [[4000, 90, 4500], [5000, 4, 7200000]]) {
 await tick(10);
 if (notifications.length !== beforeReset) problems.push('a reset between readings is not a threshold crossing or burn');
 
+// --- Round 2 (independent review, P0-04): what a reading may carry as text ---
+// Even if a page handed over arbitrary text as a "reset time", "plan" or
+// label, none of it may reach storage, the capture log or an export.
+{
+  const MARK = ['DEMO-PRIVATE', 'DEMO-SECRET'];
+  const at = Date.now() + 5 * 3600000;
+  await send(agentData({ id: 'gemini', scraped_at: at, capture_trigger: 'page', capture_source_url: 'https://gemini.google.com/u/0/app?q=DEMO-PRIVATE#DEMO-SECRET',
+    plan: 'DEMO-PRIVATE plan text', credits: 'DEMO-SECRET',
+    limits: [{ label: 'Weekly', percent_left: 91, resets_text: 'DEMO-PRIVATE 9% used' }, { label: 'Current usage', percent_left: 56, resets_text: 'DEMO-SECRET' }] }));
+  await send(agentData({ id: 'codex', scraped_at: at + 1, limits: [{ label: 'Weekly', percent_left: 70, resets_text: 'Sep 6 at 8:29 AM' }, { label: '5-hour limit', percent_left: 40, resets_text: 'in 3 hours' }] }));
+  await tick(20);
+  const everywhere = { local: store, json: ctx.captureLogsJson(store.captureLogs), csv: ctx.captureLogsCsv(store.captureLogs) };
+  for (const [where, value] of Object.entries(everywhere)) {
+    for (const m of MARK) if (JSON.stringify(value).includes(m)) problems.push(`page text ${m} reached ${where}`);
+  }
+  const g = store.agents.gemini;
+  if (!g || g.limits[0].percent_left !== 91 || g.limits[0].resets_text !== null || g.plan !== null || g.credits !== null) problems.push(`unrecognised text is stored as unknown, numbers are kept: ${JSON.stringify(g)}`);
+  const c = store.agents.codex;
+  if (!c || c.limits[0].resets_text !== 'Sep 6 at 8:29 AM' || c.limits[1].resets_text !== 'in 3 hours') problems.push(`real reset times are kept: ${JSON.stringify(c)}`);
+}
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
 }
 console.log('ok  Concurrent agentData saves are serialized (no lost update)');
+console.log('ok  R2 P0-04 text a page hands over never reaches storage, the capture log, JSON or CSV');
 console.log('ok  Grok learn report attaches to its success log');
 console.log('ok  Cursor usage+spending pages merge into one record');
 console.log('ok  History dedupe and closeMe behave as before');

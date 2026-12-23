@@ -11,7 +11,8 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
   const { version } = JSON.parse(readFileSync('manifest.json', 'utf8'));
   const root = oldRoot || mkdtempSync(join(tmpdir(), 'rt-ext-'));
   const profile = oldProfile || mkdtempSync(join(tmpdir(), 'rt-profile-'));
-  if (!oldRoot) execFileSync('unzip', ['-q', resolve('dist', `token_police-${version}.zip`), '-d', root]);
+  // RT_ZIP runs the same checks against another build of the package.
+  if (!oldRoot) execFileSync('unzip', ['-q', process.env.RT_ZIP || resolve('dist', `token_police-${version}.zip`), '-d', root]);
   const context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium', headless: true, reducedMotion: 'reduce', viewport: { width: 420, height: 900 }, deviceScaleFactor: scale,
     args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`, '--host-resolver-rules=MAP * ~NOTFOUND'],
@@ -40,6 +41,19 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
   await h.worker.evaluate((p) => chrome.storage.local.set(p), { autoRefresh: false, checkUpdates: false, showHair: false, floatBadge: false, uiLang: lang, uiTheme: theme, ...local });
   h.session = () => h.worker.evaluate(() => chrome.storage.session.get(null));
   h.local = () => h.worker.evaluate(() => chrome.storage.local.get(null));
+  // Poll from here. (An async function handed to waitForFunction is a promise,
+  // which is always truthy: it would pass at once.)
+  h.until = async (what, test, ms = 30000) => {
+    const end = Date.now() + ms;
+    let last;
+    for (;;) {
+      last = await test();
+      if (last) return last;
+      if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  };
+  h.reading = async (id) => ((await h.local()).agents || {})[id] || null;
   h.close = async () => { await context.close(); if (!h.keepProfile) [root, profile].forEach((d) => rmSync(d, { recursive: true, force: true })); };
 
   h.panel = await context.newPage();
@@ -71,10 +85,14 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
   };
   h.choose = async (id) => { await h.panel.selectOption('#rt-target', id); await h.panel.waitForSelector('#rt-fill, #rt-byhand, #rt-note'); };
   h.newTab = (id) => context.waitForEvent('page', { predicate: (p) => p !== h.panel, timeout: 20000 });
+  // Grok's Build mode is the user's to choose: the page opens in Auto, and the
+  // person at the keyboard picks Build while the extension waits and watches.
+  h.pickMode = async (page, mode) => { await page.click('#mode'); await page.click(`#modes [data-mode="${mode}"]`); };
   h.fill = async (id) => {
     const opened = h.newTab(id);
     await h.panel.click('#rt-fill');
     const page = await opened;
+    if (id && ENDPOINTS[id].mode === 'Build') { await page.waitForSelector('#mode'); await h.pickMode(page, 'Build'); }
     await h.settled();
     return page;
   };
@@ -84,11 +102,13 @@ export async function launch({ lang = 'zh', theme = 'light', local = {}, scale =
   h.note = () => h.panel.evaluate(() => rtUi.note);
   h.text = (key, vars) => h.panel.evaluate(([k, v]) => t(k, v), [key, vars]);
   h.send = async (page) => { await page.bringToFront(); await page.click('#send'); };
-  h.site = (page) => page.evaluate(() => ({ sends: site.sends.length, trusted: site.sends.every((s) => s.trusted), enters: site.enters, submits: site.submits, model: site.model, writes: site.writes, mode: site.mode, path: location.pathname + location.search }));
+  h.site = (page) => page.evaluate(() => ({ sends: site.sends.length, trusted: site.sends.every((s) => s.trusted), enters: site.enters, submits: site.submits, model: site.model, writes: site.writes, mode: site.mode, path: location.pathname + location.search,
+    clicks: site.clicks.filter((c) => !c.trusted).map((c) => c.what), userClicks: site.clicks.filter((c) => c.trusted).map((c) => c.what) }));
   h.collect = async () => { await h.panel.bringToFront(); await h.panel.click('#rt-collect'); await h.settled(); };
   // Back to a blank slate between tests, without a new browser.
   h.reset = async () => {
-    await h.panel.evaluate(() => rtCall('cancel', {}));
+    // End whatever is left, and take the one-time "it expired" notice with it.
+    await h.panel.evaluate(() => rtCall('cancel', {}).then(() => rtCall('status')));
     for (const p of context.pages()) if (p !== h.panel) await p.close();
     h.pagesFor.clear(); h.errors.length = 0; h.logs.length = 0; h.requests.length = 0;
     await h.panel.setViewportSize({ width: 420, height: 900 });

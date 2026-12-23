@@ -224,6 +224,49 @@ function rtAccountMark() {
   return el ? canonicalText(el.getAttribute('aria-label') || el.textContent).slice(0, 200) : '';
 }
 
+// --- The prompt box ---------------------------------------------------------------
+// Size proves nothing: a notes field or a code editor can be larger than the
+// chat box. The prompt box is the only editor on the page, or the only one
+// that shares its own form (or nearest enclosing block) with a send control.
+// Anything less clear is left to the user.
+
+// (The selectors live in content.js, which only pages load: look them up late.)
+const rtSendSel = () => SEND_LABELLED + ',' + SEND_HOOK + ',button[type="submit"]';
+function rtIsSendControl(b) {
+  const id = b.getAttribute('data-testid') || '';
+  if (/stop|feedback|resend|dictat|voice/i.test(id)) return false;
+  if (/send-button|composer-send/i.test(id) || /(^|\s)send-button(\s|$)/.test(typeof b.className === 'string' ? b.className : '')) return true;
+  if (isSendLabel(sendLabelOf(b))) return true;
+  return b.getAttribute('type') === 'submit' && !/feedback|report|resend/i.test(sendLabelOf(b));
+}
+
+// The part of the page that belongs to one editor and to no other.
+function rtComposerScope(el, all) {
+  const form = el.closest('form');
+  if (form) return all.some((o) => o !== el && form.contains(o)) ? null : form;
+  let scope = el;
+  for (let i = 0; i < 6; i++) {
+    const up = scope.parentElement;
+    if (!up || up === document.body || up.tagName === 'MAIN' || all.some((o) => o !== el && up.contains(o))) break;
+    scope = up;
+  }
+  return scope;
+}
+
+function rtComposerPick(spec) {
+  const messages = rtMessages(spec, null).map((m) => m.el);
+  let all = composerCandidates().filter((el) => !messages.some((m) => m.contains(el)));
+  // A wrapper and the editor inside it are one box.
+  all = all.filter((el) => !all.some((o) => o !== el && el.contains(o)));
+  if (!all.length) return { el: null, reason: 'composer_missing' };
+  if (all.length === 1) return { el: all[0], reason: null };
+  const own = all.filter((el) => {
+    const scope = rtComposerScope(el, all);
+    return !!scope && qsa(scope, rtSendSel()).some((b) => rtShown(b) && rtIsSendControl(b));
+  });
+  return own.length === 1 ? { el: own[0], reason: null } : { el: null, reason: 'composer_ambiguous' };
+}
+
 // --- Adapter factory -----------------------------------------------------------
 
 function rtSiteAdapter(spec) {
@@ -236,6 +279,8 @@ function rtSiteAdapter(spec) {
 
     // Is this page usable at all, and is it really this endpoint?
     probe() {
+      // A message meant for another site must find nothing to do here.
+      if (location.origin !== spec.origin) return { status: 'blocked', reason: 'wrong_site' };
       const r = spec.route(new URL(location.href));
       if (r.surface === 'restricted') return { status: 'blocked', reason: 'restricted_page' };
       if (r.surface === 'other') return { status: 'manual', reason: 'not_conversation' };
@@ -251,17 +296,16 @@ function rtSiteAdapter(spec) {
 
     // Stable reference for a saved conversation. No id, no automatic return.
     identify() {
+      if (location.origin !== spec.origin) return { ok: false, reason: 'wrong_site' };
       const r = spec.route(new URL(location.href));
       if (r.surface !== 'conversation' || !r.conversationId) return { ok: false, reason: r.surface === 'restricted' ? 'restricted_page' : 'no_identity' };
       return { ok: true, endpointId: spec.id, site: spec.origin, conversationId: r.conversationId };
     },
 
-    composer() {
-      const el = findComposer();
-      return el && !rtMessages(spec, null).some((m) => m.el.contains(el)) ? el : null;
-    },
+    pick: () => rtComposerPick(spec),
+    composer: () => rtComposerPick(spec).el,
 
-    messages: () => rtMessages(spec, findComposer()),
+    messages: () => rtMessages(spec, rtComposerPick(spec).el),
     busy: rtBusy,
 
     readPair() {
@@ -279,14 +323,15 @@ function rtSiteAdapter(spec) {
     openClean: () => ({ url: spec.entry }),
 
     // May a draft go in here? `blank` is a new conversation, otherwise an
-    // existing one. Writing itself is the page script's job.
+    // existing one. Looking only: nothing on the page is clicked, focused or
+    // changed, however often this is asked. Writing is the page script's job.
     fillDraft(blank) {
-      if (spec.enter && blank && !spec.enter()) return { ok: false, reason: 'mode_mismatch' };
       const p = adapter.probe();
       if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
       if (blank && (p.surface !== 'blank' || adapter.messages().length)) return { ok: false, reason: 'not_blank' };
-      const el = adapter.composer();
-      if (!el) return { ok: false, reason: 'composer_missing' };
+      const picked = adapter.pick();
+      const el = picked.el;
+      if (!el) return { ok: false, reason: picked.reason };
       if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'composer_missing' };
       if (canonicalText(rtReadText(el))) return { ok: false, reason: 'composer_not_empty' };
       if (rtComposerFiles(el)) return { ok: false, reason: 'composer_has_attachment' };
@@ -406,7 +451,8 @@ function rtGrokMode() {
     });
     return seen;
   };
-  let scope = findComposer();
+  const boxes = composerCandidates();
+  let scope = boxes.length === 1 ? boxes[0] : (boxes.find((el) => el.closest('form')) || null);
   let seen = new Set();
   for (let i = 0; scope && i < 6 && !seen.size; i++) { scope = scope.parentElement; if (scope) seen = read(scope); }
   if (!seen.size) seen = read(document);
@@ -434,8 +480,8 @@ rtSiteAdapter({ id: 'codex', origin: 'https://chatgpt.com', entry: 'https://chat
 rtSiteAdapter({ id: 'claude-chat', origin: 'https://claude.ai', entry: 'https://claude.ai/new', route: rtClaudeRoute });
 rtSiteAdapter({ id: 'claude-code', origin: 'https://claude.ai', entry: 'https://claude.ai/code', route: rtClaudeCodeRoute });
 rtSiteAdapter({ id: 'grok-build', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'chat' });
-rtSiteAdapter({ id: 'grok-build-code', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'build',
-  // Only in the tab this task just opened: pick Build, then require that it took.
-  enter: () => selectGrokBuildMode() });
+// Build is chosen by the user on the page. The extension only checks that the
+// page says Build before it writes; it never opens the mode menu itself.
+rtSiteAdapter({ id: 'grok-build-code', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'build' });
 rtSiteAdapter({ id: 'gemini', origin: 'https://gemini.google.com', entry: 'https://gemini.google.com/app', route: rtGeminiRoute });
 rtSiteAdapter({ id: 'cursor', origin: 'https://cursor.com', entry: 'https://cursor.com/agents', route: rtCursorRoute });

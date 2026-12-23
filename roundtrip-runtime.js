@@ -16,7 +16,12 @@ const RT_TTL_MS = 30 * 60 * 1000;
 const RT_PHASES = ['preview', 'filling', 'waiting', 'deciding', 'returning'];
 const RT_FIELDS = ['schemaVersion', 'workflowId', 'runId', 'revision', 'phase', 'expiresAt', 'source', 'target',
   'frozenPair', 'outbound', 'review', 'provenance', 'operationId', 'reasonCode'];
-const RT_REF_FIELDS = ['endpointId', 'tabId', 'site', 'conversationId', 'docId', 'basis'];
+const RT_REF_FIELDS = ['endpointId', 'tabId', 'site', 'conversationId', 'docId', 'basis', 'salt', 'accountKey'];
+// A write is refused this close to the deadline: the answer still has to reach
+// the page, and the page checks the clock again before it types.
+const RT_WRITE_MARGIN_MS = 2000;
+// One write, and one second try through a paste. Never a third.
+const RT_WRITE_TRIES = 2;
 const RT_STEP_NAMES = ['readPair', 'fill', 'collectReply', 'restoreDraft'];
 
 function rtRef(raw) {
@@ -90,19 +95,29 @@ function createRoundtripRuntime(deps) {
 
   const fail = (reason, extra) => Object.assign({ ok: false, reason }, extra);
 
+  // What replaces a record that could not be deleted: no text, no addresses,
+  // and never a task again. It survives a worker restart, which the in-memory
+  // mark above does not.
+  const tombstone = (run) => ({ schemaVersion: RT_SCHEMA, runId: (run && run.runId) || null, ended: true,
+    expiresAt: (run && Number.isFinite(run.expiresAt)) ? run.expiresAt : now() + ttl });
+
   async function wipe(run) {
     if (run) condemned = run.runId;
+    const tabs = [run && run.source && run.source.tabId, run && run.target && run.target.tabId, live && live.tabId];
     live = null;
+    let gone = false;
     try {
       await store.remove();
-      condemned = null;
+      gone = true;
     } catch (e) {
-      changed();
-      return false;
+      // Deleting failed. Overwrite the text instead, so nothing can come back.
+      try { await store.set(tombstone(run)); gone = true; } catch (e2) { gone = false; }
     }
+    if (!gone) { changed(); return false; }
+    condemned = null;
     if (run) {
-      [run.source, run.target].forEach((ref) => {
-        if (ref && ref.tabId != null) { try { port.forget(ref.tabId, run.runId); } catch (e) {} }
+      tabs.filter((id, i) => id != null && tabs.indexOf(id) === i).forEach((id) => {
+        try { port.forget(id, run.runId); } catch (e) {}
       });
     }
     changed();
@@ -114,6 +129,8 @@ function createRoundtripRuntime(deps) {
   async function load() {
     const raw = await store.get();
     if (raw == null) { condemned = null; return null; }
+    // Left behind by a cancel whose delete failed: try once more, never revive.
+    if (raw.ended === true) { try { await store.remove(); } catch (e) {} return null; }
     if (condemned && raw.runId === condemned) {
       if (!(await wipe(raw))) throw new Error('cleanup_failed');
       return null;
@@ -149,6 +166,14 @@ function createRoundtripRuntime(deps) {
     targetManual: run.phase !== 'preview' && !!run.target && run.target.basis === 'user',
   });
 
+  // Which automatic steps this task has actually completed on a page.
+  const done = (run, step) => ({
+    readPair: run.source.basis === 'page',
+    fill: run.phase !== 'preview' && run.phase !== 'filling' && !!run.target && run.target.basis === 'page' && !run.reasonCode,
+    collectReply: run.provenance === 'matched',
+    restoreDraft: false,
+  })[step];
+
   function view(run) {
     if (!run) return null;
     return {
@@ -159,7 +184,9 @@ function createRoundtripRuntime(deps) {
       outbound: run.outbound ? run.outbound.text : null,
       limit: limitFor(run.target && run.target.endpointId), returnLimit: limitFor(run.source.endpointId),
       review: run.review ? run.review.text : null, provenance: run.provenance || null,
-      steps: rtPlan(registry, run.source.endpointId, run.target && run.target.endpointId, facts(run)),
+      steps: rtPlan(registry, run.source.endpointId, run.target && run.target.endpointId, facts(run)).map((step) =>
+        // "Automatic" is a plan until the page has really been through it.
+        Object.assign(step, { checked: step.status !== 'auto' || done(run, step.step) })),
     };
   }
 
@@ -196,8 +223,10 @@ function createRoundtripRuntime(deps) {
 
   const settle = (operationId, fn) => exclusive(async () => {
     const mine = live && live.operationId === operationId;
-    if (mine) live = null;
+    // Still marked as running while the record is read, so a finished write is
+    // not mistaken for one that a restarted worker lost.
     const run = await load();
+    if (mine) live = null;
     if (!mine || !run) return fail(farewell || 'cancelled', { run: view(run) });
     return fn(run);
   });
@@ -288,7 +317,7 @@ function createRoundtripRuntime(deps) {
         if (tooLong(text, run.target.endpointId)) return fail('too_long', { run: view(run) });
         const operationId = newId();
         const next = await save(run, { phase: 'filling', operationId, reasonCode: null });
-        live = { operationId, runId: run.runId, tabId: null };
+        live = { operationId, runId: run.runId, tabId: null, leg: 'fill', tries: 0, documentId: null };
         return { ok: true, run: next };
       });
       if (!begin.ok || begin.manual) return begin;
@@ -298,13 +327,16 @@ function createRoundtripRuntime(deps) {
         const opened = await port.openClean(run.target.endpointId, { tabId: run.target.tabId, windowId: args.windowId });
         if (!opened.ok) return Object.assign({ written: false }, opened);
         if (mark) mark.tabId = opened.tabId;
-        const done = await port.fillDraft(run.target.endpointId, opened.tabId, {
-          runId: run.runId, operationId: run.operationId, expiresAt: run.expiresAt, text: run.outbound.text });
-        return Object.assign({ tabId: opened.tabId }, done);
+        // Cancelled, expired or replaced while the page was opening: the text
+        // stays here.
+        if (!mark || live !== mark) return { ok: false, reason: 'cancelled', written: false, tabId: opened.tabId };
+        const filled = await port.fillDraft(run.target.endpointId, opened.tabId, {
+          runId: run.runId, operationId: run.operationId, expiresAt: run.expiresAt, docId: opened.docId || null, text: run.outbound.text });
+        return Object.assign({ tabId: opened.tabId }, filled);
       });
       return settle(run.operationId, async (cur) => {
         const target = rtRef(Object.assign({}, cur.target, { basis: 'page', tabId: res.tabId != null ? res.tabId : (mark && mark.tabId),
-          site: res.site, docId: res.docId }));
+          site: res.site, docId: res.docId, salt: res.salt, accountKey: res.accountKey }));
         if (res.ok) {
           const next = await save(cur, { phase: 'waiting', target, operationId: null, reasonCode: null });
           return { ok: true, run: view(next) };
@@ -323,10 +355,27 @@ function createRoundtripRuntime(deps) {
     // or replaced operation gets no permit, whatever message is still in flight.
     permit: guard((args) => exclusive(async () => {
       const run = await load();
-      const ok = !!(run && live && (run.phase === 'filling' || run.phase === 'returning')
+      const mine = live;
+      const ok = !!(run && mine && (run.phase === 'filling' || run.phase === 'returning')
         && run.runId === args.runId && run.operationId === args.operationId
-        && live.operationId === args.operationId && live.tabId === args.tabId);
-      return { ok };
+        && mine.operationId === args.operationId && mine.tabId === args.tabId);
+      if (!ok) return { ok: false };
+      // Each permit is for one write. A replayed or third request gets none.
+      const attempt = Number(args.attempt) || 1;
+      if (attempt !== mine.tries + 1 || attempt > RT_WRITE_TRIES) return { ok: false };
+      if (now() + RT_WRITE_MARGIN_MS >= run.expiresAt) return { ok: false };
+      const ref = mine.leg === 'fill' ? run.target : run.source;
+      if (await refused(ref.endpointId)) return { ok: false };
+      // The browser's own word on which page is asking: right site, right
+      // place, and the same document for both tries.
+      const sender = args.sender || null;
+      if (port.attest && port.attest(ref.endpointId, { leg: mine.leg, conversationId: ref.conversationId || null }, sender)) return { ok: false };
+      const documentId = (sender && sender.documentId) || null;
+      if (mine.documentId && documentId !== mine.documentId) return { ok: false };
+      if (live !== mine) return { ok: false };
+      mine.documentId = documentId;
+      mine.tries = attempt;
+      return { ok: true };
     })),
 
     collect: guard(async (args) => {
@@ -335,13 +384,16 @@ function createRoundtripRuntime(deps) {
         if (error) return error;
         const step = rtPlan(registry, run.source.endpointId, run.target.endpointId, facts(run))[2];
         if (step.status !== 'auto') return fail(step.reason || 'manual_only', { run: view(run) });
-        live = { operationId: newId(), runId: run.runId, tabId: run.target.tabId };
+        const no = await refused(run.target.endpointId);
+        if (no) return fail(no, { status: 'blocked', run: view(await save(run, { reasonCode: no })) });
+        live = { operationId: newId(), runId: run.runId, tabId: run.target.tabId, leg: 'collect', tries: 0 };
         return { ok: true, run, operationId: live.operationId };
       });
       if (!begin.ok) return begin;
       const { run, operationId } = begin;
       const res = await perform(() => port.collectReply(run.target.endpointId, run.target.tabId, {
-        runId: run.runId, request: run.outbound.text, conversationId: run.target.conversationId || null }));
+        runId: run.runId, request: run.outbound.text, conversationId: run.target.conversationId || null,
+        docId: run.target.docId || null, salt: run.target.salt || null, accountKey: run.target.accountKey || null }));
       return settle(operationId, async (cur) => {
         const target = res.conversationId ? rtRef(Object.assign({}, cur.target, { conversationId: res.conversationId, docId: res.docId })) : cur.target;
         if (!res.ok || !String(res.text || '').trim()) {
@@ -384,15 +436,20 @@ function createRoundtripRuntime(deps) {
         const step = rtPlan(registry, run.source.endpointId, run.target.endpointId, facts(run))[3];
         if (step.status !== 'auto') return fail(step.reason || 'manual_only', { run: view(run) });
         if (tooLong(text, run.source.endpointId)) return fail('too_long', { run: view(run) });
+        // Site access can be taken away after the decision. Ask again now.
+        const no = await refused(run.source.endpointId);
+        if (no) return fail(no, { status: 'blocked', run: view(await save(run, { reasonCode: no })) });
         const operationId = newId();
         const next = await save(run, { phase: 'returning', operationId, reasonCode: null });
-        live = { operationId, runId: run.runId, tabId: run.source.tabId };
+        live = { operationId, runId: run.runId, tabId: run.source.tabId, leg: 'return', tries: 0, documentId: null };
         return { ok: true, run: next };
       });
       if (!begin.ok) return begin;
       const { run } = begin;
       const res = await perform(() => port.restoreDraft(run.source.endpointId, run.source.tabId, {
-        runId: run.runId, operationId: run.operationId, text, pair: run.frozenPair, conversationId: run.source.conversationId }));
+        runId: run.runId, operationId: run.operationId, expiresAt: run.expiresAt, text, pair: run.frozenPair,
+        conversationId: run.source.conversationId, docId: run.source.docId || null,
+        salt: run.source.salt || null, accountKey: run.source.accountKey || null }));
       return settle(run.operationId, async (cur) => {
         if (res.ok) return (await wipe(cur)) ? { ok: true, ended: 'returned', run: null } : fail('cleanup_failed');
         const reasonCode = res.written === false ? res.reason : (res.reason === 'receipt_lost' ? 'return_receipt_lost' : res.reason);
@@ -413,7 +470,7 @@ function createRoundtripRuntime(deps) {
     sweep: guard(() => exclusive(async () => { await load(); return { ok: true }; })),
 
     // For privacy bypasses elsewhere in the extension (failure screenshots).
-    active: () => exclusive(async () => (await store.get()) != null).catch(() => true),
+    active: () => exclusive(async () => { const raw = await store.get(); return raw != null && raw.ended !== true; }).catch(() => true),
   };
   return api;
 }

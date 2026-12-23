@@ -308,15 +308,29 @@ function rtSiteAdapter(spec) {
     messages: () => rtMessages(spec, rtComposerPick(spec).el),
     busy: rtBusy,
 
-    readPair() {
+    // `pick` is the answer the user pointed at ({ el }), with the part of it
+    // they selected ({ selection }) if any. Without it: the last exchange.
+    readPair(pick) {
       const p = adapter.probe();
       if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
       const who = adapter.identify();
       if (!who.ok) return who;
-      if (rtBusy()) return { ok: false, reason: 'streaming' };
-      const pair = latestExchange(adapter.messages());
+      const list = adapter.messages();
+      const el = pick && pick.el;
+      if (el && !el.isConnected) return { ok: false, reason: 'source_changed' };
+      const pair = el ? exchangeOf(list, (m) => m.el === el || m.el.contains(el) || el.contains(m.el)) : latestExchange(list);
+      // An older answer is finished even while a newer one is being written.
+      if (rtBusy() && (!el || !pair.ok || pair.last)) return { ok: false, reason: 'streaming' };
       if (!pair.ok) return pair;
-      return Object.assign({ question: pair.question, answer: pair.answer }, who);
+      const out = Object.assign({ question: pair.question, answer: pair.answer }, who);
+      if (el) out.picked = true;
+      const selection = pick && typeof pick.selection === 'string' ? pick.selection.trim() : '';
+      if (selection) {
+        // Only text that really is inside that one answer.
+        if (!canonicalText(pair.answer).includes(canonicalText(selection))) return { ok: false, reason: 'selection_unclear' };
+        out.selection = selection;
+      }
+      return out;
     },
 
     // The clean entry address. It never carries the text.
@@ -357,8 +371,16 @@ function rtSiteAdapter(spec) {
       const who = adapter.identify();
       if (!who.ok || who.conversationId !== expected.conversationId) return { ok: false, reason: 'source_moved' };
       if (rtBusy()) return { ok: false, reason: 'streaming' };
-      const pair = latestExchange(adapter.messages());
-      if (!pair.ok || !sameText(pair.question, expected.pair.question) || !sameText(pair.answer, expected.pair.answer)) return { ok: false, reason: 'source_changed' };
+      const list = adapter.messages();
+      const same = (pair) => pair.ok && sameText(pair.question, expected.pair.question) && sameText(pair.answer, expected.pair.answer);
+      let found = same(latestExchange(list));
+      // An answer the user pointed at may no longer be the last one. It must
+      // still be there, once, with the same question in front of it.
+      if (!found && expected.pair.picked) {
+        const hits = list.filter((m) => m.role === 'assistant' && sameText(m.text, expected.pair.answer));
+        found = hits.length === 1 && same(exchangeOf(list, (m) => m === hits[0]));
+      }
+      if (!found) return { ok: false, reason: 'source_changed' };
       return adapter.fillDraft(false);
     },
   };

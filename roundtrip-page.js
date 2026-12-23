@@ -232,6 +232,60 @@
     return { ok: true, written: true, docId, site: location.origin };
   }
 
+  // --- For the badge on this page ---------------------------------------------------
+  // The badge and the entry under an answer live in float.js, in this same
+  // script world. They ask what the page shows and say what the user pointed
+  // at; the task itself still starts from the side panel.
+  const PICK_TTL_MS = 60000;
+  let picked = null;
+  let task = null;
+
+  function look() {
+    const out = { state: 'none', answers: [], last: null, id: null };
+    for (const { id } of rtRegistry.forUrl(location.href)) {
+      const adapter = adapterOf(id);
+      if (!adapter || adapter.origin !== location.origin) continue;
+      const p = adapter.probe();
+      if (p.status !== 'auto') { if (out.state === 'none') { out.state = 'unclear'; out.reason = p.reason; } continue; }
+      out.id = id;
+      if (p.surface !== 'conversation') { out.state = 'blank'; return out; }
+      const list = adapter.messages();
+      out.answers = list.filter((m) => m.role === 'assistant' && String(m.text || '').trim()).map((m) => m.el);
+      out.last = out.answers[out.answers.length - 1] || null;
+      const pair = latestExchange(list);
+      out.state = rtBusy() ? 'busy' : pair.ok ? 'ready' : out.answers.length ? 'unclear' : 'blank';
+      if (!pair.ok) out.reason = pair.reason;
+      return out;
+    }
+    return out;
+  }
+
+  // Text selected inside exactly one answer, or null.
+  function selectionIn(answers) {
+    const sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+    const text = String(sel).trim();
+    if (text.length < 2) return null;
+    const el = answers.find((a) => a.contains(sel.anchorNode) && a.contains(sel.focusNode));
+    return el ? { el, text } : null;
+  }
+
+  // On the reviewer's page: has the reply to this task's request arrived?
+  function replyReady() {
+    if (!task || task.role !== 'target' || task.phase !== 'waiting') return false;
+    const a = anchors.get(task.runId);
+    if (!a || !a.adapter || !a.text || rtBusy()) return false;
+    try { return !!a.adapter.collectReply(a.text).ok; } catch (e) { return false; }
+  }
+
+  try {
+    globalThis.rtPageApi = {
+      look, selectionIn, replyReady,
+      task: () => task,
+      pick(el, selection) { picked = el ? { el, selection: selection || '', at: Date.now() } : null; },
+    };
+  } catch (e) {}
+
   // --- Requests from the service worker --------------------------------------------
 
   // A message names its endpoint. This page must be that endpoint's site.
@@ -245,16 +299,19 @@
     rtPing: async () => ({ ok: true, docId, origin: location.origin }),
 
     async rtRead(msg) {
+      // What the user pointed at on this page a moment ago, used once.
+      const pick = picked && Date.now() - picked.at < PICK_TTL_MS ? picked : null;
+      picked = null;
       let answer = { ok: false, reason: 'not_conversation' };
       for (const { id } of rtRegistry.forUrl(location.href)) {
         if (msg.endpointId && msg.endpointId !== id) continue;
-        answer = adapterOf(id).readPair();
+        answer = adapterOf(id).readPair(pick);
         if (answer.ok || !['mode_mismatch'].includes(answer.reason)) break;
       }
       if (!answer.ok) return answer;
       // The same reading twice, so a reply that is still growing is not frozen.
       await sleep(700);
-      const again = adapterOf(answer.endpointId).readPair();
+      const again = adapterOf(answer.endpointId).readPair(pick);
       if (!again.ok) return again;
       if (again.answer !== answer.answer || again.question !== answer.question || again.conversationId !== answer.conversationId) return { ok: false, reason: 'streaming' };
       return Object.assign({ docId, salt: msg.salt || null, accountKey: await accountKey(msg.salt) }, again);
@@ -340,7 +397,9 @@
 
     // Keep an account mark for the source page once the task exists.
     async rtHold(msg) { anchor(msg.runId); return { ok: true }; },
-    async rtForget(msg) { drop(msg.runId); return { ok: true }; },
+    async rtForget(msg) { drop(msg.runId); if (task && task.runId === msg.runId) task = null; return { ok: true }; },
+    // Pushed by the worker when the task changes; nothing here asks for it.
+    async rtState(msg) { task = msg.task && msg.task.runId ? msg.task : null; return { ok: true }; },
   };
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

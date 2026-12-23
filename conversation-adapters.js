@@ -628,6 +628,26 @@ function latestExchange(messages) {
   return { ok: true, question: question.text, answer: answer.message.text, message: answer.message };
 }
 
+// The exchange a given answer belongs to: that answer and the user message
+// right before it. Used when the user points at one answer instead of the
+// last one. `match` finds it again later by its text.
+function exchangeOf(messages, pick) {
+  const list = Array.isArray(messages) ? messages : [];
+  const at = list.findIndex(pick);
+  if (at < 0 || list[at].role !== 'assistant') return { ok: false, reason: 'source_changed' };
+  let index = -1;
+  for (let i = at - 1; i >= 0; i--) if (list[i].role === 'user') { index = i; break; }
+  if (index < 0) return { ok: false, reason: 'no_question' };
+  const question = list[index];
+  if (question.unread) return { ok: false, reason: 'attachment' };
+  if (question.truncated) return { ok: false, reason: 'truncated' };
+  if (!String(question.text || '').trim()) return { ok: false, reason: 'no_question' };
+  const answer = answerAfter(list, index);
+  if (!answer.ok) return answer;
+  if (answer.message !== list[at]) return { ok: false, reason: 'ambiguous' };
+  return { ok: true, question: question.text, answer: answer.message.text, message: answer.message, last: !list.slice(at + 1).some((m) => m.role === 'user') };
+}
+
 // The reply to one exact request in a conversation that the request opened.
 function replyToRequest(messages, request) {
   const list = Array.isArray(messages) ? messages : [];

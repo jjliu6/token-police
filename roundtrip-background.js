@@ -167,12 +167,25 @@ const rtPort = {
   },
 };
 
+// Tell the two pages of a task where it stands, so the badge on each can
+// offer the next step. Sent when the task changes; pages never ask. Carries the
+// task id, the page's role and the phase, and no text.
+async function rtTellPages() {
+  let run = null;
+  try { run = await rtStore.get(); } catch (e) { return; }
+  if (!run || run.ended || !run.runId) return;
+  [['source', run.source], ['target', run.target]].forEach(([role, ref]) => {
+    if (ref && ref.tabId != null) rtAsk(ref.tabId, { type: 'rtState', task: { runId: run.runId, role, phase: run.phase } });
+  });
+}
+
 const rtRuntime = createRoundtripRuntime({
   store: rtStore, registry: rtRegistry, port: rtPort,
   workflow: rtWorkflow, limitFor: rtRegistry.limit,
   newId: () => crypto.randomUUID(),
   onChange() {
     try { chrome.runtime.sendMessage({ type: 'rtChanged' }, () => void chrome.runtime.lastError); } catch (e) {}
+    rtTellPages();
   },
 });
 

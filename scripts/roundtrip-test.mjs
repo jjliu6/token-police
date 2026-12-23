@@ -120,7 +120,7 @@ await test('01 a full round: one fill, one collect, one return, then nothing is 
 
 await test('01 the stored record holds only the agreed fields', async () => {
   const w = world(); await toDeciding(w);
-  assert.deepEqual(Object.keys(w.record).sort(), ['expiresAt', 'frozenPair', 'operationId', 'outbound', 'phase', 'provenance', 'reasonCode', 'review', 'revision', 'runId', 'schemaVersion', 'source', 'target', 'workflowId']);
+  assert.deepEqual(Object.keys(w.record).sort(), ['expiresAt', 'frozenPair', 'operationId', 'options', 'outbound', 'phase', 'provenance', 'reasonCode', 'review', 'revision', 'runId', 'schemaVersion', 'source', 'target', 'workflowId']);
   for (const ref of [w.record.source, w.record.target]) assert(Object.keys(ref).every((k) => ['endpointId', 'tabId', 'site', 'conversationId', 'docId', 'basis'].includes(k)));
   assert.equal(w.record.expiresAt, 1000 + 30 * 60000);
 });
@@ -633,6 +633,83 @@ await test('R2 P0-03 the Build entry asks the page nothing but what it shows', (
   const code = src('roundtrip-adapters.js').replace(/^\s*\/\/.*$/gm, '');
   assert(!/selectGrokBuildMode|\.click\(|\.submit\(|enter:/.test(code), 'adapters never click, submit or switch modes');
   assert(!/\.click\(|\.submit\(|requestSubmit/.test(src('roundtrip-page.js').replace(/^\s*\/\/.*$/gm, '')));
+});
+
+// --- Round 3: check modes, what is sent, a chosen answer --------------------------------
+
+await test('R3 every check has a name and an instruction in three languages; custom has none of its own', () => {
+  const wf = get(core, 'rtWorkflow')();
+  assert.deepEqual(plain(wf.modes), ['logic', 'fact', 'bug', 'other', 'vs', 'custom']);
+  for (const lang of ['zh', 'en', 'fr']) for (const mode of wf.modes) {
+    assert(wf.modeName(mode, lang), `${lang} ${mode} name`);
+    assert.equal(!!wf.modeInstruction(mode, lang), mode !== 'custom', `${lang} ${mode} instruction`);
+  }
+  const names = new Set(wf.modes.map((m) => wf.modeInstruction(m, 'en')));
+  assert.equal(names.size, 6);
+});
+
+await test('R3 what each check sends: pair, passage only, or question only', () => {
+  const wf = get(core, 'rtWorkflow')();
+  const pair = { question: 'Q-MARK what is 2+2?', answer: 'A-MARK it is five. PASSAGE-MARK five.' };
+  const picked = { ...pair, selection: 'PASSAGE-MARK five.' };
+  for (const lang of ['zh', 'en', 'fr']) {
+    for (const mode of ['logic', 'fact', 'bug', 'vs']) {
+      const whole = wf.request(pair, lang, '', { mode });
+      assert(whole.startsWith(wf.modeInstruction(mode, lang)) && whole.includes('Q-MARK') && whole.includes('A-MARK') && whole.includes(wf.words(lang).guard), `${lang} ${mode}`);
+      const part = wf.request(picked, lang, '', { mode });
+      assert(part.includes('PASSAGE-MARK') && !part.includes('Q-MARK') && !part.includes('A-MARK'), `${lang} ${mode}: the passage and nothing around it`);
+      assert.equal(wf.scope(mode, picked), 'selection');
+    }
+    // An independent view must not see the answer in any form.
+    for (const p of [pair, picked]) {
+      const alone = wf.request(p, lang, '', { mode: 'other' });
+      assert(alone.includes('Q-MARK') && !alone.includes('A-MARK') && !alone.includes('PASSAGE-MARK') && !alone.includes('five'), `${lang}: ${alone}`);
+      assert(!alone.includes(wf.words(lang).answer) && !alone.includes(wf.words(lang).selection), 'not even an empty heading for it');
+      assert.equal(wf.scope('other', p), 'question');
+    }
+    assert.equal(wf.request(pair, lang, '   ', { mode: 'custom' }), '', 'an empty custom check is no request');
+    assert(wf.request(pair, lang, 'only the risks', { mode: 'custom' }).startsWith('only the risks'));
+  }
+  // Without a mode it is still the first version's request.
+  assert(wf.request(pair, 'en').startsWith(wf.words('en').review));
+});
+
+await test('R3 a review is offered as points only when it plainly has them', () => {
+  const wf = get(core, 'rtWorkflow')();
+  assert.deepEqual(plain(wf.segments('one paragraph only')), ['one paragraph only']);
+  assert.deepEqual(plain(wf.segments('first\n\nsecond\n\nthird')), ['first', 'second', 'third']);
+  assert.deepEqual(plain(wf.segments('intro\n\n- a point\n- another\n\nend')), ['intro', '- a point', '- another', 'end']);
+  assert.deepEqual(plain(wf.segments('1. one\n2. two')), ['1. one', '2. two']);
+  assert.deepEqual(plain(wf.segments('line one\nline two')), ['line one\nline two'], 'plain line breaks are not points');
+  assert.equal(wf.segments(Array.from({ length: 13 }, (_, i) => `p${i}`).join('\n\n')).length, 1, 'too many pieces: left whole');
+  assert.equal(wf.returnDraft('x', 'zh').endsWith('x'), true);
+});
+
+await test('R3 the answer the user pointed at: its own question, wherever it is in the chat', () => {
+  const of = get(core, 'exchangeOf');
+  const list = [U('q1'), A('a1'), U('q2'), A('a2')];
+  const first = of(list, (m) => m === list[1]);
+  assert.deepEqual([first.ok, first.question, first.answer, first.last], [true, 'q1', 'a1', false]);
+  assert.equal(of(list, (m) => m === list[3]).last, true);
+  assert.equal(of(list, (m) => m === list[0]).reason, 'source_changed', 'a user message is not an answer');
+  assert.equal(of(list, () => false).reason, 'source_changed');
+  assert.equal(of([A('hello')], (m) => m.text === 'hello').reason, 'no_question');
+  const two = [U('q'), A('part one'), A('part two')];
+  assert.equal(of(two, (m) => m === two[1]).reason, 'ambiguous');
+});
+
+await test('R3 the task keeps the passage and the choice of check, and refuses an empty request', async () => {
+  const w = world({ port: { readPair: async () => ({ ok: true, endpointId: 'chatgpt', conversationId: 'conv-a', docId: 'doc-a', site: 'https://chatgpt.com',
+    question: 'Q', answer: 'the whole answer', picked: true, selection: '  whole  ' }) } });
+  const s = await w.rt.start({ tabId: 3 });
+  assert.deepEqual([s.run.selection, s.run.picked, s.run.options], ['whole', true, null]);
+  assert.deepEqual(plain(w.record.frozenPair), { question: 'Q', answer: 'the whole answer', picked: true, selection: 'whole' });
+  const p = await w.rt.prepare({ ...at(s.run), targetId: 'claude-chat', body: 'x', options: { mode: 'other', scope: 'question', extra: 'no', text: 'never stored' } });
+  assert.deepEqual(plain(p.run.options), { mode: 'other', scope: 'question' });
+  assert.deepEqual(plain(w.record.options), { mode: 'other', scope: 'question' });
+  const bad = await w.rt.prepare({ ...at(p.run), targetId: 'claude-chat', body: 'x', options: { mode: 'Not An Id!', scope: 'question' } });
+  assert.deepEqual(plain(bad.run.options), { mode: null, scope: 'question' });
+  assert.equal((await w.rt.prepare({ ...at(bad.run), targetId: 'claude-chat', body: '   ' })).reason, 'empty_draft');
 });
 
 console.log(`Review-and-return: ${count} checks passed${failed ? `, ${failed} FAILED` : ''}.`);

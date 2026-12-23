@@ -15,7 +15,7 @@ const RT_SCHEMA = 1;
 const RT_TTL_MS = 30 * 60 * 1000;
 const RT_PHASES = ['preview', 'filling', 'waiting', 'deciding', 'returning'];
 const RT_FIELDS = ['schemaVersion', 'workflowId', 'runId', 'revision', 'phase', 'expiresAt', 'source', 'target',
-  'frozenPair', 'outbound', 'review', 'provenance', 'operationId', 'reasonCode'];
+  'frozenPair', 'outbound', 'review', 'provenance', 'operationId', 'reasonCode', 'options'];
 const RT_REF_FIELDS = ['endpointId', 'tabId', 'site', 'conversationId', 'docId', 'basis', 'salt', 'accountKey'];
 // A write is refused this close to the deadline: the answer still has to reach
 // the page, and the page checks the clock again before it types.
@@ -23,6 +23,14 @@ const RT_WRITE_MARGIN_MS = 2000;
 // One write, and one second try through a paste. Never a third.
 const RT_WRITE_TRIES = 2;
 const RT_STEP_NAMES = ['readPair', 'fill', 'collectReply', 'restoreDraft'];
+
+// The user's choices for this task: which check, and what it was given. Short
+// identifiers only; the text itself is in `outbound`.
+function rtOptions(raw) {
+  const id = (v) => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(v) ? v : null);
+  const out = { mode: id(raw && raw.mode), scope: id(raw && raw.scope) };
+  return out.mode || out.scope ? out : null;
+}
 
 function rtRef(raw) {
   const out = {};
@@ -181,6 +189,7 @@ function createRoundtripRuntime(deps) {
       expiresAt: run.expiresAt, reasonCode: run.reasonCode || null,
       source: rtRef(run.source), target: run.target ? rtRef(run.target) : null,
       question: run.frozenPair.question, answer: run.frozenPair.answer,
+      selection: run.frozenPair.selection || null, picked: !!run.frozenPair.picked, options: run.options || null,
       outbound: run.outbound ? run.outbound.text : null,
       limit: limitFor(run.target && run.target.endpointId), returnLimit: limitFor(run.source.endpointId),
       review: run.review ? run.review.text : null, provenance: run.provenance || null,
@@ -271,6 +280,9 @@ function createRoundtripRuntime(deps) {
         const can = registry.ability(res.endpointId, 'readPair');
         if (can.status !== 'auto') return fail(can.reason || 'manual_only', { status: can.status });
         pair = { question: res.question, answer: res.answer };
+        // The user pointed at one answer, or selected part of one.
+        if (res.picked) pair.picked = true;
+        if (typeof res.selection === 'string' && res.selection.trim()) pair.selection = res.selection.trim();
         source = rtRef(Object.assign({}, res, { tabId: args.tabId, basis: 'page' }));
       }
       return exclusive(async () => {
@@ -279,7 +291,7 @@ function createRoundtripRuntime(deps) {
         farewell = null;
         const created = await save({ schemaVersion: RT_SCHEMA, workflowId: workflow().id, runId: newId(), revision: 0,
           phase: 'preview', expiresAt: now() + ttl, source, target: null, frozenPair: pair,
-          outbound: null, review: null, provenance: null, operationId: null, reasonCode: null }, {});
+          outbound: null, review: null, provenance: null, operationId: null, reasonCode: null, options: null }, {});
         return { ok: true, run: view(created) };
       });
     }),
@@ -293,7 +305,8 @@ function createRoundtripRuntime(deps) {
       if (id === run.source.endpointId) return fail('same_endpoint', { run: view(run) });
       const body = args.body != null ? String(args.body) : workflow(run.workflowId).request(run.frozenPair, args.lang, args.instruction);
       const target = run.target && run.target.endpointId === id ? run.target : { endpointId: id };
-      const next = await save(run, { target, outbound: { text: body }, reasonCode: null });
+      if (!body.trim()) return fail('empty_draft', { run: view(run) });
+      const next = await save(run, { target, outbound: { text: body }, reasonCode: null, options: rtOptions(args.options) || run.options || null });
       return { ok: true, run: view(next) };
     })),
 

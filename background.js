@@ -5,7 +5,8 @@
 // - 只刷新用户在面板里勾选的产品（enabledAgents，缺省全开）。
 // - 刷新结束后按 agent 记录成/败（refresh.results）。失败文案不要默认写成“可能未登录”。
 
-importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'activities.js', 'feature-logs.js', 'analytics-normalize.js', 'analytics-store.js');
+importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'activities.js', 'feature-logs.js', 'analytics-normalize.js', 'analytics-store.js',
+  'roundtrip-workflow.js', 'roundtrip-runtime.js', 'roundtrip-adapters.js', 'roundtrip-background.js');
 
 let refreshing = false;
 
@@ -190,6 +191,7 @@ if (chrome.alarms) {
     // 把 Promise 交回去，worker 会等到抓取结束再睡；只靠 setTimeout 留不住它。
     if (al.name === 'quietRefresh' || al.name === SOON_ALARM) return runQuietRefresh(al);
     if (al.name === CLOSE_ALARM) return enforceScrapeDeadlines();
+    if (al.name === RT_ALARM) return rtHandleAlarm(al);
     if (al.name === 'updateCheck') checkForUpdate(true);
   });
 }
@@ -570,6 +572,9 @@ async function maybeCaptureFailureShot(tab, info) {
   if (failureShotTabs[tab.id]) return failureShotTabs[tab.id];
 
   const job = (async () => {
+    // captureVisibleTab takes whatever is in front by now, which during a
+    // review-and-return task can be a page holding the user's draft.
+    if (await rtRuntime.active()) return null;
     let dataUrl = await captureVisibleTabJpeg(tab.windowId, 55);
     if (!dataUrl) return null;
     if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) {
@@ -578,6 +583,7 @@ async function maybeCaptureFailureShot(tab, info) {
     if (!dataUrl) return null;
     if (dataUrl.length < FAILURE_SHOT_MIN_CHARS) return null;
     if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) return null;
+    if (await rtRuntime.active()) return null;
     const shot = {
       dataUrl,
       agent_id: info.agentId,
@@ -691,6 +697,7 @@ if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.ad
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg && (msg.type === 'roundtrip' || msg.type === 'rtPermit')) return rtHandleMessage(msg, sender, sendResponse);
   if (msg && msg.type === 'openAnalytics') {
     openAnalytics((ok) => sendResponse({ ok }));
     return true;

@@ -76,8 +76,20 @@ function weeklyBarUsed(provider) {
   return values.size === 1 ? [...values][0] : null;
 }
 
+// A conversation can quote quota wording ("Weekly limit … 41% used"). That is
+// somebody's text, not a meter: it must not become a reading or be stored.
+function conversationPage() {
+  const h = L().hostname || '';
+  const p = L().pathname || '';
+  return (h.includes('claude.ai') && /^\/chat\//.test(p))
+    || (h.includes('gemini.google.com') && /^\/(?:u\/\d+\/)?(?:app|gem)\//.test(p))
+    || (h.includes('cursor.com') && /^\/[a-z-]+\/agents(\/|$)/i.test(p));
+}
+
 function makeAgents() {
   if (!document.body) return { agents: [], waiting: true };
+  const talk = conversationPage();
+  if (talk && !location.hostname.includes('claude.ai')) return { agents: [], waiting: false };
   const T = (document.body.innerText || '') + '\n' + deepText(document.body);
   const h = location.hostname;
   const g = (re) => { const m = T.match(re); return m ? m[1].trim() : null; };
@@ -85,7 +97,8 @@ function makeAgents() {
   const one = (a) => ({ agents: a ? [a] : [], waiting: false });
 
   if (h.includes('claude.ai')) {
-    const usageText = claudeUsageText() || T;
+    // Over a conversation, only the usage dialog itself counts.
+    const usageText = claudeUsageText() || (talk ? '' : T);
     let parsed = parseClaudeUsage(usageText);
     if (parsed?.weekly == null && /settings\/usage/i.test(L().hash || '')) {
       const weekly = weeklyBarUsed('claude');
@@ -890,17 +903,49 @@ function pastePlain(el, prompt) {
   }
 }
 
+function composerVisible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
+  return r.width > 0 && r.height > 0;
+}
+
+// The page's prompt box: the largest visible editor that is not a search field.
+// Shared by Dispatch and the review-and-return draft writer.
+function findComposer() {
+  const sels = 'textarea, [contenteditable="true"], [role="textbox"]';
+  const nodes = [];
+  const walk = (root) => {
+    if (!root) return;
+    if (root.querySelectorAll) {
+      const found = root.querySelectorAll(sels);
+      for (let i = 0; i < found.length; i++) nodes.push(found[i]);
+      const all = root.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) walk(all[i].shadowRoot);
+      }
+    }
+    if (root.shadowRoot) walk(root.shadowRoot);
+  };
+  walk(document);
+  if (document.body) walk(document.body);
+  let best = null;
+  let bestArea = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    if (!isFillableComposer(el) || !composerVisible(el)) continue;
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 240, height: 48 };
+    const area = (r.width || 0) * (r.height || 0);
+    if (area >= bestArea) { best = el; bestArea = area; }
+  }
+  return best;
+}
+
 function fillComposer(prompt) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
   if (!prompt || !inTopFrame() || !isDispatchSurface()) return null;
-  const visible = (el) => {
-    if (!el) return false;
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
-    return r.width > 0 && r.height > 0;
-  };
   const trySet = (el) => {
-    if (!el || !visible(el) || !isFillableComposer(el)) return false;
+    if (!el || !composerVisible(el) || !isFillableComposer(el)) return false;
     try {
       el.focus();
       if (el.isContentEditable) {
@@ -941,31 +986,7 @@ function fillComposer(prompt) {
     } catch (e) {}
     return false;
   };
-  const sels = 'textarea, [contenteditable="true"], [role="textbox"]';
-  const nodes = [];
-  const walk = (root) => {
-    if (!root) return;
-    if (root.querySelectorAll) {
-      const found = root.querySelectorAll(sels);
-      for (let i = 0; i < found.length; i++) nodes.push(found[i]);
-      const all = root.querySelectorAll('*');
-      for (let i = 0; i < all.length; i++) {
-        if (all[i].shadowRoot) walk(all[i].shadowRoot);
-      }
-    }
-    if (root.shadowRoot) walk(root.shadowRoot);
-  };
-  walk(document);
-  if (document.body) walk(document.body);
-  let best = null;
-  let bestArea = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i];
-    if (!isFillableComposer(el) || !visible(el)) continue;
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 240, height: 48 };
-    const area = (r.width || 0) * (r.height || 0);
-    if (area >= bestArea) { best = el; bestArea = area; }
-  }
+  const best = findComposer();
   // Return the element we filled (not just a boolean) so the caller can submit it.
   return best && trySet(best) ? best : null;
 }

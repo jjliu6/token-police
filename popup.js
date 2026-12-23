@@ -1765,7 +1765,9 @@ function setCrosscheckOpen(on) {
   if (btn) btn.title = on ? t('crosscheckFold') : t('crosscheckOpen');
   if (on) {
     crosscheckConfirm = false;
-    captureCrosscheckSource();
+    // Review-and-return reads one exchange itself; skip the full transcript.
+    if (typeof rtPanelOn === 'function' && rtPanelOn()) rtEnter();
+    else captureCrosscheckSource();
   }
   renderCrosscheck();
 }
@@ -2008,6 +2010,7 @@ function setCrosscheckPickMode(mode) {
 }
 
 function renderCrosscheck() {
+  if (typeof renderRoundtrip === 'function') renderRoundtrip();
   const box = document.getElementById('crosscheck-float');
   if (!box) return;
   const fold = document.getElementById('crosscheck-fold');

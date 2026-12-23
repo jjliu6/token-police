@@ -1,0 +1,441 @@
+// Endpoint adapters for review-and-return. The only place that knows hosts,
+// routes, page structure, editors and "the reply is finished" signals.
+//
+// One adapter per dispatch target id. Each exposes the same seven abilities:
+//   probe, identify, readPair, openClean, fillDraft, collectReply, restoreDraft
+// and every one of them can answer "automatic", "by hand" or "blocked" with a
+// reason. A ninth endpoint needs an entry in DISPATCH_TARGETS and one
+// rtRegisterAdapter() call; the runtime does not change.
+//
+// Classic script. The service worker and the panel use the registry and the
+// route rules; the page functions only run inside a content script, next to
+// conversation-adapters.js, review.js and content.js, whose extractors,
+// composer lookup and mode helpers they reuse.
+//
+// Selectors come from the code already in this repository plus synthetic
+// pages. When a page does not match, the step reports a reason and the user
+// takes over; nothing is guessed.
+
+const RT_ADAPTERS = Object.create(null);
+const RT_ABILITIES = ['probe', 'identify', 'readPair', 'openClean', 'fillDraft', 'collectReply', 'restoreDraft'];
+
+function rtRegisterAdapter(adapter) {
+  RT_ADAPTERS[adapter.id] = adapter;
+  return adapter;
+}
+
+const rtRegistry = {
+  ids: () => DISPATCH_TARGETS.filter(canDispatch).map((a) => a.id),
+  has: (id) => rtRegistry.ids().includes(id),
+  adapter: (id) => RT_ADAPTERS[id] || null,
+  ability(id, name) {
+    const adapter = RT_ADAPTERS[id];
+    const raw = adapter && adapter.abilities && adapter.abilities[name];
+    if (!raw) return { status: 'manual', reason: adapter ? 'ability_missing' : 'no_adapter' };
+    return typeof raw === 'string' ? { status: raw, reason: null } : raw;
+  },
+  limit: (id) => rtDraftLimit(RT_ADAPTERS[id] && RT_ADAPTERS[id].maxChars),
+  // Which endpoints could a page at this address belong to? Grok's two modes
+  // share one address, so there can be more than one answer.
+  forUrl(url) {
+    let u = null;
+    try { u = new URL(url); } catch (e) { return []; }
+    return rtRegistry.ids().map((id) => ({ id, adapter: RT_ADAPTERS[id] }))
+      .filter((x) => x.adapter && x.adapter.origin === u.origin)
+      .map((x) => Object.assign({ id: x.id }, x.adapter.route(u)))
+      .filter((r) => r.surface !== 'other');
+  },
+};
+
+// Reviewer choices for a source: same kind first, the other kind visible too.
+// Quota plays no part here, and an endpoint without a quota card is listed.
+function rtReviewerGroups(sourceId) {
+  const kind = agentKind(dispatchById(sourceId));
+  const rest = rtRegistry.ids().filter((id) => id !== sourceId).map(dispatchById);
+  const same = rest.filter((a) => agentKind(a) === kind);
+  const cross = rest.filter((a) => agentKind(a) !== kind);
+  return [{ kind, agents: same }, { kind: kind === 'chat' ? 'code' : 'chat', agents: cross }];
+}
+
+// --- Page reading ------------------------------------------------------------
+
+const RT_CONTROLS = 'button, [role="button"], [role="toolbar"], [role="menu"], script, style, noscript, template, svg,'
+  + ' [hidden], [inert], .sr-only, .visually-hidden, .cdk-visually-hidden, .thinking-container, .katex-html, [data-slate-placeholder]';
+const RT_BODIES = '[data-user-message-bubble], [data-markdown-text-style="assistant-message"], [data-response-markdown],'
+  + ' [data-bubble-text], .response-content-markdown, .markdown, .standard-markdown, .progressive-markdown, .query-text,'
+  + ' message-content, .whitespace-pre-wrap';
+
+function rtMatches(el, sel) {
+  try { return !!(el && el.matches && el.matches(sel)); } catch (e) { return false; }
+}
+
+function rtShown(el) {
+  return !!(el && el.getClientRects && el.getClientRects().length && composerVisible(el));
+}
+
+// Text as a person reads it: paragraphs and line breaks kept, list numbers and
+// bullets kept, buttons and screen-reader labels left out.
+function rtReadText(root) {
+  let out = '';
+  const gap = (n) => {
+    if (!out) return;
+    const have = out.length - out.replace(/\n+$/, '').length;
+    if (have < n) out = out.replace(/[ \t]+$/, '') + '\n'.repeat(n - have);
+  };
+  const walk = (node, pre) => {
+    if (node.nodeType === 3) {
+      if (pre) { out += node.nodeValue; return; }
+      const s = node.nodeValue.replace(/\s+/g, ' ');
+      out += /(^|\s)$/.test(out) ? s.replace(/^ /, '') : s;
+      return;
+    }
+    if (node.nodeType !== 1 || rtMatches(node, RT_CONTROLS)) return;
+    const css = getComputedStyle(node);
+    if (css.display === 'none' || css.visibility === 'hidden') return;
+    const tag = node.tagName.toUpperCase();
+    if (tag === 'BR') { out += '\n'; return; }
+    // Formulas are drawn twice; their source is kept once.
+    if (tag === 'MATH') { const tex = node.querySelector('annotation'); if (tex) { out += '$' + tex.textContent.trim() + '$'; return; } }
+    if (tag === 'TEXTAREA') { out += node.value; return; }
+    const keep = /^(pre|break-spaces)/.test(css.whiteSpace);
+    const block = !/^(inline|contents|none|ruby|table-cell)/.test(css.display);
+    const wide = /^(P|H[1-6]|PRE|UL|OL|BLOCKQUOTE|TABLE|HR)$/.test(tag);
+    if (block) gap(wide ? 2 : 1);
+    if (tag === 'LI') {
+      const list = node.parentElement;
+      const ordered = list && list.tagName === 'OL';
+      const items = list ? Array.from(list.children).filter((c) => c.tagName === 'LI') : [node];
+      out += ordered ? ((Number(list.getAttribute('start')) || 1) + items.indexOf(node)) + '. ' : '- ';
+    }
+    if ((tag === 'TD' || tag === 'TH') && node.previousElementSibling) out += ' | ';
+    const from = out.length;
+    (node.shadowRoot || node).childNodes.forEach((c) => {
+      // A paragraph directly inside a list item stays on the item's line.
+      if (tag === 'LI' && c.nodeType === 1 && c.tagName === 'P' && out.length === from) { c.childNodes.forEach((x) => walk(x, keep)); return; }
+      walk(c, keep);
+    });
+    if (block) gap(wide ? 2 : 1);
+  };
+  walk(root, /^(pre|break-spaces)/.test(getComputedStyle(root).whiteSpace));
+  return out.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function rtMessageText(el) {
+  if (rtMatches(el, RT_BODIES)) return rtReadText(el);
+  const bodies = outermost(qsa(el, RT_BODIES).filter((b) => !b.closest(RT_CONTROLS)));
+  return bodies.length ? bodies.map(rtReadText).filter(Boolean).join('\n\n') : rtReadText(el);
+}
+
+// The box around one message: everything above it that belongs to no other
+// message and does not hold the prompt box. Files and "Copy" sit here.
+function rtTurnBox(el, others, composer) {
+  let box = el;
+  for (let p = el.parentElement; p && p !== document.body && p.tagName !== 'MAIN'; p = p.parentElement) {
+    if (composer && p.contains(composer)) break;
+    if (others.some((o) => o !== el && p.contains(o))) break;
+    box = p;
+  }
+  return box;
+}
+
+// Files, images and embeds that the text does not contain. "profile-…" is not a
+// file, so test ids are compared by word.
+const RT_FILE_SEL = '[data-testid], [class*="file-preview"], [class*="attachment"], uploader-file-preview, a[download]';
+const RT_FILE_NAME = /^[^\n]{1,120}\.(pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|rtf|png|jpe?g|webp|gif|svg|heic|zip|py|js|ts|json|html|ipynb|mp3|wav|mp4|mov)\b/i;
+function rtFileNode(n) {
+  if (!rtShown(n) || /^(INPUT|LABEL)$/.test(n.tagName)) return false;
+  const id = n.getAttribute('data-testid') || '';
+  return rtMatches(n, RT_FILE_SEL.replace('[data-testid], ', '')) || /(^|[-_\s])(file|attachment)([-_\s]|$)/i.test(id);
+}
+function rtUnread(box) {
+  if (qsa(box, 'canvas, video, audio, iframe, object, embed').some(rtShown)) return true;
+  if (qsa(box, RT_FILE_SEL).some((n) => rtFileNode(n) && !n.closest('pre, code'))) return true;
+  if (qsa(box, 'button, figure, [role="group"], [role="button"]').some((n) => rtShown(n) && !n.closest(RT_BODIES)
+    && RT_FILE_NAME.test((n.getAttribute('aria-label') || n.textContent || '').trim()))) return true;
+  return qsa(box, 'img').some((img) => {
+    const r = img.getBoundingClientRect();
+    return (r.width >= 56 && r.height >= 56) || RT_FILE_NAME.test(img.getAttribute('alt') || '');
+  });
+}
+
+const RT_MORE = /^(show more|see more|read more|view more|continue(?: generating| response)?|展开|展开全文|显示更多|查看更多|继续生成|继续|afficher plus|voir plus|continuer(?: la génération)?)$/i;
+function rtTruncated(box) {
+  return qsa(box, 'button, [role="button"], summary').some((b) =>
+    rtShown(b) && !b.closest('pre, .thinking-container') && RT_MORE.test((b.innerText || b.textContent || '').trim()));
+}
+
+function rtMessages(spec, composer) {
+  const raw = extractMessagesFor({ sourceAgent: spec.id }, document).filter((m) => m.el && m.el.getClientRects().length);
+  const els = raw.map((m) => m.el);
+  return raw.map((m) => {
+    const box = rtTurnBox(m.el, els, composer);
+    return { role: m.role, text: rtMessageText(m.el), unread: rtUnread(box), truncated: rtTruncated(box), el: m.el, box };
+  });
+}
+
+// Generation still running somewhere on the page.
+const RT_STOP = /^(stop|停止|arrêter|interrompre)/i;
+const RT_NOT_STOP = /dictat|record|listen|voice|audio|shar|录音|听写|语音|朗读|分享|enregistr/i;
+function rtBusy() {
+  if (qsa(document, '[data-is-streaming="true"], .result-streaming, [data-testid="stop-button"], [data-testid*="stop-generat" i],'
+    + ' [data-testid="assistant-message"][aria-busy="true"], message-content[aria-busy="true"], button.stop').some(rtShown)) return true;
+  return qsa(document, 'button, [role="button"]').some((b) => {
+    const label = `${b.getAttribute('aria-label') || ''}`.trim() || (b.textContent || '').trim();
+    return label.length < 40 && RT_STOP.test(label) && !RT_NOT_STOP.test(label) && !b.closest('nav, aside') && rtShown(b);
+  });
+}
+
+// A positive "this reply is complete" mark: the reply's own action row (copy,
+// rate, regenerate), outside its text so a code block's Copy does not count,
+// or an explicit not-streaming flag. Absence of a stop button is not enough.
+const RT_DONE = /copy|复制|copier|good response|bad response|thumb|regenerat|retry|重新生成|重试|有用|réessayer|régénérer|share|分享/i;
+function rtReplyDone(message) {
+  const flag = message.el.closest('[data-is-streaming]') || qs(message.el, '[data-is-streaming]');
+  if (flag && flag.getAttribute('data-is-streaming') === 'false') return true;
+  return qsa(message.box, 'button, [role="button"]').some((b) => {
+    if (!rtShown(b) || b.closest('pre, code') || b.closest(RT_BODIES)) return false;
+    const label = ['aria-label', 'data-testid', 'title', 'mattooltip'].map((k) => b.getAttribute(k) || '').join(' ') + ' ' + (b.textContent || '');
+    return RT_DONE.test(label);
+  });
+}
+
+function rtModalOpen() {
+  return qsa(document, 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"], [role="dialog"][data-state="open"]').some(rtShown);
+}
+
+function rtLoginWall() {
+  return qsa(document, 'input[type="password"], [data-testid="login-button"], [data-testid="login-with-google"], input[type="email"][autocomplete*="username"]').some(rtShown);
+}
+
+// Files already sitting in the prompt box.
+function rtComposerFiles(composer) {
+  let scope = composer.closest('form');
+  if (!scope) { scope = composer; for (let i = 0; i < 4 && scope.parentElement && scope.parentElement !== document.body && scope.parentElement.tagName !== 'MAIN'; i++) scope = scope.parentElement; }
+  if (qsa(scope, 'img[src^="blob:"], button[aria-label*="remove file" i], button[aria-label*="移除文件"]').some(rtShown)) return true;
+  // "Attach a file" is a button in every prompt box; a file is not.
+  return qsa(scope, RT_FILE_SEL).some((n) => n.tagName !== 'BUTTON' && !n.closest('button') && rtFileNode(n));
+}
+
+// A hint that the page now belongs to somebody else. The label stays inside
+// this page's memory; only "changed" is ever reported.
+function rtAccountMark() {
+  const el = qsa(document, '[data-testid="user-menu-button"], [data-testid="accounts-profile-button"], [data-testid="profile-button"],'
+    + ' a[aria-label*="Google Account" i], a[aria-label*="Google 账号"], a[aria-label*="Compte Google" i], [data-testid*="account-menu" i]')[0];
+  return el ? canonicalText(el.getAttribute('aria-label') || el.textContent).slice(0, 200) : '';
+}
+
+// --- Adapter factory -----------------------------------------------------------
+
+function rtSiteAdapter(spec) {
+  const adapter = {
+    id: spec.id,
+    origin: spec.origin,
+    maxChars: spec.maxChars,
+    route: spec.route,
+    abilities: Object.assign(Object.fromEntries(RT_ABILITIES.map((a) => [a, 'auto'])), spec.abilities),
+
+    // Is this page usable at all, and is it really this endpoint?
+    probe() {
+      const r = spec.route(new URL(location.href));
+      if (r.surface === 'restricted') return { status: 'blocked', reason: 'restricted_page' };
+      if (r.surface === 'other') return { status: 'manual', reason: 'not_conversation' };
+      if (rtLoginWall()) return { status: 'manual', reason: 'login_required' };
+      if (spec.mode) {
+        const m = spec.mode();
+        if (m === 'unknown') return { status: 'manual', reason: 'mode_unknown' };
+        if (m !== spec.wants) return { status: 'manual', reason: 'mode_mismatch' };
+      }
+      if (rtModalOpen()) return { status: 'manual', reason: 'dialog_open' };
+      return { status: 'auto', reason: null, surface: r.surface };
+    },
+
+    // Stable reference for a saved conversation. No id, no automatic return.
+    identify() {
+      const r = spec.route(new URL(location.href));
+      if (r.surface !== 'conversation' || !r.conversationId) return { ok: false, reason: r.surface === 'restricted' ? 'restricted_page' : 'no_identity' };
+      return { ok: true, endpointId: spec.id, site: spec.origin, conversationId: r.conversationId };
+    },
+
+    composer() {
+      const el = findComposer();
+      return el && !rtMessages(spec, null).some((m) => m.el.contains(el)) ? el : null;
+    },
+
+    messages: () => rtMessages(spec, findComposer()),
+    busy: rtBusy,
+
+    readPair() {
+      const p = adapter.probe();
+      if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
+      const who = adapter.identify();
+      if (!who.ok) return who;
+      if (rtBusy()) return { ok: false, reason: 'streaming' };
+      const pair = latestExchange(adapter.messages());
+      if (!pair.ok) return pair;
+      return Object.assign({ question: pair.question, answer: pair.answer }, who);
+    },
+
+    // The clean entry address. It never carries the text.
+    openClean: () => ({ url: spec.entry }),
+
+    // May a draft go in here? `blank` is a new conversation, otherwise an
+    // existing one. Writing itself is the page script's job.
+    fillDraft(blank) {
+      if (spec.enter && blank && !spec.enter()) return { ok: false, reason: 'mode_mismatch' };
+      const p = adapter.probe();
+      if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
+      if (blank && (p.surface !== 'blank' || adapter.messages().length)) return { ok: false, reason: 'not_blank' };
+      const el = adapter.composer();
+      if (!el) return { ok: false, reason: 'composer_missing' };
+      if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return { ok: false, reason: 'composer_missing' };
+      if (canonicalText(rtReadText(el))) return { ok: false, reason: 'composer_not_empty' };
+      if (rtComposerFiles(el)) return { ok: false, reason: 'composer_has_attachment' };
+      if (blank && spec.ready) { const reason = spec.ready(el); if (reason) return { ok: false, reason }; }
+      return { ok: true, el };
+    },
+
+    // The complete reply to one request on this page, or why not.
+    collectReply(request) {
+      const p = adapter.probe();
+      if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
+      const found = replyToRequest(adapter.messages(), request);
+      if (rtBusy() && (found.ok || found.reason === 'no_reply')) return { ok: false, reason: 'streaming' };
+      if (!found.ok) return found;
+      return { ok: true, text: found.message.text, done: rtReplyDone(found.message) };
+    },
+
+    // Is this still the conversation, and is its last exchange still the one
+    // that was reviewed?
+    restoreDraft(expected) {
+      const p = adapter.probe();
+      if (p.status !== 'auto') return { ok: false, reason: p.reason, status: p.status };
+      const who = adapter.identify();
+      if (!who.ok || who.conversationId !== expected.conversationId) return { ok: false, reason: 'source_moved' };
+      if (rtBusy()) return { ok: false, reason: 'streaming' };
+      const pair = latestExchange(adapter.messages());
+      if (!pair.ok || !sameText(pair.question, expected.pair.question) || !sameText(pair.answer, expected.pair.answer)) return { ok: false, reason: 'source_changed' };
+      return adapter.fillDraft(false);
+    },
+  };
+  return rtRegisterAdapter(adapter);
+}
+
+// --- Routes ----------------------------------------------------------------------
+
+const RT_OTHER = { surface: 'other', conversationId: null };
+const RT_BLANK = { surface: 'blank', conversationId: null };
+const RT_RESTRICTED = { surface: 'restricted', conversationId: null };
+const rtTalk = (id) => ({ surface: 'conversation', conversationId: id });
+
+function rtChatGptRoute(u) {
+  const p = u.pathname;
+  if (/^\/(auth|login|signup|api|backend-api|settings|admin|account|pricing|payments)(\/|$)/.test(p) || /^#settings/i.test(u.hash)) return RT_RESTRICTED;
+  if (/^\/codex(\/|$)/.test(p)) return RT_OTHER;
+  const m = p.match(/^(?:\/g\/[\w-]+)?\/c\/([\w-]{6,})\/?$/);
+  if (m) return rtTalk(m[1]);
+  // Temporary chats never get a saved address, so there is nothing to return to.
+  return p === '/' && !u.searchParams.has('temporary-chat') ? RT_BLANK : RT_OTHER;
+}
+
+function rtCodexRoute(u) {
+  const p = u.pathname;
+  if (!/^\/codex(\/|$)/.test(p)) return RT_OTHER;
+  if (/\/(settings|analytics|usage)(\/|$)/.test(p) || /^#settings/i.test(u.hash)) return RT_RESTRICTED;
+  const m = p.match(/^\/codex\/(?:cloud\/)?tasks\/([\w-]{6,})\/?$/);
+  if (m) return rtTalk(m[1]);
+  return /^\/codex(\/cloud)?\/?$/.test(p) ? RT_BLANK : RT_OTHER;
+}
+
+function rtClaudeRoute(u) {
+  const p = u.pathname;
+  if (/^\/(login|logout|settings|upgrade|onboarding|admin-settings)(\/|$)/.test(p) || /^#settings/i.test(u.hash)) return RT_RESTRICTED;
+  const m = p.match(/^\/chat\/([\w-]{6,})\/?$/);
+  if (m) return rtTalk(m[1]);
+  return /^\/new\/?$/.test(p) ? RT_BLANK : RT_OTHER;
+}
+
+function rtClaudeCodeRoute(u) {
+  const p = u.pathname;
+  if (!/^\/code(\/|$)/.test(p)) return RT_OTHER;
+  if (/^\/code\/(settings|usage|onboarding|login)(\/|$)/.test(p) || /^#settings/i.test(u.hash)) return RT_RESTRICTED;
+  // An address that already carries a prompt is Dispatch's path, not ours.
+  if (/^\/code(\/new)?\/?$/.test(p)) return u.searchParams.has('prompt') ? RT_OTHER : RT_BLANK;
+  const m = p.match(/^\/code\/([\w-]{6,})\/?$/);
+  return m ? rtTalk(m[1]) : RT_OTHER;
+}
+
+function rtGrokRoute(u) {
+  const p = u.pathname;
+  if (u.searchParams.has('_s') || /^\/(sign-in|sign-up|login|account|settings|usage)(\/|$)/.test(p)) return RT_RESTRICTED;
+  const m = p.match(/^\/(?:c|chat)\/([\w-]{6,})\/?$/);
+  if (m) return rtTalk(m[1]);
+  return p === '/' ? RT_BLANK : RT_OTHER;
+}
+
+function rtGeminiRoute(u) {
+  const slot = u.pathname.match(/^\/u\/(\d+)(?=\/)/);
+  const p = slot ? u.pathname.slice(slot[0].length) : u.pathname;
+  if (/^\/(usage|settings|signin|login)(\/|$)/.test(p)) return RT_RESTRICTED;
+  const m = p.match(/^\/(?:app|gem\/[\w-]+)\/([\w-]{6,})\/?$/);
+  // The account slot is part of the address, so it is part of the identity.
+  if (m) return rtTalk((slot ? `u${slot[1]}-` : '') + m[1]);
+  return /^\/app\/?$/.test(p) ? RT_BLANK : RT_OTHER;
+}
+
+function rtCursorRoute(u) {
+  const p = u.pathname.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/agents)/i, '');
+  if (/^\/(dashboard|settings|login|api|billing|pricing)(\/|$)/.test(p)) return RT_RESTRICTED;
+  if (!/^\/agents(\/|$)/.test(p)) return RT_OTHER;
+  const m = p.match(/^\/agents\/([\w-]{6,})\/?$/);
+  const id = m ? m[1] : (u.searchParams.get('id') || u.searchParams.get('selectedBcId'));
+  if (id) return /^[\w-]{6,}$/.test(id) ? rtTalk(id) : RT_OTHER;
+  return /^\/agents\/?$/.test(p) ? RT_BLANK : RT_OTHER;
+}
+
+// --- Site specifics -----------------------------------------------------------------
+
+// Grok's composer shows its mode as one of a few words. Two different answers,
+// or none, means "unknown": the page is then never treated as either endpoint.
+function rtGrokMode() {
+  const read = (root) => {
+    const seen = new Set();
+    qsa(root, 'button, [role="combobox"]').forEach((b) => {
+      if (!rtShown(b) || b.closest('nav, aside, [role="menu"], [role="listbox"]')) return;
+      const word = (b.innerText || b.textContent || '').trim().split('\n')[0].trim().toLowerCase();
+      if (GROK_MODE_WORDS.includes(word)) seen.add(isGrokBuildWord(word) ? 'build' : 'chat');
+    });
+    return seen;
+  };
+  let scope = findComposer();
+  let seen = new Set();
+  for (let i = 0; scope && i < 6 && !seen.size; i++) { scope = scope.parentElement; if (scope) seen = read(scope); }
+  if (!seen.size) seen = read(document);
+  return seen.size === 1 ? [...seen][0] : 'unknown';
+}
+
+// Codex runs against whichever environment the page has selected. If that
+// control cannot be found, the user has to look at the page first.
+function rtCodexReady(composer) {
+  let scope = composer;
+  for (let i = 0; i < 8 && scope.parentElement && scope !== document.body; i++) {
+    scope = scope.parentElement;
+    const found = qsa(scope, 'button, [role="combobox"], select').some((b) => {
+      const text = (b.innerText || b.textContent || '').trim();
+      const label = `${b.getAttribute('data-testid') || ''} ${b.getAttribute('aria-label') || ''} ${text}`;
+      return rtShown(b) && (/environment|环境|environnement|repositor|仓库|dépôt/i.test(label) || /^[\w.-]+\/[\w.-]+$/.test(text));
+    });
+    if (found) return null;
+  }
+  return 'environment_unverified';
+}
+
+rtSiteAdapter({ id: 'chatgpt', origin: 'https://chatgpt.com', entry: 'https://chatgpt.com/', route: rtChatGptRoute });
+rtSiteAdapter({ id: 'codex', origin: 'https://chatgpt.com', entry: 'https://chatgpt.com/codex', route: rtCodexRoute, ready: rtCodexReady });
+rtSiteAdapter({ id: 'claude-chat', origin: 'https://claude.ai', entry: 'https://claude.ai/new', route: rtClaudeRoute });
+rtSiteAdapter({ id: 'claude-code', origin: 'https://claude.ai', entry: 'https://claude.ai/code', route: rtClaudeCodeRoute });
+rtSiteAdapter({ id: 'grok-build', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'chat' });
+rtSiteAdapter({ id: 'grok-build-code', origin: 'https://grok.com', entry: 'https://grok.com/', route: rtGrokRoute, mode: rtGrokMode, wants: 'build',
+  // Only in the tab this task just opened: pick Build, then require that it took.
+  enter: () => selectGrokBuildMode() });
+rtSiteAdapter({ id: 'gemini', origin: 'https://gemini.google.com', entry: 'https://gemini.google.com/app', route: rtGeminiRoute });
+rtSiteAdapter({ id: 'cursor', origin: 'https://cursor.com', entry: 'https://cursor.com/agents', route: rtCursorRoute });

@@ -93,6 +93,8 @@ jsFiles.add('review.js');
 jsFiles.add('conversation-adapters.js');
 // Usage Analytics: shared modules (service worker + analytics.html) and the page itself.
 for (const f of ['analytics-normalize.js', 'analytics-store.js', 'analytics-metrics.js', 'analytics-i18n.js', 'analytics-demo.js', 'analytics.js']) jsFiles.add(f);
+// Review-and-return: worker, page and panel parts (manifest and popup.html list the rest).
+for (const f of ['roundtrip-workflow.js', 'roundtrip-runtime.js', 'roundtrip-adapters.js', 'roundtrip-background.js', 'roundtrip-page.js', 'roundtrip-panel.js']) jsFiles.add(f);
 // Extension pages may only load scripts and styles that ship in the package:
 // no CDN, no remote chart service, nothing that needs a new permission.
 for (const page of ['popup.html', 'analytics.html']) {

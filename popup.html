@@ -351,6 +351,44 @@
     .footer-actions .analytics{grid-column:1/-1}
     .footer-actions .share{grid-column:1/-1}
   }
+  /* Review and return: replaces the Cross-check form while it is on. */
+  #crosscheck-float.rt-on .body>:not(.rt){display:none!important}
+  .rt{display:flex;flex-direction:column;gap:9px;min-width:0;container-type:inline-size}
+  .rt h2{font-size:14px;line-height:1.4;font-weight:680;color:var(--ink);overflow-wrap:anywhere}
+  .rt h2:focus{outline:none}
+  .rt h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  .rt-block{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .rt-label{font-size:11px;font-weight:620;color:var(--ink2);line-height:1.45;overflow-wrap:anywhere}
+  .rt-label.bad{color:var(--bad)}
+  .rt-hint{font-size:11px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+  .rt-hint.warn{color:var(--warn)}
+  .rt-warn{font-size:11.5px;line-height:1.5;color:var(--warn);padding:7px 9px;border:1px solid color-mix(in srgb,var(--warn) 42%,transparent);border-radius:8px;background:color-mix(in srgb,var(--warn) 9%,transparent);overflow-wrap:anywhere}
+  .rt pre{font-family:inherit;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 9px;max-height:150px;overflow:auto;margin:0}
+  .rt select,.rt textarea{width:100%;min-width:0;background:var(--bg);color:var(--ink);border:1px solid var(--line-strong);border-radius:8px;padding:7px 8px;font-size:12px;line-height:1.5;color-scheme:inherit}
+  .dispatch-float .rt textarea{max-height:none;resize:vertical;font-size:12px}
+  .rt textarea:disabled{opacity:.6}
+  .rt summary{cursor:pointer}
+  .rt summary .rt-label{display:inline}
+  .rt details>:not(summary){margin-top:6px}
+  .rt-line{display:flex;gap:6px;align-items:center}
+  .rt-line .btn{flex:none}
+  .rt-steps{list-style:none;counter-reset:rt;display:flex;flex-direction:column;gap:4px}
+  .rt-steps li{counter-increment:rt;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:2px 6px;font-size:11.5px;color:var(--ink);line-height:1.45}
+  .rt-steps li::before{content:counter(rt);color:var(--muted);font-variant-numeric:tabular-nums}
+  .rt-steps b{font-size:11px;font-weight:650;color:var(--good)}
+  .rt-steps b.manual{color:var(--warn)}
+  .rt-steps b.blocked{color:var(--bad)}
+  .rt-steps i{grid-column:2/-1;font-style:normal;color:var(--muted);font-size:11px}
+  .rt-actions{display:flex;flex-wrap:wrap;gap:6px}
+  .rt-actions .btn{flex:1 1 auto;min-height:34px;white-space:normal;padding:6px 10px;line-height:1.35}
+  .rt .btn.rt-main{background:var(--accent-fill);color:var(--on-accent);border-color:transparent;font-weight:650}
+  .rt .btn.rt-main:hover{background:var(--accent-fill-hover)}
+  .rt .btn:disabled{cursor:not-allowed}
+  .rt-compare{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
+  .rt-compare pre{max-height:220px}
+  @container (min-width:520px){.rt-compare{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .rt-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+  .rt-resume{display:block;width:100%;margin:0 0 10px;padding:9px 11px;text-align:left;white-space:normal;line-height:1.45;border-color:var(--accent-line);background:var(--accent-soft)}
   @media(forced-colors:active){
     .btn,.card,.bottom,.quota-note,.secondary{forced-color-adjust:auto}
     .btn.analytics{border:2px solid ButtonText}
@@ -387,6 +425,7 @@
       <button class="btn" type="button" id="badge-reload" hidden>Reload tab</button>
     </div>
     <div class="settings" id="settings" hidden></div>
+    <button class="btn rt-resume" id="rt-resume" type="button" hidden></button>
     <div class="grid" id="grid"></div>
     <div class="veil" id="veil" hidden></div>
   </div>
@@ -489,6 +528,11 @@
       <button class="float-x" id="crosscheck-close" type="button" aria-label="Close">&times;</button>
     </div>
     <div class="body">
+      <div class="rt" id="rt-switch">
+        <label class="sendtog"><input type="checkbox" id="rt-enable" aria-describedby="rt-enable-hint"><span id="rt-enable-label"></span></label>
+        <p class="rt-hint" id="rt-enable-hint"></p>
+      </div>
+      <div class="rt" id="rt-card" role="group" aria-labelledby="rt-title" aria-live="polite" hidden></div>
       <div class="capture-head"><p class="note" id="crosscheck-status" role="status"></p><button class="btn" id="crosscheck-reread" type="button">Read again</button></div>
       <details id="review-preview" hidden><summary id="review-summary"></summary><pre id="review-body"></pre></details>
       <p class="note" id="crosscheck-privacy" style="text-align:left"></p>
@@ -531,6 +575,9 @@
   <script src="conversation-adapters.js"></script>
   <script src="review.js"></script>
   <script src="analytics-normalize.js"></script>
+  <script src="roundtrip-workflow.js"></script>
+  <script src="roundtrip-adapters.js"></script>
+  <script src="roundtrip-panel.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

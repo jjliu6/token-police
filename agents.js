@@ -1,7 +1,7 @@
-// 所有产品的统一注册表，background（importScripts）和 popup（<script>）共用。
+// 所有产品的统一注册表，background（importScripts）、popup（<script>）与 float 共用。
 // - page:   给用户手动打开的额度页
 // - scrape: Refresh 时后台打开的抓取页（带 cawrefresh 标记，抓完自动关）
-// - foreground: 重页面（后台标签页会被浏览器冻结），刷新时需要短暂切到前台
+// - foreground: 手动 Refresh 时重页面短暂前台标志（静默自动检查严格禁止切前台）
 // - kind:   chat 直接开对话页；code 走云端 coding agent，可能要带仓库
 const AGENTS = [
   {
@@ -11,9 +11,6 @@ const AGENTS = [
     kind: 'code',
     page: 'https://claude.ai/new#settings/usage',
     scrape: ['https://claude.ai/new?cawrefresh=1#settings/usage'],
-    // Usage lives in a settings overlay on /new. Background tabs often never
-    // open that hash modal (chat recents scrape instead), so a manual refresh
-    // briefly brings the tab forward — same pattern as Grok / Cursor.
     foreground: true,
   },
   {
@@ -21,7 +18,6 @@ const AGENTS = [
     name: 'Codex',
     color: '#5CD6B3',
     kind: 'code',
-    // 2026-10 起用量搬到了 ChatGPT 通用设置页（旧 /codex/cloud/settings/analytics 不再有额度数字）
     page: 'https://chatgpt.com/settings/usage?tab=overview',
     scrape: ['https://chatgpt.com/settings/usage?tab=overview&cawrefresh=1'],
     foreground: false,
@@ -31,8 +27,6 @@ const AGENTS = [
     name: 'Grok',
     color: '#B78CF0',
     kind: 'chat',
-    // 用量弹窗来自页面自己发的 /rest/ JSON。content.js 第一次 DOM 抓成功时"对答案"学会这个
-    // 接口（grokApiMap），之后刷新直接重放请求出数，不再等弹窗；DOM 只做兜底和重新学习。
     page: 'https://grok.com/?_s=usage',
     scrape: ['https://grok.com/?_s=usage&cawrefresh=1'],
     foreground: true,
@@ -42,16 +36,11 @@ const AGENTS = [
     name: 'Cursor',
     color: '#6E9BF5',
     kind: 'code',
-    // 额度百分比（Cursor Models / Other Models）、套餐、重置时间全在 spending 页上，
-    // 和 Grok Bot 共用同一页。usage 页只多给一个"累计 token 总数"，对"看还剩多少额度"
-    // 这个主业可有可无，所以不抓它 —— 少开一个重页，自动刷新的失败面直接减半。
     page: 'https://cursor.com/dashboard/spending',
     scrape: ['https://cursor.com/dashboard/spending?cawrefresh=1'],
     foreground: true,
   },
   {
-    // Grok Bot 的额度和 Cursor 在同一个 spending 页上（"Grok Bot › Weekly usage"），
-    // 抓取 URL 与 Cursor 重复，background 会去重、只开一次页
     id: 'grok-bot',
     name: 'Grok Bot',
     color: '#F49AC1',
@@ -72,8 +61,8 @@ const AGENTS = [
   },
 ];
 
-// 指派入口和额度卡分开：同一家产品 Chat / Code 不是同一个页面。
-// quotaId 指向 AGENTS 里的额度卡；没有额度卡的（ChatGPT 对话）不参与 Auto。
+// 指派/协作入口和额度卡分离：同一家产品 Chat / Code 不是同一个端点。
+// ChatGPT 对话（chatgpt）不借用 Codex 额度（quotaId: null）；Grok Bot 仅展示额度不可派发。
 const DISPATCH_TARGETS = [
   { id: 'claude-chat', name: 'Claude', color: '#D97757', kind: 'chat', quotaId: 'claude-code' },
   { id: 'chatgpt', name: 'ChatGPT', color: '#10A37F', kind: 'chat', quotaId: null },
@@ -82,11 +71,6 @@ const DISPATCH_TARGETS = [
   { id: 'claude-code', name: 'Claude Code', color: '#D97757', kind: 'code', quotaId: 'claude-code' },
   { id: 'codex', name: 'Codex', color: '#5CD6B3', kind: 'code', quotaId: 'codex' },
   { id: 'cursor', name: 'Cursor', color: '#6E9BF5', kind: 'code', quotaId: 'cursor' },
-  // Grok's coding surface is Build Mode inside grok.com's normal composer, so it
-  // shares the SuperGrok (grok-build) quota. Separate from the chat Grok above
-  // because the content script must flip the composer into Build Mode first.
-  // Grok Bot (on Cursor's spending page) has no public composer, so it stays on
-  // the quota cards only and is not a dispatch target.
   { id: 'grok-build-code', name: 'Grok Build', color: '#B78CF0', kind: 'code', quotaId: 'grok-build' },
 ];
 
@@ -94,6 +78,10 @@ const AUTO_MIN_LEFT = 15;
 
 function dispatchById(id) {
   return DISPATCH_TARGETS.find((a) => a.id === id) || null;
+}
+
+function agentById(id) {
+  return AGENTS.find((a) => a.id === id) || null;
 }
 
 function agentKind(agent) {
@@ -108,21 +96,141 @@ function canDispatch(agent) {
   return !!(agent && agent.dispatch !== false);
 }
 
-// Conservative gate on auto-send. For now only chat surfaces may auto-submit:
-// the coding composers (Codex, Cursor, Grok Build) have flaky submit paths —
-// rich-text editors that reconcile the prompt away, a Grok mode switch that
-// rehangs the composer — and a wrong or empty send there burns real quota. So
-// coding dispatches prefill only until that path is hardened. Chat targets that
-// script-fill (Claude, ChatGPT, Grok, Gemini) keep the opt-in toggle.
 function canAutoSend(agent) {
   return !!agent && agentKind(agent) === 'chat';
 }
 
 function leftoverOf(agent, map) {
-  const id = agent && (agent.quotaId || agent.id);
-  const row = map && id && map[id];
-  const p = row && row.limits && row.limits[0] && row.limits[0].percent_left;
-  return typeof p === 'number' ? p : null;
+  const id = agent && (agent.quotaId === null ? null : (agent.quotaId || agent.id));
+  if (!id) return null;
+  const row = map && map[id];
+  return quotaRemaining(row);
+}
+
+function limitingQuotaWindow(row, isApplicable = (limit) => limit.pool !== 'alt') {
+  const limits = row && Array.isArray(row.limits) ? row.limits : [];
+  let selected = null;
+  for (const limit of limits) {
+    if (!limit || !Number.isFinite(limit.percent_left) || limit.percent_left < 0 || limit.percent_left > 100) continue;
+    if (isApplicable(limit) !== true) continue;
+    if (selected === null || limit.percent_left < selected.percent_left) selected = limit;
+  }
+  return selected;
+}
+
+function quotaAttempt(res, id) {
+  const attempt = res && res.latestAttempts && res.latestAttempts[id];
+  const curSeg = typeof analyticsCurrentSeg === 'function' ? analyticsCurrentSeg(res && res.analyticsCtl, id) : 0;
+  return attempt && (attempt.seg || 0) === curSeg ? attempt : null;
+}
+
+function quotaMapForView(res) {
+  const map = {};
+  const src = res || {};
+  for (const { id } of AGENTS) {
+    const row = src.agents && src.agents[id];
+    const curSeg = typeof analyticsCurrentSeg === 'function' ? analyticsCurrentSeg(src.analyticsCtl, id) : 0;
+    if (!row || (row.seg || 0) !== curSeg) continue;
+    const attempt = quotaAttempt(src, id);
+    const failed = attempt && attempt.status !== 'success' && attempt.attempted_at >= (row.quota_at ?? row.scraped_at);
+    map[id] = { ...row, id, failed: !!failed };
+  }
+  return map;
+}
+
+function quotaScope(id, limit) {
+  if (typeof quotaClassifyScope === 'function') return quotaClassifyScope(id, limit);
+  const key = analyticsLimitKey(id, limit.label);
+  const def = analyticsWindowDef(id, key);
+  if (limit.pool === 'alt' || def?.scope === 'independent' || limit.scope === 'independent') return 'independent';
+  if ((limit.scope && limit.scope !== 'eligible') || (limit.pool && limit.pool !== 'main') ||
+      (def && limit.rev != null && limit.rev !== def.rev)) return 'unknown';
+  return analyticsIsDefaultScope(id, limit) || (!def && key && limit.scope === 'eligible') ? 'eligible' : 'unknown';
+}
+
+function quotaReset(limit, at) {
+  if (typeof quotaResolveResetAt === 'function') return quotaResolveResetAt(limit, at);
+  if (Number.isFinite(limit.resets_at)) return limit.resets_at;
+  return analyticsParseReset(limit.resets_text, at)?.at ?? null;
+}
+
+function quotaView(row, now = Date.now()) {
+  if (!row || typeof row !== 'object') {
+    return { at: null, limits: [], selected: null, partial: false, stale: true, live: false };
+  }
+  if (typeof evaluateQuotaCard === 'function') {
+    const card = evaluateQuotaCard(agentById(row.id) || { id: row.id }, row, null, now);
+    return {
+      at: card.at,
+      limits: Array.isArray(row.limits) ? row.limits.filter((l) => l && typeof l === 'object') : [],
+      selected: card.selected,
+      partial: card.partial,
+      stale: card.stale,
+      live: card.live,
+      state: card.state,
+      eligibleForAuto: card.eligibleForAuto,
+      displayPct: card.displayPct,
+      card,
+    };
+  }
+  const at = row.quota_at ?? row.scraped_at;
+  const limits = Array.isArray(row.limits) ? row.limits.filter((l) => l && typeof l === 'object') : [];
+  const valid = (l) => quotaScope(row.id, l) === 'eligible' && analyticsValidPct(l.percent_left);
+  const expired = (l) => {
+    const reset = quotaReset(l, at);
+    return reset != null && reset <= now;
+  };
+  const blocked = !!row.incomplete || limits.some((l) => quotaScope(row.id, l) === 'eligible' && (!valid(l) || expired(l)));
+  const partial = blocked || limits.some((l) => quotaScope(row.id, l) === 'unknown');
+  const key = (l) => analyticsLimitKey(row.id, l.label);
+  const ordered = limits.filter(valid).sort((a, b) => key(a).localeCompare(key(b)));
+  const current = limitingQuotaWindow({ limits: ordered }, (l) => !expired(l));
+  const selected = current || limitingQuotaWindow({ limits: ordered });
+  const maxAge = Math.max(2 * 3600000, analyticsGapLimit(row.quota_interval));
+  const stale = !Number.isFinite(at) || at > now + 300000 || now - at > maxAge || (!current && !!selected);
+  const live = !stale && !blocked && !row.failed && !!current;
+  return { at, limits, selected, partial, stale, live };
+}
+
+function evaluateAllQuotas(res, now = Date.now()) {
+  const src = res || {};
+  const enabled = src.enabledAgents || {};
+  const cards = AGENTS.map((meta) => {
+    const curSeg = typeof analyticsCurrentSeg === 'function' ? analyticsCurrentSeg(src.analyticsCtl, meta.id) : 0;
+    const rawRow = src.agents && src.agents[meta.id];
+    const row = rawRow && (rawRow.seg || 0) === curSeg ? { ...rawRow, id: meta.id } : null;
+    const attempt = quotaAttempt(src, meta.id);
+    const card = typeof evaluateQuotaCard === 'function'
+      ? evaluateQuotaCard(meta, row, attempt, now)
+      : null;
+    if (card) card.enabled = enabled[meta.id] !== false;
+    return card;
+  }).filter(Boolean);
+  return typeof rankQuotaCards === 'function' ? rankQuotaCards(cards) : cards;
+}
+
+function quotaHistory(hist, row, limit) {
+  if (!limit || !row) return [];
+  const key = analyticsLimitKey(row.id, limit.label);
+  const def = analyticsWindowDef(row.id, key);
+  if (!def || (limit.rev != null && def.rev !== limit.rev)) return [];
+  return (hist || []).filter((h) => h.id === row.id && analyticsValidPct(h.pct) &&
+    (h.seg || 0) === (row.seg || 0) && (h.key == null
+      ? def.primary && def.rev === 1 : h.key === key && h.rev === def.rev));
+}
+
+function quotaCycle(hist, at) {
+  const start = hist.findLastIndex((h) => h.resetAt != null && h.resetAt <= at);
+  return hist.slice(start + 1);
+}
+
+function quotaRemaining(row) {
+  if (row && row.id) {
+    const view = quotaView(row);
+    return view.live && view.selected ? view.selected.percent_left : null;
+  }
+  const selected = limitingQuotaWindow(row);
+  return selected === null ? null : selected.percent_left;
 }
 
 function isDispatchReady(agent, map) {
@@ -151,24 +259,24 @@ function buildDispatch(agent, prompt, repo) {
   const text = (prompt || '').trim();
   switch (agent && agent.id) {
     case 'claude-chat':
-      // claude.ai/new?q= often auto-sends. Prefill only → script fill.
       return { url: 'https://claude.ai/new', fill: 'script' };
     case 'chatgpt':
-      // chatgpt.com/?q= often auto-sends. Prefill only → script fill.
       return { url: 'https://chatgpt.com/', fill: 'script' };
     case 'claude-code': {
       const u = new URL('https://claude.ai/code');
-      u.searchParams.set('prompt', text);
+      if (text.length <= 1500) {
+        u.searchParams.set('prompt', text);
+        if (repo) u.searchParams.set('repositories', repo);
+        return { url: u.toString(), fill: 'query' };
+      }
       if (repo) u.searchParams.set('repositories', repo);
-      return { url: u.toString(), fill: 'query' };
+      return { url: u.toString(), fill: 'script' };
     }
     case 'codex':
       return { url: 'https://chatgpt.com/codex', fill: 'script' };
     case 'grok-build':
       return { url: 'https://grok.com/', fill: 'script' };
     case 'grok-build-code':
-      // Same page as chat Grok, but the content script flips the composer's
-      // mode selector to Build before it fills and sends.
       return { url: 'https://grok.com/', fill: 'script', mode: 'build' };
     case 'cursor':
       return { url: 'https://cursor.com/agents', fill: 'script' };
@@ -190,11 +298,7 @@ function makeDispatchJob(agent, prompt, repo, auto, send) {
     repo: agentKind(agent) === 'code' ? (repo || '') : '',
     url: built.url,
     fill: built.fill,
-    // Auto-send only makes sense for surfaces we type into ourselves ('query'
-    // fill hands the prompt to the site via the URL, so it decides), AND only
-    // where the submit path is reliable — see canAutoSend.
     send: (built.fill === 'script' && canAutoSend(agent)) ? !!send : false,
-    // Composer mode the content script must select before filling (Grok Build).
     mode: built.mode || null,
     auto: !!auto,
     at: Date.now(),
@@ -204,12 +308,32 @@ function makeDispatchJob(agent, prompt, repo, auto, send) {
 function putDispatchPending(map, tabId, job) {
   const next = Object.assign({}, map && typeof map === 'object' && !Array.isArray(map) ? map : {});
   if (tabId == null || !job || !job.prompt) return next;
-  const row = { prompt: job.prompt, host: job.host || '', send: !!job.send, mode: job.mode || null };
+  const row = {
+    prompt: job.prompt,
+    host: job.host || '',
+    send: !!job.send,
+    mode: job.mode || null,
+    taskId: job.taskId || null,
+    targetId: job.targetId || null,
+    prefillOnly: job.prefillOnly !== false,
+    at: job.at || Date.now(),
+  };
   if (job.attachName && job.attachText) {
     row.attachName = job.attachName;
     row.attachText = job.attachText;
   }
   next[String(tabId)] = row;
+  return next;
+}
+
+function pruneDispatchPending(map, liveTabIds) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+  const live = new Set((liveTabIds || []).map(String));
+  if (map.prompt && map.tabId != null) return live.has(String(map.tabId)) ? map : {};
+  const next = {};
+  Object.keys(map).forEach((key) => {
+    if (live.has(String(key)) && map[key] && map[key].prompt) next[key] = map[key];
+  });
   return next;
 }
 
@@ -231,15 +355,6 @@ function takeDispatchPending(map, tabId) {
   return { map: next, job };
 }
 
-// Tiled-window layout: given how many destinations are opening and the screen's
-// work area {left, top, width, height}, return one {left, top, width, height}
-// rect per window, in job order. Job 0 is the "main" slot. Layouts are tuned per
-// count so nobody gets a sliver too narrow to render a desktop site:
-//   1 → full screen
-//   2 → two columns
-//   3 → one big left (half width, full height) + two stacked on the right
-//   4 → 2×2 grid
-//   5+ → even grid fallback (shouldn't happen — dispatch tops out at 4)
 function tileRects(n, screen) {
   const s = screen && screen.width && screen.height
     ? screen : { left: 0, top: 0, width: 1440, height: 900 };
@@ -284,12 +399,27 @@ function tileRects(n, screen) {
   return out;
 }
 
-// Merge a fresh dispatch batch into the accumulated board: newest batch first,
-// earlier tabs kept, deduped by tabId (a re-dispatched tab moves to the front).
-// Closed tabs are pruned separately once the browser can be asked.
 function mergeDispatchJobs(existing, fresh) {
   const list = Array.isArray(fresh) ? fresh : [];
   const seen = new Set(list.map((j) => j && j.tabId));
   const prior = (Array.isArray(existing) ? existing : []).filter((j) => j && !seen.has(j.tabId));
   return list.concat(prior);
+}
+
+function openAnalytics(done) {
+  const finish = (ok) => { if (typeof done === 'function') done(ok); };
+  const url = chrome.runtime && chrome.runtime.getURL ? chrome.runtime.getURL('analytics.html') : 'analytics.html';
+  const create = () => chrome.tabs.create({ url }, () => finish(!chrome.runtime.lastError));
+  if (!chrome.tabs || !chrome.tabs.query) { create(); return; }
+  chrome.tabs.query({ url: url + '*' }, (tabs) => {
+    if (chrome.runtime.lastError) { finish(false); return; }
+    const tab = (tabs || []).find((item) => !item.url || item.url.split('#')[0] === url);
+    if (!tab || tab.id == null) { create(); return; }
+    chrome.tabs.update(tab.id, { active: true }, () => {
+      if (chrome.runtime.lastError) { finish(false); return; }
+      if (tab.windowId != null && chrome.windows && chrome.windows.update) {
+        chrome.windows.update(tab.windowId, { focused: true }, () => finish(!chrome.runtime.lastError));
+      } else finish(true);
+    });
+  });
 }

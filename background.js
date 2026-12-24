@@ -1,30 +1,43 @@
-// 后台协调"Refresh":
-// - 轻页面(Codex)：后台悄悄开，抓完自己关。
-// - 重页面(Claude/Cursor/Grok)：浏览器会冻结后台标签页导致抓不到，所以逐个"短暂切到前台"、
-//   抓到就自动关，一个接一个，尽量少打扰。 Claude 的用量在 /new 的 hash 浮层里。
-// - 只刷新用户在面板里勾选的产品（enabledAgents，缺省全开）。
-// - 刷新结束后按 agent 记录成/败（refresh.results）。失败文案不要默认写成“可能未登录”。
+// Token Police Service Worker (Recovery R1 Rebuild)
+// Coordinates:
+// 1. Quiet & manual quota refresh (quiet NEVER steals foreground focus)
+// 2. IndexedDB Analytics recording (tracking periods, gaps, health)
+// 3. Atomic serialized unified Ask AIs / Bring Back / Audit task lifecycle
+// 4. Strict sender / top-frame / host authorization and transient payload cleanup
+// Zero captureVisibleTab, zero conversation text in persistent storage/logs.
 
-importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'activities.js', 'feature-logs.js');
+importScripts(
+  'analytics-normalize.js',
+  'analytics-store.js',
+  'quota-core.js',
+  'agents.js',
+  'i18n.js',
+  'update.js',
+  'capture-logs.js',
+  'review.js',
+  'activities.js',
+  'feature-logs.js',
+  'router-core.js',
+);
 
 let refreshing = false;
-
-// 本轮刷新打开的抓取标签页：tabId → { url, trigger }。content.js 在页面 URL 已被 SPA 改写、
-// 认不出自己是抓取页时会来问（scrapeInfo），用原始 URL 判断该抓谁。
 const scrapeTabs = {};
-// 同上，但要活过 service worker 被杀掉：deadline / trigger 会写进 chrome.storage.session，
-// 关页则另挂一个 chrome.alarms（setTimeout 随 worker 一起丢）。
 const scrapeBook = {};
 let quietRunning = false;
 let batchClaimed = false;
 let booting = Promise.resolve();
 
-// 等页面多久：轻页面后台 25s 够用；重页面（Claude/Cursor/Grok 的 SPA）首屏加载慢，content.js
-// 自己最多盯 36s 后会先把失败原因和文字样本报回来、再自关，所以这里只是兜底时限。
 const LIGHT_PAGE_MS = 25000;
 const HEAVY_PAGE_MS = 50000;
 const QUIET_PAGE_MS = 40000;
-// Give the two overlays time to hydrate before the 38 s content watcher expires.
+const CLOSE_ALARM = 'scrapeClose';
+const SOON_ALARM = 'quietRefreshSoon';
+const QUIET_CATCHUP_MS = 2 * 60 * 1000;
+const QUIET_DEFER_MIN = 1;
+const QUIET_SKEW_MS = 5000;
+const SCRAPE_NUDGE_MS = 8000;
+const TASK_TTL_MS = 24 * 3600000;
+
 function quietDeadlineMs(url) {
   return /^https:\/\/(claude\.ai|grok\.com)\//.test(url) ? HEAVY_PAGE_MS : QUIET_PAGE_MS;
 }
@@ -33,37 +46,108 @@ if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 }
 
-// Older builds put the lowest remaining % on the toolbar icon. Users found
-// that metric confusing, so the number is gone — clear leftover text on load
-// so an in-place update does not keep a stale badge.
 function clearBadge() {
-  chrome.action.setBadgeText({ text: '' });
+  if (chrome.action && chrome.action.setBadgeText) {
+    chrome.action.setBadgeText({ text: '' });
+  }
 }
 
-// 静默自动检查（默认每 60 分钟）：所有勾选的产品统一在后台标签页尽力抓，
-// 绝不抢焦点。重页面(Cursor/Grok)在后台可能被浏览器节流渲染不出来——抓不到就保留
-// 原数据，同时在卡片与本地日志里记录失败；要保证最新走手动 Refresh。
-// 只在闹钟还不存在、或周期对不上时才 create。service worker 会被反复唤醒又休眠，
-// 每次冷启动都重跑 syncAlarm/syncUpdateAlarm；chrome.alarms.create 用同一个名字再建
-// 一次会取消旧闹钟、把周期倒计时清零。频繁重启就意味着倒计时永远走不到点。
-// 先 get：同周期的已有闹钟别碰；关掉或改间隔才 clear / 重建。
-//
-// 抓取页另外两件不能只放在内存里的事：
-// 1. openAndWait 的强制关页是 setTimeout。MV3 worker 空闲约 30s 就被杀掉，计时器不算
-//    “还在干活”，QUIET_PAGE_MS（40s）经常走不到。页面若在启动/休眠后的后台标签里根本
-//    没提交导航（地址栏是个地球图标），content.js 不会跑，closeMe 也等不来，标签就
-//    一直空白挂着。浏览器下次打开还会把这些标签从会话里恢复出来，看起来像比设定间隔
-//    更频繁地“又开了一轮”。
-// 2. 周期闹钟在浏览器关闭或电脑睡眠期间过点的，会在下次唤醒时立刻补发。这时窗口往往
-//    还在恢复、甚至还没画出来，后台标签更容易永远不加载。补发的那一轮推迟一分钟再开。
-const CLOSE_ALARM = 'scrapeClose';
-const SOON_ALARM = 'quietRefreshSoon';
-const QUIET_CATCHUP_MS = 2 * 60 * 1000;
-const QUIET_DEFER_MIN = 1;
-const QUIET_SKEW_MS = 5000;
-const SCRAPE_NUDGE_MS = 8000;
+// ---------------------------------------------------------------------------
+// Sender / Origin / Frame Security Guards
+// ---------------------------------------------------------------------------
+
+const AGENT_HOSTS = {
+  'claude-code': ['claude.ai'],
+  codex: ['chatgpt.com'],
+  'grok-build': ['grok.com'],
+  cursor: ['cursor.com'],
+  'grok-bot': ['cursor.com'],
+  gemini: ['gemini.google.com'],
+};
+
+const ALL_AI_HOSTS = ['claude.ai', 'chatgpt.com', 'grok.com', 'cursor.com', 'gemini.google.com'];
+
+function hostFromUrl(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch (e) { return ''; }
+}
+
+function isTopFrameSender(sender) {
+  return !sender || sender.frameId == null || sender.frameId === 0;
+}
+
+function isExtensionSender(sender) {
+  if (!sender) return true; // unit-test harness without sender metadata
+  const myId = chrome.runtime && chrome.runtime.id;
+  if (myId && sender.id && sender.id !== myId) return false;
+  if (typeof sender.url === 'string' && sender.url) {
+    const extPrefix = (chrome.runtime && chrome.runtime.getURL) ? chrome.runtime.getURL('') : 'chrome-extension://';
+    return sender.url.startsWith(extPrefix);
+  }
+  return !sender.tab;
+}
+
+function isAllowedAiTabSender(sender) {
+  if (!sender || !sender.tab || !isTopFrameSender(sender)) return false;
+  if (chrome.runtime && chrome.runtime.id && sender.id && sender.id !== chrome.runtime.id) return false;
+  const host = hostFromUrl(sender.tab.url);
+  return ALL_AI_HOSTS.some((h) => host === h || host.endsWith('.' + h));
+}
+
+function isAgentHostSender(agentId, sender) {
+  const allowed = AGENT_HOSTS[agentId];
+  if (!allowed || !sender || !sender.tab || !isTopFrameSender(sender)) return false;
+  const host = hostFromUrl(sender.tab.url);
+  return allowed.some((h) => host === h || host.endsWith('.' + h));
+}
+
+// ---------------------------------------------------------------------------
+// Storage Helpers & Serialized Queues (No Get->Modify->Set Races)
+// ---------------------------------------------------------------------------
+
+function getLocal(keys) {
+  return new Promise((resolve) => chrome.storage.local.get(keys, (res) => resolve(res || {})));
+}
+
+function setLocal(obj) {
+  return new Promise((resolve) => chrome.storage.local.set(obj, () => { void chrome.runtime.lastError; resolve(); }));
+}
+
+function sessionArea() {
+  return chrome.storage && chrome.storage.session;
+}
+
+function sessionGet(keys) {
+  return new Promise((resolve) => {
+    const area = sessionArea();
+    if (!area) return resolve({});
+    area.get(keys, (res) => { void chrome.runtime.lastError; resolve(res || {}); });
+  });
+}
+
+function sessionSet(obj) {
+  return new Promise((resolve) => {
+    const area = sessionArea();
+    if (!area) return resolve();
+    area.set(obj, () => { void chrome.runtime.lastError; resolve(); });
+  });
+}
+
+let writeQueue = Promise.resolve();
+let taskQueue = Promise.resolve();
+
+function serializeTask(fn) {
+  const run = () => Promise.resolve().then(fn);
+  const next = taskQueue.then(run, run);
+  taskQueue = next.then(() => {}, () => {});
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Alarms, Quiet Refresh (STRICTLY background / active: false) & Update Check
+// ---------------------------------------------------------------------------
 
 function ensureAlarm(name, info) {
+  if (!chrome.alarms) return;
   chrome.alarms.get(name, (existing) => {
     void chrome.runtime.lastError;
     if (!existing) chrome.alarms.create(name, info);
@@ -87,8 +171,6 @@ function syncAlarm() {
   });
 }
 
-// 多个产品可能共用同一个抓取页（Cursor 和 Grok Bot 都在 cursor.com/dashboard/spending），
-// 同一 URL 只开一次：一页抓完会把页上所有产品的数据都发回来。
 function uniqueUrls(list, pick) {
   const seen = {};
   const out = [];
@@ -103,8 +185,6 @@ function quietGapMs(mins) {
   return Math.max(0, mins * 60000 - QUIET_SKEW_MS);
 }
 
-// 过点补发（scheduledTime 远早于现在）不要在浏览器刚醒来的那一下开一排后台页。
-// 同一会话里只推迟一次，避免 quietRefreshSoon 自己也过点时无限推迟。
 async function deferQuietCatchup(alarm) {
   const scheduled = alarm && alarm.scheduledTime;
   const age = scheduled ? Date.now() - scheduled : 0;
@@ -119,13 +199,13 @@ async function deferQuietCatchup(alarm) {
     chrome.alarms.create(SOON_ALARM, { delayInMinutes: QUIET_DEFER_MIN });
     return true;
   }
-  // 这一轮已经排过 soon：周期闹钟再响一次就丢掉，等 soon 来开页。
   if (alarm.name === 'quietRefresh') return true;
   return false;
 }
 
+// Q11: Quiet auto-check ALWAYS uses active: false (background only, never steals focus).
 async function runQuietRefresh(alarm) {
-  if (refreshing || quietRunning) return; // 手动刷新或另一轮静默检查进行中就别添乱
+  if (refreshing || quietRunning) return;
   quietRunning = true;
   try {
     await booting;
@@ -135,7 +215,7 @@ async function runQuietRefresh(alarm) {
     if (res.quietRefreshAt && Date.now() - res.quietRefreshAt < quietGapMs(mins)) return;
     if (await deferQuietCatchup(alarm)) return;
     const started = Date.now();
-    await new Promise((resolve) => chrome.storage.local.set({ quietRefreshAt: started }, resolve));
+    await setLocal({ quietRefreshAt: started });
     const en = res.enabledAgents || {};
     const list = AGENTS.filter((a) => en[a.id] !== false);
     await sessionSet({ quietBatch: { started, trigger: 'automatic' } });
@@ -147,10 +227,6 @@ async function runQuietRefresh(alarm) {
   }
 }
 
-// 每天检查一次有没有新版本（checkUpdates，默认开）：向 GitHub 的公开 API 问一句
-// "最新 Release 是哪个版本"，结果存进 updateCheck，面板底部据此显示"有新版本 ↗"。
-// 用户点提示打开落地页（下载 + 安装步骤），不丢到 GitHub Releases。
-// 只请求 GitHub、不带任何账号或用量数据。关掉开关就清掉闹钟和已存的结果。
 function syncUpdateAlarm() {
   if (!chrome.alarms) return;
   chrome.storage.local.get(['checkUpdates'], (res) => {
@@ -159,8 +235,6 @@ function syncUpdateAlarm() {
   });
 }
 
-// force=false 时只在"上次查过了一天以上"才真的发请求：service worker 每次被唤醒都会
-// 跑到这里，不能每次都去撞网络。失败（断网、限流）就记下 failedAt，最少一小时后再试。
 async function checkForUpdate(force) {
   if (typeof fetch !== 'function') return;
   const res = await getLocal(['checkUpdates', 'updateCheck']);
@@ -179,88 +253,80 @@ async function checkForUpdate(force) {
     if (!latest) throw new Error('no version tag in response');
     chrome.storage.local.set({ updateCheck: { checkedAt: now, latest, url: UPDATE_PAGE } });
   } catch (e) {
-    // 保留上次查到的结果（有新版的提示不该因为一次断网就消失），只记一下失败时间
     chrome.storage.local.set({ updateCheck: Object.assign({}, prev, { failedAt: now }) });
   }
 }
 
-if (chrome.alarms) {
+if (chrome.alarms && chrome.alarms.onAlarm && chrome.alarms.onAlarm.addListener) {
   chrome.alarms.onAlarm.addListener((al) => {
     if (!al) return;
-    // 把 Promise 交回去，worker 会等到抓取结束再睡；只靠 setTimeout 留不住它。
     if (al.name === 'quietRefresh' || al.name === SOON_ALARM) return runQuietRefresh(al);
     if (al.name === CLOSE_ALARM) return enforceScrapeDeadlines();
     if (al.name === 'updateCheck') checkForUpdate(true);
   });
 }
 
-chrome.storage.onChanged.addListener((ch, area) => {
-  if (area !== 'local' || !ch) return;
-  if (ch.autoRefresh || ch.autoRefreshInterval) syncAlarm();
-  if (ch.checkUpdates) {
-    syncUpdateAlarm();
-    // 关掉：把结果也清掉，面板上不再显示；打开：马上查一次
-    if (ch.checkUpdates.newValue === false) chrome.storage.local.remove('updateCheck', () => void chrome.runtime.lastError);
-    else checkForUpdate(true);
-  }
-});
+if (chrome.storage && chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'local' || !ch) return;
+    if (ch.autoRefresh || ch.autoRefreshInterval) syncAlarm();
+    if (ch.checkUpdates) {
+      syncUpdateAlarm();
+      if (ch.checkUpdates.newValue === false) chrome.storage.local.remove('updateCheck', () => void chrome.runtime.lastError);
+      else checkForUpdate(true);
+    }
+  });
+}
 
 syncAlarm();
 clearBadge();
 syncUpdateAlarm();
 checkForUpdate(false);
-booting = recoverScrapeTabs().catch(() => {});
+booting = Promise.all([
+  recoverScrapeTabs().catch(() => {}),
+  pruneStalePendingAndTasks().catch(() => {}),
+]);
 
 function setRefresh(partial) {
   chrome.storage.local.get(['refresh'], (res) => {
-    chrome.storage.local.set({ refresh: Object.assign({ running: false }, res.refresh, partial) });
+    chrome.storage.local.set({ refresh: Object.assign({ running: false }, res && res.refresh, partial) });
   });
 }
 
-function getLocal(keys) {
-  return new Promise((resolve) => chrome.storage.local.get(keys, resolve));
-}
+// ---------------------------------------------------------------------------
+// Notifications (Low Quota & Move Reminder — Same Tightest-Window Contract)
+// ---------------------------------------------------------------------------
 
-// content.js 抓到的数据都经这里写入。多个抓取标签页可能同时完成，
-// 各自 get→改→set 会丢更新，所以全部排进一个队列串行执行。
-let writeQueue = Promise.resolve();
-
-// 低额度提醒：剩余% 从阈值上方跌破阈值那一刻才通知（重置后涨回去，下次再跌破会再提醒）。
-// 只在"穿越"时触发，天然去重，不会反复轰炸。
 const LOW_THRESHOLDS = [15, 5];
+const MOVE_WINDOW_MS = 2 * 3600000;
+const MOVE_DROP_PCT = 10;
+const MOVE_COOLDOWN_MS = 2 * 3600000;
 
-function maybeNotify(a, oldPct, pct) {
+function maybeNotify(a, oldPct, pct, mainLimit) {
   if (!chrome.notifications || oldPct == null || pct == null) return;
   const crossed = LOW_THRESHOLDS.filter((T) => oldPct > T && pct <= T);
   if (!crossed.length) return;
   chrome.storage.local.get(['notifyLow', 'uiLang'], (res) => {
-    if (res.notifyLow === false) return;
-    applyStoredLang(res.uiLang);
+    if (res && res.notifyLow === false) return;
+    applyStoredLang(res && res.uiLang);
     const meta = AGENTS.find((x) => x.id === a.id);
-    const reset = a.limits && a.limits[0] && a.limits[0].resets_text;
+    const reset = (mainLimit && mainLimit.resets_text) || (a.limits && a.limits[0] && a.limits[0].resets_text);
+    const pctText = typeof formatQuotaPct === 'function' ? formatQuotaPct(pct).replace(/%$/, '') : String(pct);
     chrome.notifications.create('low-' + a.id + '-' + crossed[crossed.length - 1], {
       type: 'basic',
       iconUrl: 'icons/mark-128.png',
-      title: t('lowTitle', { name: (meta && meta.name) || a.id, n: pct }),
+      title: t('lowTitle', { name: (meta && meta.name) || a.id, n: pctText }),
       message: reset ? t('lowBodyR', { r: reset }) : t('lowBody'),
     }, () => void chrome.runtime.lastError);
   });
 }
 
-// 动一动提醒（moveReminder，默认开）：某个产品在最近 2 小时内烧掉超过 10% 主额度，
-// 就弹通知让人起来活动。每个产品 2 小时内最多提醒一次（moveNudgedAt 记上次时间）。
-// 只看"上次重置之后"的那段：额度涨回去说明重置过，之前的消耗不算。
-const MOVE_WINDOW_MS = 2 * 3600000;
-const MOVE_DROP_PCT = 10;
-const MOVE_COOLDOWN_MS = 2 * 3600000;
-
-// 返回这段窗口里烧掉的百分点数；数据不够就返回 0
 function recentBurn(hist, id, now) {
   const seg = hist.filter((h) => h.id === id && h.t >= now - MOVE_WINDOW_MS && h.t <= now)
     .sort((x, y) => x.t - y.t);
   if (seg.length < 2) return 0;
   let start = 0;
-  for (let i = 1; i < seg.length; i++) { if (seg[i].pct > seg[i - 1].pct + 2) start = i; } // 涨上去=重置过
+  for (let i = 1; i < seg.length; i++) { if (seg[i].pct > seg[i - 1].pct + 2) start = i; }
   const a = seg[start], b = seg[seg.length - 1];
   return a === b ? 0 : a.pct - b.pct;
 }
@@ -271,10 +337,10 @@ function maybeMoveNudge(a, hist) {
   const burn = recentBurn(hist, a.id, now);
   if (burn <= MOVE_DROP_PCT) return;
   chrome.storage.local.get(['moveReminder', 'moveNudgedAt', 'uiLang'], (res) => {
-    if (res.moveReminder === false) return; // 默认开：只有在 ⚙ 里明确关掉才不提醒
-    const last = (res.moveNudgedAt || {})[a.id] || 0;
+    if (res && res.moveReminder === false) return;
+    const last = (res && res.moveNudgedAt && res.moveNudgedAt[a.id]) || 0;
     if (now - last < MOVE_COOLDOWN_MS) return;
-    applyStoredLang(res.uiLang);
+    applyStoredLang(res && res.uiLang);
     const meta = AGENTS.find((x) => x.id === a.id);
     chrome.notifications.create('move-' + a.id + '-' + now, {
       type: 'basic',
@@ -282,9 +348,7 @@ function maybeMoveNudge(a, hist) {
       title: t('moveTitle', { name: (meta && meta.name) || a.id, n: Math.round(burn) }),
       message: t('moveBody'),
     }, () => void chrome.runtime.lastError);
-    const stamp = Object.assign({}, res.moveNudgedAt, { [a.id]: now });
-    // The floating badge on the AI page shows the same nudge with one concrete
-    // activity, so it lands where the user is actually looking.
+    const stamp = Object.assign({}, res && res.moveNudgedAt, { [a.id]: now });
     const moveNudge = makeMoveNudge(a.id, (meta && meta.name) || a.id, burn, now);
     chrome.storage.local.set({ moveNudgedAt: stamp, moveNudge });
   });
@@ -303,31 +367,92 @@ function makeMoveNudge(id, name, burn, now) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Quota Persistence & IndexedDB Analytics Recording (#97 Contract)
+// ---------------------------------------------------------------------------
+
+const analyticsStore = analyticsCreateStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
+const ANALYTICS_WRITE_TIMEOUT_MS = 4000;
+
+function noteAnalyticsHealth(prev, code) {
+  const was = prev && prev.status === 'error' ? prev.code : null;
+  if (was === code) return Promise.resolve();
+  const next = code
+    ? { status: 'error', code, at: Date.now() }
+    : { status: 'ok', at: Date.now() };
+  return new Promise((resolve) => chrome.storage.local.set({ analyticsHealth: next }, resolve));
+}
+
+async function recordAnalytics(a, ctl, health, intervalMin) {
+  if (!analyticsStore.available || (ctl && ctl.paused)) return;
+  try {
+    const got = analyticsObservations(a, { now: Date.now(), intervalMin });
+    if (!got.obs.length) return;
+    await analyticsWithTimeout(analyticsStore.write(got.obs, ctl), ANALYTICS_WRITE_TIMEOUT_MS);
+    await noteAnalyticsHealth(health, null);
+  } catch (e) {
+    await noteAnalyticsHealth(health, taErrorCode(e)).catch(() => {});
+  }
+}
+
+async function recordAnalyticsFailure(agentId, t, type, reason, ctl, health) {
+  if (!analyticsStore.available || (ctl && ctl.paused)) return;
+  try {
+    await analyticsWithTimeout(analyticsStore.event(agentId, t, type, reason), ANALYTICS_WRITE_TIMEOUT_MS);
+  } catch (e) {
+    await noteAnalyticsHealth(health, taErrorCode(e)).catch(() => {});
+  }
+}
+
 function saveAgent(a) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts'], (res) => {
+    chrome.storage.local.get([
+      'agents', 'history', 'captureLogs', 'latestAttempts',
+      'analyticsCtl', 'analyticsHealth', 'autoRefresh', 'autoRefreshInterval',
+    ], (res) => {
       const map = res.agents || {};
-      const prev = map[a.id];
-      const oldPct = prev && prev.limits && prev.limits[0] ? prev.limits[0].percent_left : null;
-      // Cursor 分两页，合并保留各自字段
-      map[a.id] = (a.id === 'cursor' && map.cursor) ? Object.assign({}, map.cursor, a) : a;
+      const timestamp = Number(a.scraped_at) || Date.now();
+      const seg = analyticsCurrentSeg(res.analyticsCtl, a.id);
+      const started = timestamp - Math.max(0, Number(a.capture_duration_ms) || 0);
+      const boundary = (res.analyticsCtl && res.analyticsCtl.segTimes && res.analyticsCtl.segTimes[a.id]) || 0;
+      if (started < boundary) return resolve();
+      const prev = map[a.id] && (map[a.id].seg || 0) === seg ? map[a.id] : null;
+      const hasMeter = Array.isArray(a.limits);
+      const previousAt = prev ? (prev.quota_at != null ? prev.quota_at : prev.scraped_at) : null;
+      if (previousAt != null && timestamp < (hasMeter ? previousAt : prev.scraped_at)) return resolve();
 
-      // 记历史：只存主额度的left%，用来算消耗速度 / 预计用完时间
-      let hist = res.history || [];
-      const merged = map[a.id];
-      const pct = merged.limits && merged.limits[0] ? merged.limits[0].percent_left : null;
-      if (pct != null) {
-        let last = null;
-        for (let i = hist.length - 1; i >= 0; i--) { if (hist[i].id === a.id) { last = hist[i]; break; } }
-        // 同一 agent：距上次超过 5 分钟、或数值变了才记一笔，避免灌水
-        if (!last || a.scraped_at - last.t > 5 * 60000 || Math.abs(last.pct - pct) >= 1) {
-          hist.push({ id: a.id, t: a.scraped_at, pct });
-          if (hist.length > 1200) hist = hist.slice(hist.length - 1200);
+      const merged = Object.assign({}, a.id === 'cursor' ? prev : null, a, { seg });
+      merged.quota_at = hasMeter ? timestamp : (previousAt != null ? previousAt : null);
+      if (hasMeter) {
+        merged.incomplete = !!a.incomplete;
+        merged.quota_interval = resolveAutoRefreshMinutes(res);
+      }
+      map[a.id] = merged;
+
+      const view = quotaView(a, timestamp);
+      const main = view.live ? view.selected : null;
+      const pct = main ? main.percent_left : null;
+      const hist = Array.isArray(res.history) ? res.history.slice() : [];
+      for (const limit of view.limits) {
+        const key = analyticsLimitKey(a.id, limit.label);
+        const def = analyticsWindowDef(a.id, key);
+        if (!def || quotaScope(a.id, limit) !== 'eligible' || !analyticsValidPct(limit.percent_left)) continue;
+        const last = quotaHistory(hist, merged, limit).at(-1);
+        if (!last || timestamp - last.t > 300000 || Math.abs(last.pct - limit.percent_left) >= 1 ||
+            (last.resetAt != null && last.resetAt <= timestamp)) {
+          hist.push({ id: a.id, t: timestamp, pct: limit.percent_left, key, rev: def.rev, seg, resetAt: quotaReset(limit, timestamp) });
         }
       }
-      maybeNotify(merged, oldPct, pct);
-      maybeMoveNudge(merged, hist);
-      const timestamp = Number(a.scraped_at) || Date.now();
+      if (hist.length > 1200) hist.splice(0, hist.length - 1200);
+      if (main) {
+        const same = prev && Array.isArray(prev.limits) ? prev.limits.find((l) => l && quotaScope(a.id, l) === 'eligible' &&
+          analyticsLimitKey(a.id, l.label) === analyticsLimitKey(a.id, main.label)) : null;
+        const priorReset = same && quotaReset(same, previousAt);
+        if (same && analyticsValidPct(same.percent_left) && (priorReset == null || priorReset > timestamp)) {
+          maybeNotify(merged, same.percent_left, pct, main);
+        }
+        maybeMoveNudge(merged, quotaCycle(quotaHistory(hist, merged, main), timestamp));
+      }
       const log = {
         timestamp,
         attempted_at: timestamp,
@@ -338,36 +463,39 @@ function saveAgent(a) {
         duration_ms: Math.max(0, Number(a.capture_duration_ms) || 0),
         reason: '',
         percent_left: pct,
-        limits: (merged.limits || []).map((limit) => ({
+        limits: view.limits.map((limit) => ({
           label: limit.label == null ? '' : String(limit.label),
           percent_left: limit.percent_left == null ? null : Number(limit.percent_left),
           resets_text: limit.resets_text == null ? null : String(limit.resets_text),
         })),
-        tokens_total: merged.tokens && merged.tokens.total != null ? merged.tokens.total : null,
+        tokens_total: a.tokens && a.tokens.total != null ? a.tokens.total : null,
         credits: merged.credits == null ? null : String(merged.credits),
         plan: merged.plan == null ? null : String(merged.plan),
         source_url: sanitizeSourceUrl(a.capture_source_url),
         extension_version: chrome.runtime.getManifest().version,
       };
       const logs = pruneCaptureLogs([...(res.captureLogs || []), log], timestamp);
-      const latestAttempts = Object.assign({}, res.latestAttempts, {
-        [a.id]: {
+      const latestAttempts = Object.assign({}, res.latestAttempts);
+      const prevAttempt = quotaAttempt(res, a.id);
+      if (hasMeter && !(prevAttempt && prevAttempt.attempted_at > timestamp)) {
+        latestAttempts[a.id] = {
           status: 'success',
           attempted_at: timestamp,
           duration_ms: log.duration_ms,
           reason: '',
           trigger: log.trigger,
-        },
+          seg,
+        };
+      }
+      chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, () => {
+        recordAnalytics(a, res.analyticsCtl, res.analyticsHealth, resolveAutoRefreshMinutes(res)).then(resolve, resolve);
       });
-      chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, resolve);
     });
   });
   writeQueue = writeQueue.then(run, run);
   return writeQueue;
 }
 
-// A page adds diagnostics to the success it just saved (Grok: why the usage API
-// was or was not learned). Only the newest success for that agent, and only if fresh.
 function saveCaptureDetail(agentId, detail) {
   const run = () => new Promise((resolve) => {
     chrome.storage.local.get(['captureLogs'], (res) => {
@@ -389,8 +517,11 @@ function saveCaptureDetail(agentId, detail) {
 
 function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, detail) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['captureLogs', 'latestAttempts'], (res) => {
+    chrome.storage.local.get(['captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth'], (res) => {
       const timestamp = Date.now();
+      const seg = analyticsCurrentSeg(res.analyticsCtl, agent.id);
+      const boundary = (res.analyticsCtl && res.analyticsCtl.segTimes && res.analyticsCtl.segTimes[agent.id]) || 0;
+      if (started < boundary) return resolve();
       const log = {
         timestamp,
         attempted_at: timestamp,
@@ -417,9 +548,13 @@ function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, d
           duration_ms: log.duration_ms,
           reason: log.reason,
           trigger,
+          seg,
         },
       });
-      chrome.storage.local.set({ captureLogs: logs, latestAttempts }, resolve);
+      chrome.storage.local.set({ captureLogs: logs, latestAttempts }, () => {
+        recordAnalyticsFailure(agent.id, timestamp, log.status === 'missing' ? 'missing' : 'fail', log.reason, res.analyticsCtl, res.analyticsHealth)
+          .then(resolve, resolve);
+      });
     });
   });
   writeQueue = writeQueue.then(run, run);
@@ -434,107 +569,20 @@ function clearCaptureLogs() {
   return writeQueue;
 }
 
-// 最近一次抓取失败截图：只留一张（覆盖写），有大小上限。
-// chrome.tabs.captureVisibleTab 只能拍当前窗口的可见标签——后台静默检查开的
-// inactive 页经常没画出来，拍了也是空白，所以只在标签页 active/可见时拍。
-// 空白页（blank_page）和缺区块（section_missing）也不拍。
-const FAILURE_SHOT_KEY = 'lastFailureShot';
-const FAILURE_SHOT_MAX_CHARS = 380000; // ~280KB JPEG data URL
-const FAILURE_SHOT_MIN_CHARS = 6000;   // 明显过小的“空图”丢掉
-const FAILURE_SHOT_SKIP = { blank_page: 1, section_missing: 1 };
-let failureShotInflight = null;
-const failureShotTabs = Object.create(null);
-
-function estimateDataUrlBytes(dataUrl) {
-  if (!dataUrl || typeof dataUrl !== 'string') return 0;
-  const comma = dataUrl.indexOf(',');
-  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
-  return Math.floor(b64.length * 0.75);
-}
-
-function captureVisibleTabJpeg(windowId, quality) {
-  return new Promise((resolve) => {
-    if (!chrome.tabs || !chrome.tabs.captureVisibleTab) return resolve(null);
-    const opts = { format: 'jpeg', quality: quality };
-    const done = (dataUrl) => {
-      if (chrome.runtime.lastError || !dataUrl) return resolve(null);
-      resolve(dataUrl);
-    };
-    try {
-      if (windowId == null) chrome.tabs.captureVisibleTab(opts, done);
-      else chrome.tabs.captureVisibleTab(windowId, opts, done);
-    } catch (e) {
-      resolve(null);
-    }
-  });
-}
-
-function storeFailureShot(shot) {
-  const run = () => new Promise((resolve) => {
-    chrome.storage.local.set({ [FAILURE_SHOT_KEY]: shot }, resolve);
-  });
-  writeQueue = writeQueue.then(run, run);
-  return writeQueue;
-}
-
-function clearFailureShot() {
-  const run = () => new Promise((resolve) => {
-    chrome.storage.local.remove(FAILURE_SHOT_KEY, resolve);
-  });
-  writeQueue = writeQueue.then(run, run);
-  return writeQueue;
-}
-
-async function maybeCaptureFailureShot(tab, info) {
-  if (!tab || tab.id == null) return null;
-  const reason = info && info.reason;
-  if (reason && FAILURE_SHOT_SKIP[reason]) return null;
-  // 只拍可见标签。静默刷新开 inactive 页时 captureVisibleTab 拍的是别的页 / 空白。
-  if (!tab.active) return null;
-  if (failureShotTabs[tab.id]) return failureShotTabs[tab.id];
-
-  const job = (async () => {
-    let dataUrl = await captureVisibleTabJpeg(tab.windowId, 55);
-    if (!dataUrl) return null;
-    if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) {
-      dataUrl = await captureVisibleTabJpeg(tab.windowId, 35);
-    }
-    if (!dataUrl) return null;
-    if (dataUrl.length < FAILURE_SHOT_MIN_CHARS) return null;
-    if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) return null;
-    const shot = {
-      dataUrl,
-      agent_id: info.agentId,
-      reason: reason || 'read_failed',
-      trigger: info.trigger || 'page',
-      captured_at: Date.now(),
-      bytes: estimateDataUrlBytes(dataUrl),
-    };
-    await storeFailureShot(shot);
-    return shot;
-  })().finally(() => { delete failureShotTabs[tab.id]; });
-
-  failureShotTabs[tab.id] = job;
-  failureShotInflight = job.finally(() => {
-    if (failureShotInflight === job) failureShotInflight = null;
-  });
-  return job;
-}
-
-// 刷新结束后对账。页面自己已经报过失败（带原因和样本）的就不再重复记；
-// 一声不吭就被杀掉的标签页（页面压根没加载到 content.js 运行）记成 tab_timeout。
 async function recordRefreshFailures(list, started, trigger) {
-  const res = await getLocal(['agents', 'latestAttempts']);
+  const res = await getLocal(['agents', 'latestAttempts', 'analyticsCtl']);
   const map = res.agents || {};
-  const attempts = res.latestAttempts || {};
-  const fresh = (id) => !!(map[id] && map[id].scraped_at >= started);
-  const reported = (id) => !!(attempts[id] && attempts[id].status !== 'success' && attempts[id].attempted_at >= started);
+  const fresh = (id) => {
+    const seg = analyticsCurrentSeg(res.analyticsCtl, id);
+    return !!(map[id] && (map[id].seg || 0) === seg && (map[id].quota_at ?? map[id].scraped_at) >= started);
+  };
+  const reported = (id) => {
+    const att = quotaAttempt(res, id);
+    return !!(att && att.status !== 'success' && att.attempted_at >= started);
+  };
   const statuses = {};
   for (const agent of list) {
-    if (fresh(agent.id)) {
-      statuses[agent.id] = 'ok';
-      continue;
-    }
+    if (fresh(agent.id)) { statuses[agent.id] = 'ok'; continue; }
     const missing = agent.id === 'grok-bot' && fresh('cursor');
     statuses[agent.id] = missing ? 'missing' : 'fail';
     if (reported(agent.id)) continue;
@@ -550,20 +598,32 @@ async function recordRefreshFailures(list, started, trigger) {
   return statuses;
 }
 
-// The floating badge (float.js) and the keyboard shortcut open the side panel
-// and ask it to unfold Cross-check or Dispatch. sidePanel.open() must run
-// synchronously inside the user's click, so nothing is awaited before it. The
-// intent is kept here for the panel to collect when it loads (takePanelIntent)
-// and also pushed in case the panel was already open.
+// ---------------------------------------------------------------------------
+// Panel Intent & Shortcuts
+// ---------------------------------------------------------------------------
+
 let panelIntent = null;
 const PANEL_INTENT_TTL_MS = 15000;
 
-function openPanelWithIntent(windowId, intent, done) {
-  panelIntent = intent ? { intent, at: Date.now(), id: Date.now() + ':' + Math.random().toString(36).slice(2, 7) } : null;
+function openPanelWithIntent(windowId, intent, extra, done) {
+  panelIntent = intent ? {
+    intent,
+    extra: extra || null,
+    at: Date.now(),
+    id: Date.now() + ':' + Math.random().toString(36).slice(2, 7),
+  } : null;
   const pushed = panelIntent;
   const finish = (ok) => {
     if (ok && pushed) {
-      try { chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, id: pushed.id, windowId }, () => void chrome.runtime.lastError); } catch (e) {}
+      try {
+        chrome.runtime.sendMessage({
+          type: 'panelIntent',
+          intent: pushed.intent,
+          extra: pushed.extra,
+          id: pushed.id,
+          windowId,
+        }, () => void chrome.runtime.lastError);
+      } catch (e) {}
     }
     logFeature('panel_open', { intent: intent || 'panel', ok: !!ok });
     if (done) done(!!ok);
@@ -583,9 +643,6 @@ function takePanelIntent(now) {
   return it;
 }
 
-// The page badge shows the Cross-check shortcut. Chrome may leave it
-// unassigned (taken by another extension) or the user may change it in
-// chrome://extensions/shortcuts, so publish the real one on each worker start.
 function publishShortcut() {
   if (!chrome.commands || !chrome.commands.getAll) return;
   chrome.commands.getAll((list) => {
@@ -598,120 +655,486 @@ publishShortcut();
 if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.addListener) {
   chrome.commands.onCommand.addListener((command, tab) => {
     if (command !== 'crosscheck') return;
-    openPanelWithIntent(tab && tab.windowId, 'crosscheck');
+    openPanelWithIntent(tab && tab.windowId, 'ask', { taskId: 'second' });
   });
 }
 
+// ---------------------------------------------------------------------------
+// Atomic Serialized Task Store & Transient Pending Prefills
+// Zero conversation text stored in persistent chrome.storage.local!
+// ---------------------------------------------------------------------------
+
+async function getPendingStore() {
+  if (sessionArea()) {
+    const res = await sessionGet(['dispatchPending']);
+    return (res && res.dispatchPending) || {};
+  }
+  const res = await getLocal(['dispatchPending']);
+  return (res && res.dispatchPending) || {};
+}
+
+async function setPendingStore(map) {
+  if (sessionArea()) {
+    await sessionSet({ dispatchPending: map });
+    return;
+  }
+  await setLocal({ dispatchPending: map });
+}
+
+function putPendingAtomic(tabId, job) {
+  return serializeTask(async () => {
+    const cur = await getPendingStore();
+    const next = putDispatchPending(cur, tabId, job);
+    await setPendingStore(next);
+    return next;
+  });
+}
+
+function claimDispatchFill(tabId, expectedHost) {
+  return serializeTask(async () => {
+    const cur = await getPendingStore();
+    const key = String(tabId);
+    const existing = cur && (cur[key] || cur[tabId]);
+    if (!existing || !existing.prompt) return null;
+    if (expectedHost && existing.host && existing.host.toLowerCase() !== expectedHost.toLowerCase()) {
+      return null;
+    }
+    const taken = takeDispatchPending(cur, tabId);
+    await setPendingStore(taken.map);
+    return taken.job;
+  });
+}
+
+async function pruneStalePendingAndTasks() {
+  return serializeTask(async () => {
+    const tabs = await queryTabs();
+    const liveIds = new Set(tabs.map((t) => String(t.id)));
+    const curPending = await getPendingStore();
+    const prunedPending = pruneDispatchPending(curPending, [...liveIds]);
+    await setPendingStore(prunedPending);
+
+    const stored = await getLocal(['tpTasks']);
+    const now = Date.now();
+    const list = Array.isArray(stored.tpTasks) ? stored.tpTasks : [];
+    const next = list
+      .filter((t) => t && now - (t.updatedAt || t.createdAt || 0) < TASK_TTL_MS)
+      .map((t) => {
+        if (t.targetTabId != null && !liveIds.has(String(t.targetTabId)) && !['returned', 'cancelled', 'closed'].includes(t.state)) {
+          return Object.assign({}, t, { state: 'closed', updatedAt: now });
+        }
+        return t;
+      });
+    await setLocal({ tpTasks: next });
+  });
+}
+
+function upsertTasksAtomic(mutator) {
+  return serializeTask(async () => {
+    const stored = await getLocal(['tpTasks']);
+    const now = Date.now();
+    const cur = (Array.isArray(stored.tpTasks) ? stored.tpTasks : [])
+      .filter((t) => t && now - (t.updatedAt || t.createdAt || 0) < TASK_TTL_MS);
+    const result = mutator(cur, now);
+    const next = Array.isArray(result && result.tasks) ? result.tasks : cur;
+    await setLocal({ tpTasks: next.slice(-40) });
+    return result;
+  });
+}
+
+function countActiveTasks(tasks) {
+  return (tasks || []).filter((t) => t && !['returned', 'cancelled', 'closed', 'fill_failed'].includes(t.state)).length;
+}
+
+async function createUnifiedTasks(spec) {
+  const targets = Array.isArray(spec.targets) ? spec.targets.filter(Boolean) : [];
+  if (!targets.length || !spec.payload) return { ok: false, reason: 'invalid_spec', tasks: [] };
+
+  const batchId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const jobs = [];
+  for (const targetId of targets) {
+    const agent = dispatchById(targetId);
+    if (!agent || !canDispatch(agent)) continue;
+    const allowAuto = spec.prefillOnly === false && spec.autoSend === true && canAutoSend(agent) && !spec.attachName;
+    const job = makeDispatchJob(agent, spec.payload, spec.repo || '', false, allowAuto);
+    job.prefillOnly = !allowAuto;
+    job.send = allowAuto;
+    job.targetId = targetId;
+    if (spec.attachName && spec.attachText) {
+      job.attachName = spec.attachName;
+      job.attachText = spec.attachText;
+      if (job.fill === 'query') {
+        try { const u = new URL(job.url); u.searchParams.delete('prompt'); job.url = u.toString(); } catch (e) {}
+        job.fill = 'script';
+        job.send = false;
+        job.prefillOnly = true;
+      }
+    }
+    if (job.fill === 'query' && spec.payload.length > 1500) {
+      try { const u = new URL(job.url); u.searchParams.delete('prompt'); job.url = u.toString(); } catch (e) {}
+      job.fill = 'script';
+      job.send = false;
+      job.prefillOnly = true;
+    }
+    const taskId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    job.taskId = taskId;
+    jobs.push(job);
+  }
+  if (!jobs.length) return { ok: false, reason: 'no_valid_targets', tasks: [] };
+
+  const preCheck = await upsertTasksAtomic((tasks) => {
+    const active = countActiveTasks(tasks);
+    if (active + jobs.length > TP_MAX_CONCURRENT_TASKS) {
+      return { ok: false, reason: 'too_many_active_tasks', tasks };
+    }
+    return { ok: true, tasks };
+  });
+  if (!preCheck.ok) return { ok: false, reason: preCheck.reason, tasks: [] };
+
+  const opened = await openDispatchJobs(jobs, {
+    tile: !!spec.tile,
+    screen: spec.screen,
+    active: spec.active !== false && !spec.tile,
+    windowId: spec.windowId,
+  });
+
+  const created = [];
+  await upsertTasksAtomic((tasks, now) => {
+    const next = tasks.slice();
+    for (const o of opened) {
+      const rec = {
+        taskId: o.taskId,
+        batchId,
+        type: spec.taskId || 'ask',
+        sourceTabId: spec.sourceTabId != null ? Number(spec.sourceTabId) : null,
+        sourceWindowId: spec.sourceWindowId != null ? Number(spec.sourceWindowId) : null,
+        sourceSite: spec.sourceSite || null,
+        sourceConversationId: spec.sourceConversationId || null,
+        sourceBranchSig: spec.sourceBranchSig || null,
+        anchorIndex: spec.anchorIndex != null ? Number(spec.anchorIndex) : null,
+        contentHash: spec.contentHash || null,
+        targetSite: o.targetId || o.agentId,
+        targetName: o.name,
+        targetTabId: o.tabId != null ? Number(o.tabId) : null,
+        targetUrl: o.url,
+        state: o.tabId != null ? (o.fill === 'query' ? 'prefilled' : 'prepared') : 'fill_failed',
+        prefillOnly: o.prefillOnly !== false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      next.push(rec);
+      created.push(rec);
+    }
+    return { tasks: next };
+  });
+
+  logFeature('task_prepared', {
+    eid: `prep-${batchId}`,
+    task: spec.taskId || 'ask',
+    stage: 'prepared',
+    source: spec.sourceSite || '',
+    targets: created.map((c) => c.targetSite),
+    count: created.length,
+    chars: spec.payload.length,
+  });
+
+  return { ok: true, batchId, tasks: created };
+}
+
+async function handleBringBack(taskId, replyText, sender) {
+  if (!taskId || !replyText || !sender || !sender.tab || !isTopFrameSender(sender)) {
+    return { ok: false, reason: 'invalid_sender' };
+  }
+  const stored = await getLocal(['tpTasks', 'uiLang']);
+  const lang = (stored && stored.uiLang) || 'en';
+  const list = Array.isArray(stored.tpTasks) ? stored.tpTasks : [];
+  const task = list.find((t) => t && t.taskId === taskId);
+  if (!task) return { ok: false, reason: 'task_not_found' };
+  if (task.targetTabId != null && Number(task.targetTabId) !== Number(sender.tab.id)) {
+    return { ok: false, reason: 'tab_mismatch' };
+  }
+  if (task.state === 'returned') return { ok: false, reason: 'already_returned' };
+  if (task.state === 'cancelled') return { ok: false, reason: 'task_cancelled' };
+
+  const targetMeta = dispatchById(task.targetSite);
+  const formatted = buildBringBackPayload(task.type, (targetMeta && targetMeta.name) || task.targetName || task.targetSite, replyText, lang);
+
+  if (task.sourceTabId == null) {
+    return { ok: false, reason: 'source_closed', fallbackText: formatted };
+  }
+
+  const srcTab = await new Promise((resolve) => {
+    if (!chrome.tabs || !chrome.tabs.get) return resolve(null);
+    chrome.tabs.get(Number(task.sourceTabId), (t) => resolve(chrome.runtime.lastError ? null : t));
+  });
+  if (!srcTab || srcTab.id == null) {
+    return { ok: false, reason: 'source_closed', fallbackText: formatted };
+  }
+
+  // Verify source tab still hosts the expected provider origin/conversation
+  const expectedHost = task.sourceSite ? hostFromUrl((buildDispatch(dispatchById(task.sourceSite), '', '') || {}).url) : '';
+  if (expectedHost && hostFromUrl(srcTab.url) !== expectedHost) {
+    return { ok: false, reason: 'source_navigated', fallbackText: formatted };
+  }
+  if (task.sourceConversationId && srcTab.url && !srcTab.url.includes(task.sourceConversationId)) {
+    return { ok: false, reason: 'source_conversation_changed', fallbackText: formatted };
+  }
+
+  const writeRes = await new Promise((resolve) => {
+    if (!chrome.tabs || !chrome.tabs.sendMessage) return resolve({ ok: false, reason: 'no_tabs_api' });
+    chrome.tabs.sendMessage(Number(srcTab.id), {
+      type: 'tpRestoreBringBack',
+      text: formatted,
+      expectedConversationId: task.sourceConversationId || null,
+      expectedBranchSig: task.sourceBranchSig || null,
+    }, { frameId: 0 }, (res) => {
+      if (chrome.runtime.lastError || !res) return resolve({ ok: false, reason: 'source_unreachable' });
+      resolve(res);
+    });
+  });
+
+  if (!writeRes.ok) {
+    return { ok: false, reason: writeRes.reason || 'write_refused', fallbackText: formatted };
+  }
+
+  await upsertTasksAtomic((tasks, now) => ({
+    tasks: tasks.map((t) => (t.taskId === taskId ? Object.assign({}, t, { state: 'returned', updatedAt: now }) : t)),
+  }));
+
+  logFeature('bring_back', {
+    eid: `back-${taskId}`,
+    task: task.type,
+    stage: 'returned',
+    source: task.sourceSite || '',
+    agent: task.targetSite || '',
+    chars: formatted.length,
+    ok: true,
+  });
+
+  await focusDispatchTab(srcTab.id, null);
+  return { ok: true, reason: null };
+}
+
+// ---------------------------------------------------------------------------
+// Message Router (Strict Authorization per Message Type)
+// ---------------------------------------------------------------------------
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg && msg.type === 'floatOpenPanel') {
-    const intent = msg.intent === 'crosscheck' || msg.intent === 'dispatch' ? msg.intent : null;
-    openPanelWithIntent(sender && sender.tab && sender.tab.windowId, intent, (ok) => {
+  if (!msg || typeof msg.type !== 'string') return false;
+
+  // --- Content-script -> Worker (validated AI tab top-frame) ---
+  if (msg.type === 'floatOpenPanel') {
+    if (!isAllowedAiTabSender(sender)) { sendResponse({ ok: false }); return false; }
+    const allowed = ['quota', 'ask', 'books', 'insights', 'audit', 'crosscheck', 'dispatch'];
+    const intent = allowed.includes(msg.intent) ? msg.intent : 'quota';
+    openPanelWithIntent(sender.tab.windowId, intent, msg.extra || null, (ok) => {
       try { sendResponse({ ok }); } catch (e) {}
     });
     return true;
   }
-  if (msg && msg.type === 'takePanelIntent') {
-    sendResponse(takePanelIntent());
-    return false;
-  }
-  if (msg && msg.type === 'featureLog' && typeof msg.event === 'string') {
-    const host = (() => {
-      try { return sender && sender.tab && sender.tab.url ? new URL(sender.tab.url).host : ''; } catch (e) { return ''; }
-    })();
-    logFeature(msg.event, Object.assign({}, msg, { type: undefined, event: undefined, host: msg.host || host }));
-    return false;
-  }
-  if (msg && msg.type === 'clearFeatureLogs') {
-    clearFeatureLogs().then(() => sendResponse({ ok: true }));
+
+  if (msg.type === 'agentData' && msg.agent && typeof msg.agent.id === 'string') {
+    if (!isAgentHostSender(msg.agent.id, sender)) {
+      sendResponse({ ok: false, reason: 'wrong_host' });
+      return false;
+    }
+    saveAgent(msg.agent).then(() => sendResponse({ ok: true }));
     return true;
   }
-  if (msg && msg.type === 'agentData' && msg.agent && typeof msg.agent.id === 'string') {
-    saveAgent(msg.agent).then(() => sendResponse({ ok: true }));
-    return true; // 等写完再 sendResponse
-  }
-  if (msg && msg.type === 'pageCaptureFailed' && typeof msg.agent_id === 'string') {
+
+  if (msg.type === 'pageCaptureFailed' && typeof msg.agent_id === 'string') {
+    if (!isAgentHostSender(msg.agent_id, sender)) {
+      sendResponse({ ok: false, reason: 'wrong_host' });
+      return false;
+    }
     const agent = AGENTS.find((a) => a.id === msg.agent_id);
     if (agent) {
       const trigger = (msg.trigger === 'manual' || msg.trigger === 'automatic') ? msg.trigger : 'page';
       const reason = msg.reason || 'read_failed';
       const tab = sender && sender.tab;
-      Promise.all([
-        saveFailedAttempt(
-          agent,
-          msg.status === 'missing' ? 'missing' : 'failed',
-          reason,
-          trigger,
-          Number(msg.started) || Date.now(),
-          msg.source_url || (tab && tab.url),
-          msg.detail,
-        ),
-        maybeCaptureFailureShot(tab, {
-          agentId: agent.id,
-          reason,
-          trigger,
-        }),
-      ]).then(() => sendResponse({ ok: true }));
+      saveFailedAttempt(
+        agent,
+        msg.status === 'missing' ? 'missing' : 'failed',
+        reason,
+        trigger,
+        Number(msg.started) || Date.now(),
+        msg.source_url || (tab && tab.url),
+        msg.detail,
+      ).then(() => sendResponse({ ok: true }));
       return true;
     }
+    return false;
   }
-  if (msg && msg.type === 'captureDetail' && typeof msg.agent_id === 'string' && msg.detail) {
+
+  if (msg.type === 'captureDetail' && typeof msg.agent_id === 'string' && msg.detail) {
+    if (!isAgentHostSender(msg.agent_id, sender)) { sendResponse({ ok: false }); return false; }
     saveCaptureDetail(msg.agent_id, msg.detail).then(() => sendResponse({ ok: true }));
     return true;
   }
-  if (msg && msg.type === 'scrapeInfo') {
+
+  if (msg.type === 'scrapeInfo') {
     const tid = sender && sender.tab && sender.tab.id;
-    sendResponse(tid != null && scrapeTabs[tid] ? scrapeTabs[tid] : null);
+    sendResponse(tid != null && isTopFrameSender(sender) && scrapeTabs[tid] ? scrapeTabs[tid] : null);
     return false;
   }
-  if (msg && msg.type === 'clearCaptureLogs') {
-    clearCaptureLogs().then(() => sendResponse({ ok: true }));
-    return true;
-  }
-  if (msg && msg.type === 'clearFailureShot') {
-    clearFailureShot().then(() => sendResponse({ ok: true }));
-    return true;
-  }
-  if (msg && msg.type === 'closeMe' && sender.tab && sender.tab.id != null) {
-    // 等失败截图拍完再关页，否则 captureVisibleTab 会落到别的标签 / 空窗。
+
+  if (msg.type === 'closeMe' && sender && sender.tab && sender.tab.id != null) {
     const tid = sender.tab.id;
-    const wait = failureShotInflight || Promise.resolve();
-    wait.finally(() => {
-      chrome.tabs.remove(tid, () => {
-        void chrome.runtime.lastError;
-        try { sendResponse({ ok: true }); } catch (e) {}
-      });
+    if (!scrapeBook[tid] && !scrapeTabs[tid]) {
+      sendResponse({ ok: false, reason: 'not_owned_scrape_tab' });
+      return false;
+    }
+    chrome.tabs.remove(tid, () => {
+      void chrome.runtime.lastError;
+      try { sendResponse({ ok: true }); } catch (e) {}
     });
     return true;
   }
-  if (msg && msg.type === 'refreshAll') runRefresh();
-  if (msg && msg.type === 'dispatchOpen' && Array.isArray(msg.jobs)) {
+
+  if (msg.type === 'dispatchClaimFill') {
+    if (!sender || !sender.tab || sender.tab.id == null || !isTopFrameSender(sender)) {
+      sendResponse(null);
+      return false;
+    }
+    const host = hostFromUrl(sender.tab.url);
+    claimDispatchFill(sender.tab.id, host).then((job) => sendResponse(job || null));
+    return true;
+  }
+
+  if (msg.type === 'tpTaskStatus' && typeof msg.taskId === 'string') {
+    if (!isAllowedAiTabSender(sender)) return false;
+    const valid = ['prefilled', 'draft_kept', 'fill_failed', 'prompt_lost', 'sent', 'reply_ready'];
+    if (!valid.includes(msg.outcome)) return false;
+    upsertTasksAtomic((tasks, now) => ({
+      tasks: tasks.map((t) => {
+        if (t.taskId !== msg.taskId) return t;
+        if (t.targetTabId != null && Number(t.targetTabId) !== Number(sender.tab.id)) return t;
+        if (t.state === 'returned' || t.state === 'cancelled') return t;
+        return Object.assign({}, t, { state: msg.outcome, updatedAt: now });
+      }),
+    })).then(() => {
+      logFeature('task_stage', {
+        eid: `st-${msg.taskId}-${msg.outcome}`,
+        stage: msg.outcome,
+        outcome: msg.outcome,
+        host: hostFromUrl(sender.tab.url),
+      });
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg.type === 'tpGetTabTasks') {
+    if (!sender || !sender.tab || !isTopFrameSender(sender)) { sendResponse([]); return false; }
+    const tid = Number(sender.tab.id);
+    getLocal(['tpTasks']).then((res) => {
+      const list = Array.isArray(res.tpTasks) ? res.tpTasks : [];
+      sendResponse(list.filter((t) => t && Number(t.targetTabId) === tid && !['returned', 'cancelled', 'closed'].includes(t.state)));
+    });
+    return true;
+  }
+
+  if (msg.type === 'tpBringBack' && typeof msg.taskId === 'string') {
+    if (!isAllowedAiTabSender(sender)) { sendResponse({ ok: false, reason: 'unauthorized' }); return false; }
+    handleBringBack(msg.taskId, msg.replyText, sender).then((res) => sendResponse(res));
+    return true;
+  }
+
+  if (msg.type === 'tpPageStartTask' && msg.spec) {
+    if (!isAllowedAiTabSender(sender)) { sendResponse({ ok: false, reason: 'unauthorized' }); return false; }
+    const spec = Object.assign({}, msg.spec, {
+      sourceTabId: sender.tab.id,
+      sourceWindowId: sender.tab.windowId,
+      prefillOnly: true,
+      autoSend: false,
+    });
+    createUnifiedTasks(spec).then((res) => sendResponse(res));
+    return true;
+  }
+
+  if (msg.type === 'tpOpenAnalytics') {
+    if (!isExtensionSender(sender) && !isAllowedAiTabSender(sender)) { sendResponse({ ok: false }); return false; }
+    openAnalytics((ok) => sendResponse({ ok }));
+    return true;
+  }
+
+  if (msg.type === 'featureLog' && typeof msg.event === 'string') {
+    const host = sender && sender.tab && sender.tab.url ? hostFromUrl(sender.tab.url) : '';
+    logFeature(msg.event, Object.assign({}, msg, { type: undefined, event: undefined, host: msg.host || host }));
+    return false;
+  }
+
+  // --- Extension-page-only privileged commands ---
+  if (msg.type === 'takePanelIntent') {
+    if (!isExtensionSender(sender)) { sendResponse(null); return false; }
+    sendResponse(takePanelIntent());
+    return false;
+  }
+
+  if (msg.type === 'clearFeatureLogs') {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false }); return false; }
+    clearFeatureLogs().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === 'clearCaptureLogs') {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false }); return false; }
+    clearCaptureLogs().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === 'refreshAll') {
+    if (!isExtensionSender(sender)) return false;
+    runRefresh(msg.agentIds || null);
+    return false;
+  }
+
+  if (msg.type === 'tpTaskCreate' && msg.spec) {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false, reason: 'unauthorized' }); return false; }
+    createUnifiedTasks(msg.spec).then((res) => sendResponse(res));
+    return true;
+  }
+
+  if (msg.type === 'tpTaskCancel' && typeof msg.taskId === 'string') {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false }); return false; }
+    upsertTasksAtomic((tasks, now) => ({
+      tasks: tasks.map((t) => (t.taskId === msg.taskId ? Object.assign({}, t, { state: 'cancelled', updatedAt: now }) : t)),
+    })).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === 'dispatchOpen' && Array.isArray(msg.jobs)) {
+    if (!isExtensionSender(sender)) { sendResponse([]); return false; }
     openDispatchJobs(msg.jobs, { tile: !!msg.tile, screen: msg.screen }).then((opened) => sendResponse(opened));
     return true;
   }
-  if (msg && msg.type === 'dispatchFocus') {
+
+  if (msg.type === 'dispatchFocus') {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false }); return false; }
     focusDispatchTab(msg.tabId, msg.url).then((ok) => sendResponse({ ok }));
     return true;
   }
-  if (msg && msg.type === 'dispatchClaimFill') {
-    claimDispatchFill(sender && sender.tab && sender.tab.id).then((job) => sendResponse(job || null));
-    return true;
-  }
-  if (msg && msg.type === 'dispatchLiveTabs' && Array.isArray(msg.tabIds)) {
+
+  if (msg.type === 'dispatchLiveTabs' && Array.isArray(msg.tabIds)) {
+    if (!isExtensionSender(sender)) { sendResponse([]); return false; }
     liveDispatchTabs(msg.tabIds).then((live) => sendResponse(live));
     return true;
   }
-  if (msg && msg.type === 'dispatchCloseTabs' && Array.isArray(msg.tabIds)) {
+
+  if (msg.type === 'dispatchCloseTabs' && Array.isArray(msg.tabIds)) {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false, closed: [] }); return false; }
     closeDispatchTabs(msg.tabIds).then((closed) => sendResponse({ ok: true, closed }));
     return true;
   }
-  if (msg && msg.type === 'captureConversation') {
+
+  if (msg.type === 'captureConversation') {
+    if (!isExtensionSender(sender)) { sendResponse({ ok: false, reason: 'unauthorized' }); return false; }
     captureConversation(msg.tabId).then((res) => sendResponse(res));
     return true;
   }
-  if (msg && msg.type === 'reviewOpen' && msg.job) {
-    const windowId = (msg.windowId != null && Number.isFinite(Number(msg.windowId)))
-      ? Number(msg.windowId)
-      : undefined;
+
+  if (msg.type === 'reviewOpen' && msg.job) {
+    if (!isExtensionSender(sender)) { sendResponse([]); return false; }
+    const windowId = (msg.windowId != null && Number.isFinite(Number(msg.windowId))) ? Number(msg.windowId) : undefined;
     openDispatchJobs([msg.job], { tile: false, active: true, windowId }).then((opened) => {
       const one = opened && opened[0];
       const tabId = one && one.tabId;
@@ -720,10 +1143,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           void chrome.runtime.lastError;
           const wid = windowId != null ? windowId : (tab && tab.windowId);
           if (wid != null && chrome.windows && chrome.windows.update) {
-            chrome.windows.update(wid, { focused: true }, () => {
-              void chrome.runtime.lastError;
-              sendResponse(opened);
-            });
+            chrome.windows.update(wid, { focused: true }, () => { void chrome.runtime.lastError; sendResponse(opened); });
           } else sendResponse(opened);
         });
         return;
@@ -732,11 +1152,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   }
+
+  return false;
 });
 
-// Close the tabs a dispatch board opened. content/popup only has the ids; the
-// service worker owns tab access, so removal happens here. Resolves with the
-// ids actually removed so the popup only clears the board on success.
+// ---------------------------------------------------------------------------
+// Tab Lifecycle, Dispatch Opening, Fill Ping & Scrape Recovery
+// ---------------------------------------------------------------------------
+
 function closeDispatchTabs(tabIds) {
   const ids = (tabIds || []).map(Number).filter((n) => !Number.isNaN(n));
   if (!ids.length || !chrome.tabs || !chrome.tabs.remove) return Promise.resolve([]);
@@ -745,8 +1168,6 @@ function closeDispatchTabs(tabIds) {
   });
 }
 
-// Which of these tab ids still point at an open tab. The board accumulates
-// jobs across dispatches, so it must drop the ones the user has since closed.
 function liveDispatchTabs(tabIds) {
   if (!chrome.tabs || !chrome.tabs.get) return Promise.resolve([]);
   return Promise.all(tabIds.map((id) => new Promise((resolve) => {
@@ -757,15 +1178,6 @@ function liveDispatchTabs(tabIds) {
   }))).then((ids) => ids.filter((x) => x != null));
 }
 
-// Open each dispatch job. Default: a background tab per job (focus stays on the
-// dashboard). Tile mode: one window per job, laid out by tileRects so they fill
-// the screen side by side (2), 1-big-left-plus-2-stacked (3), or a 2×2 grid (4).
-// Either way the prompt is prefilled/sent the same, keyed off the tab id — a
-// windowed tab has an id too, so the board can still focus and close it.
-// Tiling tops out at 4 windows — past that each pane is too cramped to read a
-// desktop site, so only the first 4 jobs get tiled windows and any extra opens
-// as a normal background tab. (Dispatch already caps a batch at 4 per kind, so
-// this is a guard, not the usual path.)
 const TILE_MAX = 4;
 
 function openDispatchJobs(jobs, opts) {
@@ -777,19 +1189,19 @@ function openDispatchJobs(jobs, opts) {
     const next = Object.assign({}, job, { tabId: tabId == null ? null : tabId });
     opened.push(next);
     if (tabId == null || job.fill !== 'script' || !job.prompt) { resolve(); return; }
-    getLocal(['dispatchPending']).then((stored) => {
-      const pending = putDispatchPending(stored.dispatchPending, tabId, {
-        prompt: job.prompt,
-        host: hostFromUrl(job.url),
-        send: job.send,
-        mode: job.mode,
-        attachName: job.attachName,
-        attachText: job.attachText,
-      });
-      chrome.storage.local.set({ dispatchPending: pending }, () => {
-        pingFill(tabId, job.prompt, 0, job.send, job.mode, job.attachName, job.attachText);
-        resolve();
-      });
+    putPendingAtomic(tabId, {
+      prompt: job.prompt,
+      host: hostFromUrl(job.url),
+      send: !!job.send,
+      prefillOnly: job.prefillOnly !== false,
+      taskId: job.taskId || null,
+      targetId: job.targetId || job.agentId || null,
+      mode: job.mode,
+      attachName: job.attachName,
+      attachText: job.attachText,
+    }).then(() => {
+      pingFill(tabId, job.prompt, 0, job.send, job.mode, job.attachName, job.attachText, job.prefillOnly !== false, job.taskId);
+      resolve();
     });
   };
   return jobs.reduce((chain, job, i) => chain.then(() => new Promise((resolve) => {
@@ -814,27 +1226,21 @@ function openDispatchJobs(jobs, opts) {
   })), Promise.resolve()).then(() => opened);
 }
 
-function hostFromUrl(url) {
-  try { return new URL(url).hostname; } catch (e) { return ''; }
-}
-
-function pingFill(tabId, prompt, attempt, send, mode, attachName, attachText) {
-  if (!chrome.tabs.sendMessage) return;
+function pingFill(tabId, prompt, attempt, send, mode, attachName, attachText, prefillOnly, taskId) {
+  if (!chrome.tabs || !chrome.tabs.sendMessage) return;
   chrome.tabs.sendMessage(tabId, {
     type: 'dispatchFill',
     prompt,
     send: !!send,
+    prefillOnly: prefillOnly !== false,
+    taskId: taskId || null,
     mode: mode || null,
     attachName: attachName || null,
     attachText: attachText || null,
-  }, () => {
+  }, { frameId: 0 }, () => {
     const err = chrome.runtime.lastError;
-    // Keep re-delivering until the content script is listening. A slow tab can
-    // take many seconds to load content.js; ~21s of retries (was ~5.6s) covers
-    // it. The content script also claims on its own once loaded, so this is a
-    // best-effort nudge, not the only delivery path.
     if (!err || attempt >= 30) return;
-    setTimeout(() => pingFill(tabId, prompt, attempt + 1, send, mode, attachName, attachText), 700);
+    setTimeout(() => pingFill(tabId, prompt, attempt + 1, send, mode, attachName, attachText, prefillOnly, taskId), 700);
   });
 }
 
@@ -843,28 +1249,22 @@ function captureConversation(tabId) {
     return Promise.resolve({ ok: false, reason: 'error' });
   }
   return new Promise((resolve) => {
-    chrome.tabs.sendMessage(Number(tabId), { type: 'captureConversation' }, (res) => {
-      if (chrome.runtime.lastError) {
-        resolve({ ok: false, reason: 'error' });
-        return;
-      }
+    chrome.tabs.sendMessage(Number(tabId), { type: 'captureConversation' }, { frameId: 0 }, (res) => {
+      if (chrome.runtime.lastError) { resolve({ ok: false, reason: 'error' }); return; }
       resolve(res || { ok: false, reason: 'empty' });
     });
   });
 }
 
-function claimDispatchFill(tabId) {
-  return getLocal(['dispatchPending']).then((res) => {
-    const taken = takeDispatchPending(res.dispatchPending, tabId);
-    return new Promise((resolve) => {
-      chrome.storage.local.set({ dispatchPending: taken.map }, () => resolve(taken.job));
-    });
-  });
-}
-
-if (chrome.tabs.onRemoved && chrome.tabs.onRemoved.addListener) {
+if (chrome.tabs && chrome.tabs.onRemoved && chrome.tabs.onRemoved.addListener) {
   chrome.tabs.onRemoved.addListener((id) => {
-    claimDispatchFill(id);
+    claimDispatchFill(id, null);
+    upsertTasksAtomic((tasks, now) => ({
+      tasks: tasks.map((t) => (Number(t.targetTabId) === Number(id) && !['returned', 'cancelled'].includes(t.state)
+        ? Object.assign({}, t, { state: 'closed', updatedAt: now })
+        : t)),
+    }));
+    if (scrapeBook[id] || scrapeTabs[id]) forgetScrapeTab(id);
   });
 }
 
@@ -878,12 +1278,11 @@ function focusDispatchTab(tabId, url) {
         } else resolve(true);
       });
     };
-    if (tabId != null && chrome.tabs.get) {
-      chrome.tabs.get(tabId, (tab) => {
+    if (tabId != null && chrome.tabs && chrome.tabs.get) {
+      chrome.tabs.get(Number(tabId), (tab) => {
         if (chrome.runtime.lastError || !tab) {
-          if (url) {
-            chrome.tabs.create({ url, active: true }, (created) => resolve(!!(created && created.id)));
-          } else resolve(false);
+          if (url) chrome.tabs.create({ url, active: true }, (created) => resolve(!!(created && created.id)));
+          else resolve(false);
           return;
         }
         focus(tab);
@@ -892,26 +1291,6 @@ function focusDispatchTab(tabId, url) {
     }
     if (url) chrome.tabs.create({ url, active: true }, (created) => resolve(!!(created && created.id)));
     else resolve(false);
-  });
-}
-
-function sessionArea() {
-  return chrome.storage && chrome.storage.session;
-}
-
-function sessionGet(keys) {
-  return new Promise((resolve) => {
-    const area = sessionArea();
-    if (!area) return resolve({});
-    area.get(keys, (res) => { void chrome.runtime.lastError; resolve(res || {}); });
-  });
-}
-
-function sessionSet(obj) {
-  return new Promise((resolve) => {
-    const area = sessionArea();
-    if (!area) return resolve();
-    area.set(obj, () => { void chrome.runtime.lastError; resolve(); });
   });
 }
 
@@ -928,7 +1307,6 @@ function persistBook() {
   return sessionSet({ scrapeBook: bookSnapshot() });
 }
 
-// 最早一个 deadline 到点就醒过来关页。worker 中途被杀掉也没关系：闹钟在浏览器进程里。
 function armCloseAlarm() {
   if (!chrome.alarms) return;
   let soonest = 0;
@@ -975,8 +1353,6 @@ function tabNeverLoaded(tab) {
   return false;
 }
 
-// 后台标签在浏览器刚恢复、窗口还没画出来、或被 Memory Saver 丢掉时，导航不会提交。
-// 这种页重载一次才跑得了 content.js；已经重载过还是空白的，交给 deadline 关掉。
 function nudgeStuckTab(tid) {
   const rec = scrapeBook[tid];
   if (!rec || rec.reloaded || !chrome.tabs || !chrome.tabs.get) return;
@@ -995,16 +1371,13 @@ function isScrapeUrl(url) {
 }
 
 function deadlineFromUrl(url) {
-  try {
-    const n = Number(new URL(url).searchParams.get('cawdue'));
-    return n || 0;
-  } catch (e) { return 0; }
+  try { return Number(new URL(url).searchParams.get('cawdue')) || 0; } catch (e) { return 0; }
 }
 
 function triggerFromUrl(url) {
   try {
-    const t = new URL(url).searchParams.get('cawtrigger');
-    if (t === 'automatic' || t === 'manual') return t;
+    const trig = new URL(url).searchParams.get('cawtrigger');
+    if (trig === 'automatic' || trig === 'manual') return trig;
   } catch (e) {}
   return 'automatic';
 }
@@ -1012,17 +1385,10 @@ function triggerFromUrl(url) {
 function queryTabs() {
   return new Promise((resolve) => {
     if (!chrome.tabs || !chrome.tabs.query) return resolve([]);
-    chrome.tabs.query({}, (tabs) => {
-      void chrome.runtime.lastError;
-      resolve(tabs || []);
-    });
+    chrome.tabs.query({}, (tabs) => { void chrome.runtime.lastError; resolve(tabs || []); });
   });
 }
 
-// worker 被杀掉之后：session 里还记着的页继续盯到 deadline；URL 上带 cawdue、
-// 但会话里已经没有账本的（上次没写完，或浏览器重启把 session 清了）按截止时间收养或关掉。
-// 浏览器重启后恢复出来的过期抓取页没有账本、cawdue 也过了，这里会直接关掉，
-// 不会一直空白挂在标签栏上。
 async function recoverScrapeTabs() {
   const stored = await sessionGet(['scrapeBook']);
   const saved = (stored && stored.scrapeBook) || {};
@@ -1036,14 +1402,9 @@ async function recoverScrapeTabs() {
   const tabs = await queryTabs();
   const byId = {};
   tabs.forEach((tab) => { if (tab && tab.id != null) byId[tab.id] = tab; });
-  // 账本按 tabId 认页，不认当前 URL：SPA 可能已经把 cawrefresh 从地址栏抹掉。
   Object.keys(scrapeBook).forEach((id) => {
     const tab = byId[id];
-    if (!tab) {
-      delete scrapeBook[id];
-      delete scrapeTabs[id];
-      return;
-    }
+    if (!tab) { delete scrapeBook[id]; delete scrapeTabs[id]; return; }
     const rec = scrapeBook[id];
     if (rec.deadline <= now) {
       if (rec.timer) clearTimeout(rec.timer);
@@ -1056,17 +1417,12 @@ async function recoverScrapeTabs() {
     armTabTimer(id);
     if (tabNeverLoaded(tab)) nudgeStuckTab(id);
   });
-  // 会话账本丢了（浏览器重启会清 session，或上次还没写完 worker 就死了）：
-  // URL 上的 cawdue 还在。过点或没有截止时间的，当成恢复出来的空白页直接关。
   tabs.forEach((tab) => {
     if (!tab || tab.id == null || scrapeBook[tab.id]) return;
     const url = tab.url || tab.pendingUrl || '';
     if (!isScrapeUrl(url)) return;
     const due = deadlineFromUrl(url) || deadlineFromUrl(tab.pendingUrl || '');
-    if (!due || due <= now) {
-      chrome.tabs.remove(tab.id, () => void chrome.runtime.lastError);
-      return;
-    }
+    if (!due || due <= now) { chrome.tabs.remove(tab.id, () => void chrome.runtime.lastError); return; }
     const who = triggerFromUrl(url);
     scrapeBook[tab.id] = { url, deadline: due, trigger: who, reloaded: false };
     scrapeTabs[tab.id] = { url, trigger: who };
@@ -1082,7 +1438,6 @@ async function enforceScrapeDeadlines() {
   const now = Date.now();
   Object.keys(scrapeBook).forEach((id) => {
     const rec = scrapeBook[id];
-    // 闹钟可能比 when 早一点点；留 1s 余量，避免空响一轮又要再排。
     if (!rec || rec.deadline > now + 1000) return;
     if (rec.timer) clearTimeout(rec.timer);
     if (rec.nudge) clearTimeout(rec.nudge);
@@ -1095,9 +1450,6 @@ async function enforceScrapeDeadlines() {
   await maybeFinishQuietBatch();
 }
 
-// 静默检查的对账原本在 runQuietRefresh 末尾。worker 若死在关页之前，那次对账不会发生；
-// 账本清空时（正常关完，或恢复逻辑把过期页关掉）补记一次。quietRunning 期间由
-// runQuietRefresh 自己记，这里不重复写。
 async function maybeFinishQuietBatch() {
   if (quietRunning || batchClaimed) return;
   if (Object.keys(scrapeBook).length) return;
@@ -1115,16 +1467,6 @@ async function maybeFinishQuietBatch() {
   }
 }
 
-if (chrome.tabs && chrome.tabs.onRemoved && chrome.tabs.onRemoved.addListener) {
-  chrome.tabs.onRemoved.addListener((id) => {
-    if (!scrapeBook[id] && !scrapeTabs[id]) return;
-    forgetScrapeTab(id);
-  });
-}
-
-// 打开一个标签页，等它被 content.js 抓完自己关掉；最多等 maxMs 就强制关、继续下一个。
-// 截止时间写在 URL（cawdue）和 session 账本里，并挂 scrapeClose 闹钟。worker 被杀掉后
-// 内存里的 setTimeout 没了，恢复逻辑或闹钟仍会把页关掉。
 function openAndWait(url, active, maxMs, trigger) {
   return new Promise((resolve) => {
     const deadline = Date.now() + maxMs;
@@ -1135,7 +1477,7 @@ function openAndWait(url, active, maxMs, trigger) {
         parsed.searchParams.set('cawtrigger', trigger);
         parsed.searchParams.set('cawdue', String(deadline));
         target = parsed.toString();
-      } catch (e) { /* keep the registered URL */ }
+      } catch (e) {}
     }
     chrome.tabs.create({ url: target, active }, (tab) => {
       const tid = tab && tab.id;
@@ -1151,7 +1493,9 @@ function openAndWait(url, active, maxMs, trigger) {
       function done() {
         if (finished) return;
         finished = true;
-        chrome.tabs.onRemoved.removeListener(onRemoved);
+        if (chrome.tabs.onRemoved && chrome.tabs.onRemoved.removeListener) {
+          chrome.tabs.onRemoved.removeListener(onRemoved);
+        }
         forgetScrapeTab(tid);
         resolve();
       }
@@ -1159,25 +1503,28 @@ function openAndWait(url, active, maxMs, trigger) {
         if (id !== tid) return;
         done();
       }
-      chrome.tabs.onRemoved.addListener(onRemoved);
+      if (chrome.tabs.onRemoved && chrome.tabs.onRemoved.addListener) {
+        chrome.tabs.onRemoved.addListener(onRemoved);
+      }
       if (tabNeverLoaded(tab)) nudgeStuckTab(tid);
       scrapeBook[tid].nudge = setTimeout(() => nudgeStuckTab(tid), SCRAPE_NUDGE_MS);
     });
   });
 }
 
-async function runRefresh() {
+async function runRefresh(onlyIds) {
   if (refreshing) return;
   refreshing = true;
   const started = Date.now();
-  // 等启动扫尾结束再开页，避免把刚打开的抓取页当成“账本里有、查询结果里还没有”而丢掉。
   await booting;
   let results = null;
   setRefresh({ running: true, started, finished: null, results: null });
   try {
     const en = (await getLocal(['enabledAgents'])).enabledAgents || {};
-    const list = AGENTS.filter((a) => en[a.id] !== false);
-    // 轻页面：后台并行；重页面：前台逐个，抓到即关（同一 URL 只开一次）
+    let list = AGENTS.filter((a) => en[a.id] !== false);
+    if (Array.isArray(onlyIds) && onlyIds.length) {
+      list = list.filter((a) => onlyIds.includes(a.id));
+    }
     const bg = uniqueUrls(list, (a) => !a.foreground).map((u) => openAndWait(u, false, LIGHT_PAGE_MS, 'manual'));
     for (const u of uniqueUrls(list, (a) => a.foreground)) await openAndWait(u, true, HEAVY_PAGE_MS, 'manual');
     await Promise.all(bg);

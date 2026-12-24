@@ -91,6 +91,28 @@ jsFiles.add('update.js');
 jsFiles.add('capture-logs.js');
 jsFiles.add('review.js');
 jsFiles.add('conversation-adapters.js');
+// Usage Analytics: shared modules (service worker + analytics.html) and the page itself.
+for (const f of ['analytics-normalize.js', 'analytics-store.js', 'analytics-metrics.js', 'analytics-i18n.js', 'analytics-demo.js', 'analytics.js']) jsFiles.add(f);
+// Review-and-return: worker, page and panel parts (manifest and popup.html list the rest).
+for (const f of ['roundtrip-workflow.js', 'roundtrip-runtime.js', 'roundtrip-adapters.js', 'roundtrip-background.js', 'roundtrip-page.js', 'roundtrip-panel.js']) jsFiles.add(f);
+// Extension pages may only load scripts and styles that ship in the package:
+// no CDN, no remote chart service, nothing that needs a new permission.
+for (const page of ['popup.html', 'analytics.html']) {
+  const abs = resolve(root, page);
+  if (!existsSync(abs)) { fail(`Missing page: ${page}`); continue; }
+  const html = readFileSync(abs, 'utf8');
+  for (const m of html.matchAll(/<(?:script|link)\b[^>]*?(?:src|href)="([^"]+)"/g)) {
+    const ref = m[1];
+    if (/^(?:https?:)?\/\//.test(ref)) fail(`${page} loads a remote resource: ${ref}`);
+    else if (!existsSync(resolve(root, ref))) fail(`${page} references a missing file: ${ref}`);
+    else if (ref.endsWith('.js')) jsFiles.add(ref);
+  }
+  if (/<script(?![^>]*\bsrc=)[^>]*>/.test(html)) fail(`${page} has an inline <script> (blocked by the MV3 content security policy).`);
+}
+if (manifest) {
+  const perms = [...(manifest.permissions ?? [])].sort().join(',');
+  if (perms !== 'alarms,notifications,sidePanel,storage,tabs') fail(`permissions changed (${perms}); analytics must not need any new permission.`);
+}
 if (manifest && !manifest.default_locale) fail('manifest.json is missing default_locale (required for i18n).');
 if (!existsSync(resolve(root, '_locales/en/messages.json'))) fail('Missing _locales/en/messages.json');
 if (!existsSync(resolve(root, '_locales/zh_CN/messages.json'))) fail('Missing _locales/zh_CN/messages.json');

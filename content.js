@@ -69,40 +69,115 @@ function weeklyBarUsed(provider) {
     const words = label + ' ' + attr('aria-valuetext');
     const left = /\b(remaining|left)\b/i.test(words);
     if (left === /\bused\b/i.test(words)) continue;
-    values.add(Math.round(left ? 100 - pct : pct));
+    const used = left ? quotaPctLeft(pct) : parseQuotaPct(pct);
+    if (used == null) continue;
+    values.add(used);
   }
   return values.size === 1 ? [...values][0] : null;
 }
 
+// Addresses carry an account slot (Gemini /u/0/…) or a language (Cursor /cn/…)
+// in front of the part that says which page this is. Every route test below
+// looks at the page part only, with or without a trailing slash.
+function sitePath() {
+  const h = L().hostname || '';
+  const p = L().pathname || '';
+  if (h.includes('gemini.google.com')) return p.replace(/^\/u\/\d+(?=\/|$)/, '') || '/';
+  if (h.includes('cursor.com')) return p.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/(?:agents|dashboard)(?:\/|$))/i, '');
+  return p;
+}
+
+// A conversation can quote quota wording ("Weekly limit … 41% used"). That is
+// somebody's text, not a meter: it must not become a reading or be stored.
+function conversationPage() {
+  const h = L().hostname || '';
+  const p = sitePath();
+  return (h.includes('claude.ai') && /^\/chat\//.test(p))
+    || (h.includes('gemini.google.com') && /^\/(?:app|gem)(\/|$)/.test(p))
+    || (h.includes('cursor.com') && /^\/agents(\/|$)/i.test(p));
+}
+
+// The only places a quota meter is read from: the product's own usage page, or
+// Claude's usage view (its address says so). Everything else — a new chat, a
+// conversation, a prompt box holding a draft, an ordinary pop-up — is never
+// read, whatever words it shows.
+function quotaSurface() {
+  const h = L().hostname || '';
+  const p = sitePath();
+  const q = L().search || '';
+  if (h.includes('claude.ai')) return claudeUsageRoute();
+  // A tab the extension opened for a refresh is its own usage page.
+  if (scrapeTab()) return true;
+  if (h.includes('chatgpt.com')) return /\/settings(\/|$)/.test(p);
+  if (h.includes('grok.com')) return /[?&]_s=usage/.test(q);
+  if (h.includes('cursor.com')) return /^\/dashboard(\/|$)/.test(p);
+  if (h.includes('gemini.google.com')) return /^\/usage(\/|$)/.test(p);
+  return false;
+}
+
+function scrapeTab() {
+  return /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '');
+}
+// Claude sometimes drops the #settings/usage part while a refresh tab loads.
+function claudeUsageRoute() {
+  return /settings\/usage/i.test(L().hash || '') || /^\/settings\/usage(\/|$)/.test(L().pathname || '') || scrapeTab();
+}
+
+// Text a person typed, or is typing, is theirs. Take it out of what is parsed.
+const QUOTA_EDITABLE = 'textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]';
+function withoutEditable(text) {
+  let out = text || '';
+  let boxes = [];
+  try { boxes = Array.from(document.querySelectorAll(QUOTA_EDITABLE)); } catch (e) { boxes = []; }
+  boxes.forEach((el) => {
+    [el.innerText, el.textContent, el.value].forEach((raw) => {
+      const own = (raw || '').trim();
+      if (own.length < 3) return;
+      own.split(/\n+/).map((line) => line.trim()).filter((line) => line.length >= 3)
+        .forEach((line) => { out = out.split(line).join(' '); });
+    });
+  });
+  return out;
+}
+
 function makeAgents() {
   if (!document.body) return { agents: [], waiting: true };
-  const T = (document.body.innerText || '') + '\n' + deepText(document.body);
+  const talk = conversationPage();
+  if (!quotaSurface()) return { agents: [], waiting: false };
+  if (talk && !location.hostname.includes('claude.ai')) return { agents: [], waiting: false };
+  const T = withoutEditable((document.body.innerText || '') + '\n' + deepText(document.body));
   const h = location.hostname;
   const g = (re) => { const m = T.match(re); return m ? m[1].trim() : null; };
-  const pct = (re) => { const m = T.match(re); return m ? parseInt(m[1], 10) : null; };
+  const pct = (re) => { const m = T.match(re); return m ? cursorClampPct(m[1]) : null; };
   const one = (a) => ({ agents: a ? [a] : [], waiting: false });
 
   if (h.includes('claude.ai')) {
-    const usageText = claudeUsageText() || T;
+    // Over a conversation only the usage view itself counts: a pop-up, or the
+    // block around its own headings. Elsewhere the page is the usage view, read
+    // without anything a person typed.
+    const usageText = claudeUsageText() || (talk ? '' : T);
     let parsed = parseClaudeUsage(usageText);
-    if (!parsed && /settings\/usage/i.test(L().hash || '')) {
+    if (parsed?.weekly == null && /settings\/usage/i.test(L().hash || '')) {
       const weekly = weeklyBarUsed('claude');
-      if (weekly != null) parsed = { weekly, weeklyReset: null };
+      if (weekly != null) parsed = { ...parsed, weekly,
+        incomplete: parsed?.session == null && /Current session/i.test(claudeUsageSlice(usageText)) };
     }
     if (parsed) {
-      const limits = [{
+      const limits = [];
+      if (parsed.weekly != null) limits.push({
         label: 'Weekly (All models)',
-        percent_left: 100 - parsed.weekly,
+        percent_left: quotaPctLeft(parsed.weekly),
         resets_text: parsed.weeklyReset,
-      }];
+      });
       if (parsed.session != null) {
         limits.push({
           label: 'Session (5h)',
-          percent_left: 100 - parsed.session,
+          percent_left: quotaPctLeft(parsed.session),
           resets_text: parsed.sessionReset,
         });
       }
-      return one({ id: 'claude-code', name: 'Claude Code', color: '#D97757', limits });
+      return one({ id: 'claude-code', name: 'Claude Code', color: '#D97757', limits,
+        ...(parsed.incomplete ? { incomplete: true } : {}) });
     }
     // Hash/scrape tab on /new is the chat shell until the settings overlay
     // hydrates. Keep waiting instead of parsing recents as leftover.
@@ -118,11 +193,13 @@ function makeAgents() {
   if (h.includes('chatgpt.com')) {
     const parsed = parseCodexUsage(T);
     if (!parsed) return one(null);
-    const limits = [{ label: 'Weekly', percent_left: parsed.weekly, resets_text: parsed.weeklyReset }];
+    const limits = [];
+    if (parsed.weekly != null) limits.push({ label: 'Weekly', percent_left: parsed.weekly, resets_text: parsed.weeklyReset });
     if (parsed.five != null) {
       limits.push({ label: '5-hour limit', percent_left: parsed.five, resets_text: parsed.fiveReset });
     }
-    return one({ id: 'codex', name: 'Codex', color: '#5CD6B3', limits, credits: parsed.credits });
+    return one({ id: 'codex', name: 'Codex', color: '#5CD6B3', limits, credits: parsed.credits,
+      ...(parsed.incomplete ? { incomplete: true } : {}) });
   }
 
   if (h.includes('grok.com')) {
@@ -134,33 +211,36 @@ function makeAgents() {
     if (!parsed) return one(null);
     grokLastParsed = parsed;
     return one({ id: 'grok-build', name: 'Grok', color: '#B78CF0', source: 'dom',
-      limits: [{ label: 'Weekly (SuperGrok)', percent_left: 100 - parsed.used, resets_text: parsed.reset }],
+      limits: [{ label: 'Weekly (SuperGrok)', percent_left: quotaPctLeft(parsed.used), resets_text: parsed.reset }],
       breakdown: parsed.breakdown });
   }
 
   // gemini.google.com/usage："Weekly limit / Resets Sep 6 at 8:29 AM / 0% used"
   // 和 "Current usage / 0% used / Resets at 2:29 PM"。Weekly 是主额度。
   if (h.includes('gemini.google.com')) {
-    const wk = pct(/Weekly limit[\s\S]{0,80}?(\d+)%\s*used/i);
-    if (wk == null) return one(null);
-    const limits = [{ label: 'Weekly', percent_left: 100 - wk, resets_text: g(/Weekly limit[\s\S]{0,40}?Resets\s+(?:at\s+)?([^\n]+)/i) }];
+    const wk = pct(/Weekly limit(?:(?!Current usage)[\s\S]){0,80}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
+    const limits = [];
+    if (wk != null) limits.push({ label: 'Weekly', percent_left: quotaPctLeft(wk), resets_text: g(/Weekly limit(?:(?!Current usage)[\s\S]){0,40}?Resets\s+(?:at\s+)?([^\n]+)/i) });
     // "Current usage" 后面的 Resets 只能取本区块的，别越界抓到 Weekly 的那行
-    const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(\d+)%\s*used/i);
-    if (cu != null) limits.push({ label: 'Current usage', percent_left: 100 - cu, resets_text: g(/Current usage(?:(?!Weekly)[\s\S]){0,80}?Resets\s+(?:at\s+)?([^\n]+)/i) });
+    const cu = pct(/Current usage(?:(?!Weekly)[\s\S]){0,40}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
+    if (cu != null) limits.push({ label: 'Current usage', percent_left: quotaPctLeft(cu), resets_text: g(/Current usage(?:(?!Weekly)[\s\S]){0,80}?Resets\s+(?:at\s+)?([^\n]+)/i) });
+    if (!limits.length) return one(null);
     const plan = g(/Usage limits\s+([A-Z][A-Za-z]{1,10})\s*\n/);
-    return one({ id: 'gemini', name: 'Gemini', color: '#3B78E7', limits, plan });
+    return one({ id: 'gemini', name: 'Gemini', color: '#3B78E7', limits, plan,
+      ...(wk == null && /Weekly limit/i.test(T) ? { incomplete: true } : {}) });
   }
 
   if (h.includes('cursor.com')) {
     const out = [];
     const a = { id: 'cursor', name: 'Cursor', color: '#6E9BF5' };
-    const cm = pct(/Cursor Models[\s\S]{0,90}?(\d+)%\s*used/i);
-    if (cm != null) {
-      const om = pct(/Other Models[\s\S]{0,60}?(\d+)%\s*used/i);
+    const cm = pct(/Cursor Models(?:(?!Other Models|Grok Bot)[\s\S]){0,90}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
+    const om = pct(/Other Models(?:(?!Cursor Models|Grok Bot)[\s\S]){0,60}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
+    if (cm != null || om != null) {
       const resets = g(/Usage limits reset on\s+([^\n(]+)/i), dl = g(/Usage limits reset on[^\n]*?(\d+)\s*days? left/i);
       const rt = resets ? resets + (dl ? ` (${dl} days)` : '') : null;
-      a.limits = [{ label: 'Cursor Models', percent_left: 100 - cm, resets_text: rt }];
-      if (om != null) a.limits.push({ label: 'Other Models', percent_left: 100 - om, resets_text: rt });
+      a.limits = [];
+      if (cm != null) a.limits.push({ label: 'Cursor Models', percent_left: quotaPctLeft(cm), resets_text: rt });
+      if (om != null) a.limits.push({ label: 'Other Models', percent_left: quotaPctLeft(om), resets_text: rt, pool: 'alt' });
       a.plan = g(/CURRENT PLAN[\s\S]{0,30}?([A-Za-z+]+\s+\$\d+\/mo)/i);
     }
     const tt = num(g(/Total tokens[\s\S]{0,25}?([\d.]+\s*[KMB万]?)/i));
@@ -176,12 +256,12 @@ function makeAgents() {
     // 同一页下面的 "Grok Bot › Weekly usage · 13% used · Resets 9月3日 (23 hours and 4 minutes left)"
     // 区块标题已经出现但百分比还没渲染 → waiting，等它出来再关页
     const gbHead = /Grok Bot[\s\S]{0,120}?Weekly usage/i.test(T);
-    const gb = pct(/Grok Bot[\s\S]{0,120}?Weekly usage[\s\S]{0,60}?(\d+)%\s*used/i);
+    const gb = pct(/Grok Bot[\s\S]{0,120}?Weekly usage[\s\S]{0,60}?(?<![-.\d])(\d+(?:\.\d+)?)%\s*used/i);
     if (gb != null) {
       out.push({ id: 'grok-bot', name: 'Grok Bot', color: '#F49AC1',
-        limits: [{ label: 'Weekly', percent_left: 100 - gb, resets_text: g(/Grok Bot[\s\S]{0,300}?Resets\s+([^\n]+)/i) }] });
+        limits: [{ label: 'Weekly', percent_left: quotaPctLeft(gb), resets_text: g(/Grok Bot[\s\S]{0,300}?Resets\s+([^\n]+)/i) }] });
     }
-    return { agents: out, waiting: gbHead && gb == null };
+    return { agents: out, waiting: gbHead && gb == null, cursorDefaultUnread: cm == null && /Cursor Models/i.test(T) };
   }
   return one(null);
 }
@@ -252,7 +332,7 @@ function failureDetail(id, text) {
   if (id === 'claude-code' || id === 'grok-build') {
     const markers = text.match(/Your usage|Current session|This week|All models|Fresh week|SuperGrok|Total Usage|Resets|\d{1,3}\s*%/gi) || [];
     bits.push('markers=' + JSON.stringify(markers.slice(0, 12)));
-  } else bits.push('text=' + JSON.stringify(captureTextSample(text)));
+  } else bits.push('shape=' + JSON.stringify(captureShape(text)));
   return bits.join('; ').slice(0, 1500);
 }
 
@@ -261,17 +341,25 @@ function pageText() {
   try {
     const usage = claudeUsageText();
     if (usage) return usage;
-    return (document.body.innerText || '') + '\n' + deepText(document.body);
+    return withoutEditable((document.body.innerText || '') + '\n' + deepText(document.body));
   } catch (e) { return document.body.innerText || ''; }
 }
 
+// Claude's usage view, as text, or ''. Two shapes are accepted, and only while
+// the address says the usage view is open:
+//   1. a pop-up (dialog) whose text reads like the usage view;
+//   2. the smallest block around the view's own headings ("Your usage",
+//      "Current session", …) that holds no message, no prompt box and no
+//      navigation. Layouts without a dialog role are read this way.
+// Quota wording inside a conversation or a draft never qualifies.
+const CLAUDE_PANEL_HEAD = /^(Your usage|Current session|This week|All models|Fresh week)\b/i;
 function claudeUsageText() {
   const h = (L().hostname || '');
-  if (!h.includes('claude.ai')) return '';
+  if (!h.includes('claude.ai') || !claudeUsageRoute()) return '';
   const fromNode = (node) => {
     if (!node) return '';
     try {
-      return ((node.innerText || '') + '\n' + deepText(node)).trim();
+      return withoutEditable(((node.innerText || '') + '\n' + deepText(node)).trim());
     } catch (e) {
       return ((node && node.innerText) || '').trim();
     }
@@ -297,7 +385,38 @@ function claudeUsageText() {
     const t = fromNode(roots[i]);
     if (looks(t) && /\d\s*%/.test(t)) return t;
   }
-  return '';
+  return fromNode(claudeUsageBlock(looks));
+}
+
+const CLAUDE_NOT_PANEL = '[data-testid="user-message"], .font-user-message, .font-claude-response, [data-is-streaming],'
+  + ' [data-test-render-count], nav, aside, form, fieldset, ' + QUOTA_EDITABLE;
+function claudeUsageBlock(looks) {
+  if (!document.body || !document.createTreeWalker || !document.body.closest) return null;
+  let messages = [];
+  try {
+    if (typeof extractMessagesFor === 'function') messages = extractMessagesFor({ sourceAgent: 'claude-chat' }, document).map((m) => m.el).filter(Boolean);
+  } catch (e) { messages = []; }
+  const foreign = (el) => {
+    try { if (el.closest(CLAUDE_NOT_PANEL)) return true; } catch (e) { return true; }
+    return messages.some((m) => m.contains(el));
+  };
+  const holdsForeign = (el) => {
+    try { if (el.querySelector(CLAUDE_NOT_PANEL)) return true; } catch (e) { return true; }
+    return messages.some((m) => el.contains(m));
+  };
+  const walker = document.createTreeWalker(document.body, 4);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const own = (node.nodeValue || '').trim();
+    if (own.length > 40 || !CLAUDE_PANEL_HEAD.test(own)) continue;
+    const head = node.parentElement;
+    if (!head || foreign(head)) continue;
+    for (let box = head; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+      if (holdsForeign(box)) break;
+      const t = (box.innerText || box.textContent || '');
+      if (looks(t) && /\d\s*%/.test(t)) return box;
+    }
+  }
+  return null;
 }
 
 // Quiet refresh opens /new?cawrefresh=1#settings/usage. Claude's SPA often
@@ -448,7 +567,15 @@ function grokRestListen() {
   window.addEventListener('message', (ev) => {
     if (!isGrokUsagePage() || closing) return;
     if (ev.source !== window || !ev.data || ev.data.__tokenPolice !== 'grok-rest') return;
+    if (ev.origin && ev.origin !== location.origin) return;
     const c = ev.data;
+    // Anything on the page can post a message that looks like the tap's. Only
+    // plain, bounded fields get further; the request itself is checked below.
+    if (typeof c.url !== 'string' || c.url.length > 400) return;
+    if (c.text != null && (typeof c.text !== 'string' || c.text.length > 300000)) return;
+    if (c.method != null && typeof c.method !== 'string') return;
+    if (c.body != null && c.body !== false && (typeof c.body !== 'string' || c.body.length > 128)) return;
+    if (c.status != null && typeof c.status !== 'number') return;
     let label = '';
     try { const u = new URL(c.url); label = (u.hostname === L().hostname ? '' : u.hostname) + u.pathname; } catch (e) { label = String(c.url || ''); }
     if (grokRest.seen.length >= 150 || !/usage|quota|limit|consumption|billing/i.test(label)) return;
@@ -520,8 +647,9 @@ function grokAgentFromApi(read) {
     source: 'api',
     limits: [{
       label: 'Weekly (SuperGrok)',
-      percent_left: 100 - read.used,
+      percent_left: quotaPctLeft(read.used),
       resets_text: read.resetAt != null ? grokFormatReset(read.resetAt) : null,
+      resets_at: read.resetAt != null ? read.resetAt : null,
     }],
   };
   if (read.breakdown && read.breakdown.length) a.breakdown = read.breakdown;
@@ -645,17 +773,53 @@ function startCursorApi() {
   });
 }
 
+// API data wins for a window it actually supplied. Fill gaps from the current
+// DOM, without saving a partial API payload and then a second observation.
+function reconcileCursor(api, dom, defaultUnread) {
+  if (!api && !dom) return null;
+  const row = { ...dom, ...api, plan: api?.plan ?? dom?.plan };
+  const limits = ['Cursor Models', 'Other Models'].map(label =>
+    api?.limits?.find(l => l.label === label) || dom?.limits?.find(l => l.label === label)).filter(Boolean);
+  if (limits.length || defaultUnread) row.limits = limits;
+  if (defaultUnread && !limits.some(l => l.label === 'Cursor Models')) row.incomplete = true;
+  return row;
+}
+
+// Give a single meter three existing 2-second ticks to pick up its siblings.
+// An observed but unread applicable meter gets two extra ticks. Never retain
+// an earlier DOM candidate: only the current read is committed after waiting.
+let usageWatchTicks = 0;
+const hydrationStarted = new Map();
+function waitForQuotaSiblings(id, incomplete = false) {
+  if (!hydrationStarted.has(id)) hydrationStarted.set(id, usageWatchTicks);
+  return usageWatchTicks <= USAGE_WATCH_TICKS &&
+    usageWatchTicks - hydrationStarted.get(id) < (incomplete ? 5 : 3);
+}
+
 function tryOnce() {
   if (done) return;
   startCursorApi();
   startGrokApi();
   const r = makeAgents();
   let extra = cursorApi.state === 'done' ? cursorApi.agents : [];
+  const cursor = reconcileCursor(extra.find(a => a.id === 'cursor'),
+    r.agents.find(a => a.id === 'cursor'), r.cursorDefaultUnread);
+  extra = extra.filter(a => a.id !== 'cursor');
   // 接口读到的 Grok 数字优先于 DOM（更快、更稳）；DOM 的那份用来教接口
   if (grokRest.state === 'done' && grokRest.agent) extra = [grokRest.agent].concat(extra);
-  let pending = !!r.waiting;
-  extra.concat(r.agents).forEach((a) => {
+  let settling = false;
+  let pending = false;
+  const candidates = extra.concat(r.agents.filter(a => a.id !== 'cursor'));
+  if (cursor) candidates.unshift(cursor);
+  candidates.forEach((a) => {
     if (saved[a.id]) return; // 每个产品只存一次
+    const multiWindow = ['claude-code', 'codex', 'gemini'].includes(a.id);
+    const cursorSpending = a.id === 'cursor' && /\/dashboard\/spending\b/.test(L().pathname);
+    if ((a.incomplete || ((multiWindow || cursorSpending || (a.id === 'cursor' && a.limits)) &&
+        (a.limits?.length || 0) < 2)) && waitForQuotaSiblings(a.id, a.incomplete)) {
+      settling = true;
+      return;
+    }
     if (a.id === 'grok-build' && a.source !== 'api' && !grokStable(a)) { pending = true; return; }
     saved[a.id] = true;
     if (a.id === 'grok-build' && a.source !== 'api' && grokLastParsed) {
@@ -666,12 +830,14 @@ function tryOnce() {
     const attempt = grokRest;
     save(a, () => { if (attempt === grokRest) { inflight--; maybeClose(); } });
   });
+  if (!cursor && !saved.cursor && /\/dashboard\/spending\b/.test(L().pathname) &&
+      cursorApi.state === 'pending' && waitForQuotaSiblings('cursor', r.cursorDefaultUnread)) settling = true;
   if (isGrokUsagePage() && grokRest.state === 'pending' && !saved['grok-build']) pending = true;
   const grokResolved = !!saved['grok-bot'] || cursorApi.grokMissing;
   if (grokResolved) pending = false;
   else if (r.waiting || cursorApi.grokUnknown) pending = true;
   else if (cursorApi.state === 'pending' && !saved.cursor) pending = true;
-  if (pending || !Object.keys(saved).length) return;
+  if (settling || pending || !Object.keys(saved).length) return;
   done = true;
   finish();
   maybeClose();
@@ -679,7 +845,7 @@ function tryOnce() {
 
 function isDispatchSurface() {
   const h = L().hostname || '';
-  const p = L().pathname || '';
+  const p = sitePath();
   const q = L().search || '';
   const hash = L().hash || '';
   if (h.includes('cursor.com') && /^\/agents(\/|$)/.test(p)) return true;
@@ -721,24 +887,25 @@ function waitForLatePanel() {
 }
 
 function beginUsageWatch() {
+  usageWatchTicks = 0;
+  hydrationStarted.clear();
   ensureClaudeUsageView();
   grokRestListen();
   tryOnce();
   if (!done) {
     obs = new MutationObserver(tryOnce);
     obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    let n = 0;
     iv = setInterval(() => {
-      n++;
+      usageWatchTicks++;
       // A redirect can clear the hash after document_idle. Retry once, only
       // on tabs created by the extension, never on a user's chat.
-      if (n === 3 && captureTrigger() !== 'page') ensureClaudeUsageView();
+      if (usageWatchTicks === 3 && captureTrigger() !== 'page') ensureClaudeUsageView();
       tryOnce();
-      if (!done && n > USAGE_WATCH_TICKS) {
+      if (!done && usageWatchTicks > USAGE_WATCH_TICKS) {
         done = true;
         finish();
         maybeClose();
-        waitForLatePanel();
+        if (!Object.keys(saved).length) waitForLatePanel();
       }
     }, 2000);
   }
@@ -776,6 +943,8 @@ function resetOverlayWatch() {
   closing = false;
   captureStartedAt = Date.now();
   done = false;
+  usageWatchTicks = 0;
+  hydrationStarted.clear();
 }
 
 function watchUsageNavigation() {
@@ -829,8 +998,15 @@ function pastePlain(el, prompt) {
     if (!el || typeof DataTransfer === 'undefined' || typeof ClipboardEvent === 'undefined') return false;
     const dt = new DataTransfer();
     dt.setData('text/plain', prompt);
-    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
-    try { Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch (e) {}
+    // The data goes in when the event is made. A property added afterwards
+    // lives only in this script's world: the page's own listener would get an
+    // event with nothing in it.
+    let ev = null;
+    try { ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }); } catch (e) { ev = null; }
+    if (!ev || !ev.clipboardData) {
+      ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+      try { Object.defineProperty(ev, 'clipboardData', { value: dt }); } catch (e) {}
+    }
     el.focus();
     return !!el.dispatchEvent(ev);
   } catch (e) {
@@ -838,19 +1014,68 @@ function pastePlain(el, prompt) {
   }
 }
 
-function fillComposer(prompt) {
+function composerVisible(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
+  return r.width > 0 && r.height > 0;
+}
+
+// Every visible editor on the page that could take a prompt.
+function composerCandidates() {
+  const sels = 'textarea, [contenteditable="true"], [role="textbox"]';
+  const nodes = [];
+  const walk = (root) => {
+    if (!root) return;
+    if (root.querySelectorAll) {
+      const found = root.querySelectorAll(sels);
+      for (let i = 0; i < found.length; i++) if (nodes.indexOf(found[i]) < 0) nodes.push(found[i]);
+      const all = root.querySelectorAll('*');
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) walk(all[i].shadowRoot);
+      }
+    }
+    if (root.shadowRoot) walk(root.shadowRoot);
+  };
+  walk(document);
+  if (document.body) walk(document.body);
+  return nodes.filter((el) => isFillableComposer(el) && composerVisible(el));
+}
+
+// The page's prompt box: the largest visible editor that is not a search field.
+// Dispatch's rule. Review-and-return does not trust size; see rtComposer().
+function findComposer() {
+  const nodes = composerCandidates();
+  let best = null;
+  let bestArea = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 240, height: 48 };
+    const area = (r.width || 0) * (r.height || 0);
+    if (area >= bestArea) { best = el; bestArea = area; }
+  }
+  return best;
+}
+
+// `guard` protects a draft that is not ours: { on: true, draft: false }. On the
+// first write into a box, text that is already there — or that the site puts
+// back when the box is focused — stays, and guard.draft says so. Once this
+// script has written, what is in the box came from it, and retries go on.
+function fillComposer(prompt, guard) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
   if (!prompt || !inTopFrame() || !isDispatchSurface()) return null;
-  const visible = (el) => {
-    if (!el) return false;
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 1, height: 1 };
-    return r.width > 0 && r.height > 0;
-  };
   const trySet = (el) => {
-    if (!el || !visible(el) || !isFillableComposer(el)) return false;
+    if (!el || !composerVisible(el) || !isFillableComposer(el)) return false;
     try {
       el.focus();
+      if (guard && guard.on) {
+        if (String(composerText(el) || '').replace(/\s+/g, '')) { guard.draft = true; return false; }
+        guard.on = false;
+      }
+      // A second write means the first did not hold: the editor took the typed
+      // text and then put its own state back. Such editors do take a paste.
+      const again = !!guard && guard.tries > 0;
+      if (guard) guard.tries = (guard.tries || 0) + 1;
       if (el.isContentEditable) {
         // The coding surfaces (Codex, Claude Code, Cursor) and the 2026 ChatGPT
         // composer run rich-text editors (ProseMirror / Lexical / Quill). A raw
@@ -859,7 +1084,7 @@ function fillComposer(prompt) {
         // insertText goes through the editor; a paste is the fallback when a
         // newline would otherwise be treated as Enter, or insertText no-ops.
         let ok = false;
-        try {
+        const selectAll = () => {
           const sel = window.getSelection && window.getSelection();
           if (sel && document.createRange) {
             const range = document.createRange();
@@ -867,6 +1092,14 @@ function fillComposer(prompt) {
             sel.removeAllRanges();
             sel.addRange(range);
           }
+        };
+        if (again) {
+          try { selectAll(); } catch (e) {}
+          pastePlain(el, prompt);
+          if (composerHasPrompt(el, prompt)) return true;
+        }
+        try {
+          selectAll();
           ok = !!(document.execCommand && document.execCommand('insertText', false, prompt));
         } catch (e) { ok = false; }
         if (!ok || !composerHasPrompt(el, prompt)) pastePlain(el, prompt);
@@ -889,38 +1122,13 @@ function fillComposer(prompt) {
     } catch (e) {}
     return false;
   };
-  const sels = 'textarea, [contenteditable="true"], [role="textbox"]';
-  const nodes = [];
-  const walk = (root) => {
-    if (!root) return;
-    if (root.querySelectorAll) {
-      const found = root.querySelectorAll(sels);
-      for (let i = 0; i < found.length; i++) nodes.push(found[i]);
-      const all = root.querySelectorAll('*');
-      for (let i = 0; i < all.length; i++) {
-        if (all[i].shadowRoot) walk(all[i].shadowRoot);
-      }
-    }
-    if (root.shadowRoot) walk(root.shadowRoot);
-  };
-  walk(document);
-  if (document.body) walk(document.body);
-  let best = null;
-  let bestArea = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i];
-    if (!isFillableComposer(el) || !visible(el)) continue;
-    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 240, height: 48 };
-    const area = (r.width || 0) * (r.height || 0);
-    if (area >= bestArea) { best = el; bestArea = area; }
-  }
+  const best = findComposer();
   // Return the element we filled (not just a boolean) so the caller can submit it.
   return best && trySet(best) ? best : null;
 }
 
 // Best-effort "press send" after a prefill. Composers differ a lot between
-// sites and many ignore synthetic Enter (isTrusted=false), so we try a real
-// send button first and fall back to a keyboard Enter.
+// sites, so only click a recognised control once.
 // A button counts only if it's actually clickable right now — a disabled or
 // aria-disabled button is the site telling us "input not registered yet", which
 // is exactly the case we must wait through rather than fall back to Enter.
@@ -1031,6 +1239,7 @@ function findSendButton(el) {
   // ancestors (sometimes inside a shadow root). Search the whole document and
   // shadow DOM, but only for genuinely send-labelled buttons.
   const hits = [];
+  const iconHosts = new Set();
   const collect = (root) => {
     if (!root || !root.querySelectorAll) return;
     const found = root.querySelectorAll(SEND_LABELLED);
@@ -1041,7 +1250,7 @@ function findSendButton(el) {
     for (let i = 0; i < icons.length; i++) {
       if (!isSendIcon(icons[i])) continue;
       const host = buttonAround(icons[i]);
-      if (host) hits.push(host);
+      if (host) { hits.push(host); iconHosts.add(host); }
     }
     const all = root.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) { if (all[i].shadowRoot) collect(all[i].shadowRoot); }
@@ -1050,6 +1259,14 @@ function findSendButton(el) {
   for (let i = 0; i < hits.length; i++) {
     if (isNamedSendControl(hits[i])) return hits[i];
     if (clickableButton(hits[i]) && isSendLabel(sendLabelOf(hits[i]))) return hits[i];
+    // Icon-only send hosts have no label. Accept the host of a send icon when
+    // the label is empty; a present decoy label still has to pass isSendLabel.
+    if (iconHosts.has(hits[i]) && clickableButton(hits[i])) {
+      const label = sendLabelOf(hits[i]).trim();
+      const testid = (hits[i].getAttribute && hits[i].getAttribute('data-testid')) || '';
+      if (/stop|feedback|resend|dictat|voice/i.test(testid)) continue;
+      if (!label || isSendLabel(label)) return hits[i];
+    }
   }
   return null;
 }
@@ -1067,38 +1284,14 @@ function composerHasPrompt(el, prompt) {
   if (!want) return false;
   const have = String(composerText(el) || '').replace(/\s+/g, ' ').trim();
   if (!have) return false;
-  if (have.indexOf(want) >= 0) return true;
+  if (have === want) return true;
   // Rich editors put each line in its own <p>, and textContent joins those
   // paragraphs with no separator at all. Compare with whitespace removed.
   const wantTight = want.replace(/\s+/g, '');
-  if (wantTight && have.replace(/\s+/g, '').indexOf(wantTight) >= 0) return true;
-  // Quill / ProseMirror collapse newlines. A long review still counts when its
-  // opening is in the box and the box isn't a short leftover fragment.
-  if (want.length >= 80) {
-    const head = want.slice(0, 80);
-    return have.indexOf(head) >= 0 && have.length >= Math.min(want.length * 0.5, 160);
-  }
+  if (wantTight && have.replace(/\s+/g, '') === wantTight) return true;
   return false;
 }
 
-// Synthetic Enter — a genuine last resort. Most composers ignore it
-// (isTrusted=false), which is exactly why we prefer a real button click.
-function pressEnter(el) {
-  try {
-    el.focus();
-    const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-    el.dispatchEvent(new KeyboardEvent('keydown', opts));
-    el.dispatchEvent(new KeyboardEvent('keypress', opts));
-    el.dispatchEvent(new KeyboardEvent('keyup', opts));
-    return true;
-  } catch (e) {}
-  return false;
-}
-
-// Submit runs at most once per page (this latch), and never treats "I clicked
-// something" as success. On a quota product a false success is the worst
-// outcome: the user thinks the prompt went out, or we fire the wrong button.
-let submitted = false;
 // Report how a dispatch / Cross-check fill ended (featureLogs). Outcome only:
 // never the prompt text.
 let fillStartedAt = 0;
@@ -1112,54 +1305,22 @@ function reportFill(outcome, extra) {
     }, extra || {}), () => void chrome.runtime.lastError);
   } catch (e) {}
 }
+// Never retry a click with Enter. The first click may already have used quota.
 function scheduleSubmit(el, prompt) {
-  if (submitted) return;
-  // Bound the total sends we can ever cause: one real button click, then — only
-  // if that click didn't take — one synthetic Enter. Never a loop of clicks,
-  // which could double-send on a site that sent but didn't clear the box.
-  let n = 0;
-  let clickedAt = 0;      // 0 = not yet; else the tick we clicked on
-  let triedEnter = false;
-  const succeeded = (btn) => {
-    // The send landed if the composer emptied of our prompt, or the button we
-    // clicked went disabled/away (composers do one or the other after sending).
-    if (!composerHasPrompt(el, prompt)) return true;
-    if (btn && !clickableButton(btn)) return true;
-    return false;
-  };
-  let lastBtn = null;
+  let attempts = 0;
   const tick = () => {
-    if (submitted) return;
-    n++;
-    // Verify a prior click before doing anything else.
-    if (clickedAt) {
-      if (succeeded(lastBtn)) { submitted = true; reportFill(triedEnter ? 'sent_enter' : 'sent_click', { send: true }); return; }
-      // Give the click ~1.2s (3 ticks) to take before deciding it was a no-op.
-      if (n - clickedAt < 3) { setTimeout(tick, 400); return; }
-      // The click did nothing. Try Enter once, then stop — don't keep clicking.
-      if (!triedEnter && composerHasPrompt(el, prompt)) { triedEnter = true; pressEnter(el); setTimeout(tick, 800); return; }
-      submitted = true; // we tried a click and an Enter; give up rather than spam
-      reportFill('send_no_effect', { send: true });
+    if (el.isConnected === false || !composerHasPrompt(el, prompt)) {
+      reportFill('prompt_lost', { send: true });
       return;
-    }
-    // Refuse to submit a composer that no longer holds our prompt (stale draft
-    // or a cleared box) — sending an empty or old message is worse than not
-    // sending. Keep waiting in case the fill is still settling.
-    if (!composerHasPrompt(el, prompt)) {
-      if (n >= 45) { submitted = true; reportFill('prompt_lost', { send: true }); return; }
-      setTimeout(tick, 400); return;
     }
     const btn = findSendButton(el);
-    if (btn) { lastBtn = btn; try { btn.click(); } catch (e) {} clickedAt = n; setTimeout(tick, 400); return; }
-    // No button yet. A slow/backgrounded tab can take 15s+ to enable it, so keep
-    // looking (~18s) before the Enter fallback.
-    if (n >= 45) {
-      if (!triedEnter && composerHasPrompt(el, prompt)) { triedEnter = true; pressEnter(el); }
-      submitted = true;
-      reportFill('no_send_button', { send: true });
-      return;
-    }
-    setTimeout(tick, 400);
+    if (!btn && ++attempts < 45) { setTimeout(tick, 400); return; }
+    if (!btn) { reportFill('no_send_button', { send: true }); return; }
+    try { btn.click(); } catch (e) { reportFill('send_no_effect', { send: true }); return; }
+    setTimeout(() => {
+      const changed = el.isConnected === false || !composerHasPrompt(el, prompt) || !clickableButton(btn);
+      reportFill(changed ? 'sent_click' : 'send_no_effect', { send: true });
+    }, 1600);
   };
   setTimeout(tick, 400);
 }
@@ -1280,29 +1441,60 @@ function onDispatchFill(msg) {
   let el = null;
   let committedAt = 0; // the tick we first confirmed the prompt was in the box
   let n = 0;
+  const guard = { on: true, draft: false, tries: 0 };
+  let wroteAt = 0; // the tick of the last write
   const iv = setInterval(() => {
     n++;
     // Grok coding dispatch must be in Build mode before we fill — the switch
     // rehangs the composer, so wait until Build is actually active.
     if (needBuild && !selectGrokBuildMode()) { if (n > 90) done(); return; }
-    // (Re)assert the prompt while it's missing. A raw write into a ProseMirror /
-    // Lexical editor gets reconciled away a frame later (and a Grok mode switch
-    // tears the box down), so a single fill isn't enough — but only re-fill for a
-    // short window after the first success, so we never fight the user's edits.
-    const present = el && composerHasPrompt(el, msg.prompt);
-    if (!present && (!committedAt || n <= committedAt + 5)) {
-      const filled = fillComposer(msg.prompt);
-      if (filled) el = filled;
+    // Wait for the editor to accept the prompt. A raw write into a ProseMirror /
+    // Lexical editor may be reconciled away. Once committed, stop writing.
+    let hold = false;
+    if (!committedAt && !composerHasPrompt(el, msg.prompt) && el && el.isConnected !== false && wroteAt > 0) {
+      // After a first write, what is in the box decides. Nothing: the editor
+      // put its own state back, so write again. The start of the prompt: it is
+      // still arriving, wait. Anything else: someone typed. It is theirs, and
+      // it is neither written over nor sent.
+      const tight = (v) => String(v || '').replace(/\s+/g, '');
+      const have = tight(composerText(el));
+      if (have && tight(msg.prompt).startsWith(have)) hold = true;
+      else if (have) {
+        clearInterval(iv);
+        claimDispatchFill();
+        reportFill('prompt_lost', { send: !!msg.send });
+        return;
+      }
+    }
+    if (!hold && !committedAt && !composerHasPrompt(el, msg.prompt)) {
+      const filled = fillComposer(msg.prompt, guard);
+      // Someone's unsent text is in the box. It is theirs: nothing is written,
+      // nothing is sent, and the job ends here.
+      if (guard.draft) {
+        clearInterval(iv);
+        claimDispatchFill();
+        reportFill('draft_kept', { send: !!msg.send });
+        return;
+      }
+      if (filled) { el = filled; wroteAt = n; }
     }
     if (el && attachName && attachText && !attached) {
       attached = !!attachMarkdownFile(attachName, attachText);
     }
     // Commit only once the prompt is genuinely sitting in the composer — never
-    // on "fillComposer returned an element", which the reconcile can undo.
-    if (el && composerHasPrompt(el, msg.prompt) && !committedAt) {
+    // on "fillComposer returned an element", which the reconcile can undo. An
+    // editor puts its own state back a moment after a write it did not take,
+    // so the text has to still be there on a later tick than the write.
+    if (el && composerHasPrompt(el, msg.prompt) && !committedAt && n > wroteAt) {
       committedAt = n;
       claimDispatchFill();
-      if (msg.send) scheduleSubmit(el, msg.prompt);
+      // Hand off ownership before the click. Never refill a box emptied
+      // by a successful send or overwrite the user's next draft.
+      if (msg.send && !attachName && !attachText) {
+        clearInterval(iv);
+        scheduleSubmit(el, msg.prompt);
+        return;
+      }
     }
     if (committedAt && n > committedAt + 5) return done(); // fill settled
     if (n > 90) return done();                             // gave up (~36s)
@@ -1310,7 +1502,8 @@ function onDispatchFill(msg) {
   function done() {
     clearInterval(iv);
     if (!committedAt) { claimDispatchFill(); reportFill('fill_failed', { send: !!msg.send }); }
-    else if (!msg.send) reportFill('filled', { send: false });
+    // Said to be filled only if something is still in the box at the end.
+    else reportFill(el && el.isConnected !== false && String(composerText(el) || '').trim() ? 'filled' : 'prompt_lost', { send: false });
   }
 }
 

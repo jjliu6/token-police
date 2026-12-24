@@ -83,6 +83,32 @@ function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], b
 
 const problems = [];
 const check = (cond, msg) => { if (!cond) problems.push(msg); };
+// Single-window plans wait a few existing 2s ticks so a sibling meter can
+// still appear. Complete pairs must not need this.
+const settle = (p, n = 5) => { for (let i = 0; i < n; i++) p.tick(); return p; };
+
+// Standalone meters are valid, but a loading row must not borrow the next
+// row's value. All cases are synthetic; no signed-in provider is contacted.
+{
+  const cases = [
+    ['claude.ai', '/new', 'Your usage Max\nCurrent session\n38% used', 'Session (5h)', 62],
+    ['chatgpt.com', '/settings/usage', '5-hour limit\nResets in 3h\n0% left', '5-hour limit', 0],
+    ['gemini.google.com', '/usage', 'Current usage\n18% used', 'Current usage', 82],
+    ['cursor.com', '/dashboard/spending', 'Other Models\n93% used', 'Other Models', 7],
+  ];
+  for (const [host, path, text, label, pct] of cases) {
+    const page = settle(runPage({ host, path, hash: host === 'claude.ai' ? '#settings/usage' : '', text }));
+    const row = page.agents()[0];
+    check(row?.limits.length === 1 && row.limits[0].label === label && row.limits[0].percent_left === pct,
+      `${host} must retain its only observed window: ${JSON.stringify(row)}`);
+  }
+  for (const [host, path, text] of [
+    ['gemini.google.com', '/usage', 'Weekly limit\nLoading\nCurrent usage\n18% used'],
+    ['cursor.com', '/dashboard/spending', 'Cursor Models\nLoading\nOther Models\n93% used'],
+  ]) {
+    check(!runPage({ host, path, text }).agents().length, `${host} must wait for its own value`);
+  }
+}
 
 // --- Cursor spending page from the user's screenshot: Cursor + Grok Bot on one page ---
 function bar(label, value, words) {
@@ -92,7 +118,7 @@ function bar(label, value, words) {
 {
   const bars = [bar('Fable', '50', '50% used'), bar('This week', '73', '73% remaining')];
   const params = { host: 'claude.ai', path: '/new', hash: '#settings/usage', text: 'Your usage', bars };
-  check(runPage(params).agents()[0]?.limits[0].percent_left === 73, 'labelled progressbar fallback');
+  check(settle(runPage(params)).agents()[0]?.limits[0].percent_left === 73, 'labelled progressbar fallback');
   check(!runPage({ ...params, bars: [bar('This week', '9', '')] }).agents().length, 'unknown bar direction fails closed');
   check(!runPage({ ...params, bars: [...bars, bar('This week', '91', '91% used')] }).agents().length, 'conflicting bars fail closed');
 }
@@ -122,11 +148,12 @@ const RESET_WEEK = 'Your usage\nMax\nNo usage yet. 100% of your weekly limit is 
   p.navigate('#settings/usage');
   check(p.agents().length === 1, 'wait for total instead of using a product percentage');
   p.setText('This week\n7%\nClaude Code\n38%\nFable');
+  settle(p);
   check(p.agents().length === 2 && p.agents()[1].limits[0].percent_left === 93 && !p.closed(), 'manual reopening after success captures fresh quota');
 }
 {
   const p = runPage({ host: 'claude.ai', path: '/new', hash: '#settings/usage', text: 'Your usage\nNo usage yet. 100% of your weekly limit is available.\nFable\n50%' });
-  check(p.agents()[0]?.limits[0].percent_left === 100, 'available headline is remaining, not used');
+  check(settle(p).agents()[0]?.limits[0].percent_left === 100, 'available headline is remaining, not used');
 }
 {
   const p = runPage({ host: 'grok.com', text: 'Ask Grok' });
@@ -174,6 +201,15 @@ Resets 9月3日 (23 hours and 4 minutes left)
   check(ag.every((a) => a.capture_trigger === 'manual' && a.capture_source_url.includes('cursor.com')), 'auto-opened agents should carry trigger/source metadata');
   check(p.closed(), 'auto-opened spending page should close after both agents are saved');
 }
+{
+  const text = SPENDING.replace('96% used', '99.9% used').replace('13% used', '-10% used');
+  const p = settle(runPage({ host: 'cursor.com', search: '?cawrefresh=1', text }));
+  const ag = p.agents();
+  const cursor = ag.find((a) => a.id === 'cursor');
+  const bot = ag.find((a) => a.id === 'grok-bot');
+  check(cursor && cursor.limits[0].percent_left === 0.1, `Cursor decimal used should stay 0.1% left, got ${JSON.stringify(cursor)}`);
+  check(!bot, `Grok Bot signed used must stay unread, got ${JSON.stringify(bot)}`);
+}
 
 // --- A user-opened spending page records section_missing, not a login failure ---
 {
@@ -219,8 +255,14 @@ Resets 9月3日 (23 hours and 4 minutes left)
   const fail = p.failures()[0];
   check(fail && fail.agent_id === 'gemini' && fail.status === 'failed' && fail.reason === 'blank_page',
     `page timeout on an unrendered page should report failed/blank_page, got ${JSON.stringify(p.failures())}`);
-  check(fail && fail.trigger === 'page' && /text=/.test(fail.detail || ''),
-    `page failure should carry the trigger and a text sample, got ${JSON.stringify(fail)}`);
+  check(fail && fail.trigger === 'page' && /shape=/.test(fail.detail || '') && !/text=|Loading/.test(fail.detail || ''),
+    `page failure should carry the trigger and the page's shape, never its words, got ${JSON.stringify(fail)}`);
+  // A failed read on a page that shows someone's words keeps none of them.
+  const wordy = runPage({ host: 'gemini.google.com', path: '/usage', text: 'Jane Doe jane.doe@example.com\nProject Falcon notes\nUsage limits PRO\nSomething new 20% consumed\nResets on a date we do not recognise' });
+  for (let i = 0; i < 31; i++) wordy.tick();
+  const kept = JSON.stringify(wordy.sent);
+  check(wordy.failures().length && /shape=/.test(kept) && !/Jane|Falcon|example\.com|Something|recognise/.test(kept),
+    `the log keeps usage words and numbers only, got ${kept.slice(0, 300)}`);
 }
 
 // --- Gemini usage page from the user's screenshot ---
@@ -239,7 +281,7 @@ $99.99/month
 Upgrade
 `;
 {
-  const p = runPage({ host: 'gemini.google.com', text: GEMINI });
+  const p = runPage({ host: 'gemini.google.com', path: '/usage', text: GEMINI });
   const g = p.agents()[0];
   check(p.agents().length === 1 && g.id === 'gemini', `gemini page should report gemini, got ${JSON.stringify(p.agents())}`);
   check(g && g.limits[0].label === 'Weekly' && g.limits[0].percent_left === 100, `Gemini weekly should be 100% left, got ${JSON.stringify(g)}`);
@@ -349,22 +391,37 @@ Resets in 6d 4h
   check(c && c.limits[1] && c.limits[1].percent_left === 100 && c.limits[1].resets_text === 'in 5h 0m',
     `new codex 5-hour row, got ${JSON.stringify(c && c.limits[1])}`);
 }
+{
+  const p = settle(runPage({ host: 'chatgpt.com', path: '/settings/usage', search: '?tab=overview', text: 'Weekly limit\n99.9% left\n5-hour limit\n-10% left' }));
+  const c = p.agents()[0];
+  check(c && c.limits[0].percent_left === 99.9, `Codex decimal remaining, got ${JSON.stringify(c)}`);
+  check(c && c.incomplete === true && !(c.limits || []).some((l) => l.label === '5-hour limit'),
+    `Codex signed remaining must stay unread, got ${JSON.stringify(c)}`);
+}
 
 {
   const busy = GEMINI.replace('Current usage\n0% used\nResets at 2:29 PM', 'Current usage\n42% used').replace('Weekly limit\nResets Sep 6 at 8:29 AM\n0% used', 'Weekly limit\nResets Sep 6 at 8:29 AM\n17% used');
-  const g = runPage({ host: 'gemini.google.com', text: busy }).agents()[0];
+  const g = runPage({ host: 'gemini.google.com', path: '/usage', text: busy }).agents()[0];
   check(g && g.limits[0].percent_left === 83, 'Gemini weekly 17% used → 83% left');
   check(g && g.limits[1].percent_left === 58, 'Gemini current 42% used → 58% left');
   check(g && g.limits[1].resets_text == null, 'Current usage without its own Resets line must not borrow the weekly one');
 }
 {
-  const p = runPage({ host: 'gemini.google.com', text: 'Hello, how can I help you today?' });
+  const decimal = GEMINI.replace('Weekly limit\nResets Sep 6 at 8:29 AM\n0% used', 'Weekly limit\nResets Sep 6 at 8:29 AM\n0.1% used');
+  const g = runPage({ host: 'gemini.google.com', path: '/usage', text: decimal }).agents()[0];
+  check(g && g.limits[0].percent_left === 99.9, `Gemini decimal used should stay 99.9% left, got ${JSON.stringify(g)}`);
+  const signed = settle(runPage({ host: 'gemini.google.com', path: '/usage', text: GEMINI.replace('0% used\nGet 5x', '-10% used\nGet 5x') })).agents()[0];
+  check(signed && signed.limits.every((l) => l.label !== 'Weekly') && signed.incomplete === true,
+    `Gemini signed weekly used must stay unread, got ${JSON.stringify(signed)}`);
+}
+{
+  const p = runPage({ host: 'gemini.google.com', path: '/app', text: 'Hello, how can I help you today?' });
   check(p.agents().length === 0, 'the Gemini chat page must not produce data');
 }
 
 // --- Other hosts still work the same way ---
 {
-  const p = runPage({ host: 'claude.ai', text: 'All models\n30% used\nResets in 2 days\nCurrent session\n10% used\nResets in 1 hr 58 min' });
+  const p = runPage({ host: 'claude.ai', path: '/settings/usage', text: 'All models\n30% used\nResets in 2 days\nCurrent session\n10% used\nResets in 1 hr 58 min' });
   const c = p.agents()[0];
   check(c && c.id === 'claude-code' && c.limits[0].percent_left === 70 && c.limits[1].percent_left === 90, `claude page, got ${JSON.stringify(c)}`);
 }
@@ -382,7 +439,7 @@ This week's usage by product
 Claude Code
 98%
 `;
-  const p = runPage({ host: 'claude.ai', text: NEW_CLAUDE });
+  const p = runPage({ host: 'claude.ai', path: '/settings/usage', text: NEW_CLAUDE });
   const c = p.agents()[0];
   check(c && c.id === 'claude-code', `new claude page should still be Claude Code, got ${JSON.stringify(c)}`);
   check(c && c.limits[0].percent_left === 16 && c.limits[0].resets_text === 'at 5:00 PM',
@@ -666,6 +723,81 @@ function grokFetch(json, status = 200) {
   check(g && g.limits[0].resets_text === 'October 29, 2026 at 11:20 AM', `reset from the dialog, got ${JSON.stringify(g)}`);
 }
 
+{
+  const weekly = 'Weekly usage limit\n92% remaining\nResets in 6 days';
+  const both = weekly + '\n5-hour usage limit\n0% remaining\nResets in 3 hours';
+  const p = runPage({ host: 'chatgpt.com', path: '/settings/usage', text: weekly });
+  check(!p.agents().length, 'Codex must not save a weekly-only snapshot while the 5-hour row can still load');
+  p.setText(both);
+  check(p.agents()[0]?.limits.some((l) => l.label === '5-hour limit' && l.percent_left === 0),
+    'Codex must record the later exhausted 5-hour window');
+  check(p.agents().length === 1, 'Codex must not save the same product twice');
+}
+{
+  const five = '5-hour usage limit\n40% remaining\nResets in 2 hours';
+  const both = 'Weekly usage limit\n18% remaining\nResets in 4 days\n' + five;
+  const p = runPage({ host: 'chatgpt.com', path: '/settings/usage', text: five });
+  check(!p.agents().length, 'Codex must not save a 5-hour-only snapshot before weekly loads');
+  p.setText(both);
+  check(p.agents()[0]?.limits[0].percent_left === 18 && p.agents()[0].limits[1].percent_left === 40,
+    'Codex must keep weekly after it hydrates');
+}
+{
+  const session = 'Your usage\nCurrent session\nResets at 4:20 PM\n100% used';
+  const both = session + '\nThis week\nResets Saturday 5:00 PM\n8% used';
+  const p = runPage({ host: 'claude.ai', path: '/new', hash: '#settings/usage', text: session });
+  check(!p.agents().length, 'Claude must not save a session-only snapshot while weekly can still load');
+  p.setText(both);
+  check(p.agents()[0]?.limits[0].percent_left === 92 && p.agents()[0].limits[1].percent_left === 0,
+    'Claude must record the later weekly window beside an exhausted session');
+}
+{
+  const p = runPage({
+    host: 'cursor.com',
+    path: '/dashboard/spending',
+    search: '?cawrefresh=1',
+    text: 'Loading…',
+    fetch: cursorFetch({
+      'get-current-period-usage': { planUsage: { apiPercentUsed: 80 } },
+      'get-plan-info': { planInfo: { planName: 'Pro+', price: '$60/mo' } },
+      'get-sand-usage-status': { hasNonZeroIncludedLimit: false, usagePercent: 0 },
+    }),
+  });
+  await p.flush();
+  check(!p.agents().length && !p.closed(), 'Cursor Other Models-only JSON must wait for the default meter');
+  p.setText('Cursor Models\n95% used\nOther Models\n80% used');
+  const cursor = p.agents().find((a) => a.id === 'cursor');
+  check(cursor && cursor.limits.some((l) => l.label === 'Cursor Models' && l.percent_left === 5),
+    `Cursor must keep the default meter after DOM hydration, got ${JSON.stringify(cursor)}`);
+  check(p.closed(), 'spending page should close after the default Cursor meter is known');
+}
+
+// --- Round 2 (independent review, P0-04): quota wording outside a usage page ---
+// A draft or a chat can say "Weekly limit … 9% used". Only the product's own
+// usage page is ever read, whatever account slot, language or slash the
+// address carries.
+{
+  const DRAFT = 'Weekly limit\nResets DEMO-PRIVATE\n9% used\nCurrent usage\n44% used\nResets DEMO-SECRET';
+  const quiet = [
+    ['gemini.google.com', '/u/0/app'], ['gemini.google.com', '/u/0/app/'], ['gemini.google.com', '/app'], ['gemini.google.com', '/u/2/app/abcdef12'],
+    ['gemini.google.com', '/gem/coach/abcdef12'], ['gemini.google.com', '/u/1/gem/coach'], ['gemini.google.com', '/'],
+    ['cursor.com', '/cn/agents'], ['cursor.com', '/en-US/agents/bc-123456'], ['cursor.com', '/agents'], ['cursor.com', '/features'], ['cursor.com', '/'],
+    ['chatgpt.com', '/'], ['chatgpt.com', '/c/abcdef-12'], ['grok.com', '/'], ['grok.com', '/c/abcdef-12'],
+    ['claude.ai', '/chat/abcdef12'], ['claude.ai', '/new'], ['claude.ai', '/recents'], ['claude.ai', '/project/abcdef12'],
+  ];
+  const WORDS = `${DRAFT}\nYour usage\nThis week\n41% used\nResets DEMO-PRIVATE\nCursor Models\n9% used\nWeekly SuperGrok limit 9% used\n5-hour limit\nResets DEMO-SECRET\n3% left`;
+  for (const [host, path] of quiet) {
+    const p = settle(runPage({ host, path, text: WORDS }), 20);
+    check(!p.agents().length, `${host}${path} is not a usage page and must produce no reading, got ${JSON.stringify(p.agents())}`);
+    check(!JSON.stringify(p.sent).includes('DEMO-'), `${host}${path} must send nothing that was on the page`);
+  }
+  // The same usage pages, with an account slot or a language in front, are still read.
+  const slot = settle(runPage({ host: 'gemini.google.com', path: '/u/1/usage', text: 'Weekly limit\nResets Sep 6 at 8:29 AM\n9% used\nCurrent usage\n44% used\nResets at 2:29 PM' })).agents()[0];
+  check(slot && slot.limits[0].percent_left === 91 && slot.limits[1].percent_left === 56, `Gemini usage under an account slot is read, got ${JSON.stringify(slot)}`);
+  const lang = settle(runPage({ host: 'cursor.com', path: '/cn/dashboard/spending', text: 'Cursor Models\n96% used\nOther Models\n54% used\nResets Jan 1' })).agents().find((a) => a.id === 'cursor');
+  check(lang && lang.limits.some((l) => l.percent_left === 4), `Cursor dashboard under a language prefix is read, got ${JSON.stringify(lang)}`);
+}
+
 if (problems.length) {
   console.error(problems.join('\n'));
   process.exit(1);
@@ -677,4 +809,5 @@ console.log('ok  Grok NumberFlow digits in Shadow DOM are read as one number');
 console.log('ok  Gemini usage page reports weekly + current usage, PRO plan');
 console.log('ok  Codex analytics page reports weekly reset text (not null)');
 console.log('ok  Frozen spending page still saves Cursor + Grok Bot from dashboard JSON');
+console.log('ok  R2 P0-04 quota wording outside a usage page is never read; usage pages under a slot or language still are');
 console.log('\nContent test passed.');

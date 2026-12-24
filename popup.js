@@ -15,7 +15,44 @@ const fmtTok = (n) => {
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
   return '' + n;
 };
+// One remaining-% formatter for rings, rows and notes. Whole percents stay
+// integers so 37 / 83 / 98 line up. A leftover under 1% keeps its decimal so
+// 0.1% left is not shown as 0%.
+function formatPct(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '—';
+  const r = Math.round(v * 100) / 100;
+  if (r > 0 && r < 1) return String(r);
+  return String(Math.round(r));
+}
+function pctClass(n) {
+  const label = formatPct(n);
+  if (label.length >= 5) return ' pct-long';
+  if (label.length >= 4) return ' pct-mid';
+  return '';
+}
+function snapshotLimit(id, limit) {
+  return id === 'gemini' && analyticsLimitKey(id, limit && limit.label) === 'current';
+}
+function cardPartial(id, a, view) {
+  if (a && a.incomplete) return true;
+  if (!view || !view.partial) return false;
+  const unknowns = (view.limits || []).filter((l) => quotaScope(id, l) === 'unknown');
+  // Gemini Current usage is a snapshot, not a missing weekly meter.
+  if (unknowns.length && unknowns.every((l) => snapshotLimit(id, l))) {
+    return (view.limits || []).some((l) => quotaScope(id, l) === 'eligible' && !analyticsValidPct(l.percent_left));
+  }
+  return true;
+}
 const health = (p) => (p > 50 ? 'var(--good)' : p >= 20 ? 'var(--warn)' : 'var(--bad)');
+function panelClock(ts) {
+  const locale = currentLang() === 'zh' ? 'zh-CN' : currentLang() === 'fr' ? 'fr-FR' : 'en-US';
+  return new Date(ts).toLocaleTimeString(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: currentLang() === 'en',
+  });
+}
 const ago = (ts) => {
   if (!ts) return '';
   const m = Math.round((Date.now() - ts) / 60000);
@@ -136,7 +173,7 @@ function breakdownBar(bd) {
     const p = Math.max(0, Math.min(100, +x.percent || 0));
     return `<i title="${esc(x.name)} ${p}%" style="width:${p}%;background:${c}"></i>`;
   }).join('');
-  const legend = bd.map((x) => `${bdShort(x.name)} ${Math.max(0, Math.min(100, +x.percent || 0))}%`).join(' · ');
+  const legend = bd.map((x) => `${bdShort(x.name)} ${t('sliceUsed', { n: formatPct(Math.max(0, Math.min(100, +x.percent || 0))) })}`).join(' · ');
   return `<div class="barwrap"><div class="t"><span>${legend}</span></div>
     <div class="bar stacked">${segs}</div></div>`;
 }
@@ -929,15 +966,16 @@ function failShotButton(id, fail, failureShot) {
   return ` <button type="button" class="fail-shot-btn" data-fail-shot="${esc(id)}">${t('viewFailShot')}</button>`;
 }
 
-function secondaryQuota(id, limit, at, now) {
+function secondaryQuota(id, limit, at, now, fail) {
   const scope = quotaScope(id, limit);
   const label = limit.label ? limLabel(limit.label) : t('quotaUnknown');
-  const note = scope === 'eligible' ? '' : ` · ${t(scope === 'independent' ? 'quotaSeparate' : 'quotaUnknown')}`;
+  const emptyAlt = scope === 'independent' && Number(limit.percent_left) === 0;
+  const note = scope === 'eligible' ? '' : ` · ${t(snapshotLimit(id, limit) ? 'quotaSnapshot' : scope === 'independent' ? 'quotaSeparate' : 'quotaUnknown')}${emptyAlt ? ` · ${t('quotaAltEmpty')}` : ''}`;
   const valid = analyticsValidPct(limit.percent_left);
   const reset = quotaReset(limit, at);
-  const when = reset == null ? esc(limit.resets_text || '') :
-    reset <= now ? t('quotaCached') : untilText(reset, now);
-  const value = valid ? t('pctLeft', { n: limit.percent_left }) : t('quotaNA');
+  const when = fail ? '' : (reset == null ? esc(limit.resets_text || '') :
+    reset <= now ? t('quotaCached') : untilText(reset, now));
+  const value = valid ? t('pctLeft', { n: formatPct(limit.percent_left) }) : t('quotaNA');
   return `<div class="barwrap secondary"><div class="t"><span>${label}${note}</span><span>${value}</span></div>
     ${valid ? `<div class="bar"><i style="width:${limit.percent_left}%;background:${META[id].color}"></i></div>` : ''}
     ${when ? `<div class="quota-note">${when}</div>` : ''}</div>`;
@@ -959,7 +997,7 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
   const stale = staleLevel(view.at, now) || (view.stale ? 2 : 0);
   const live = view.live && !fail;
   const resetDate = p0 && quotaReset(p0, view.at);
-  const resetLabel = resetDate != null ? (resetDate > now ? untilText(resetDate, now) : '') : esc(p0?.resets_text || '');
+  const resetLabel = fail ? '' : (resetDate != null ? (resetDate > now ? untilText(resetDate, now) : '') : esc(p0?.resets_text || ''));
   const series = quotaHistory(hist, a, p0);
   const est = live && !stale ? verdict(quotaCycle(series, now), resetDate, now) : null;
   const plan = a.plan ? esc(a.plan) : null;
@@ -968,10 +1006,11 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
   if (tokens && p0) foot.push(t('tokens', { n: tokens }));
   if (a.credits != null && a.credits !== '') foot.push(t('credits', { n: esc(a.credits) }));
 
-  const center = pct != null
-    ? `<b style="color:${live ? health(pct) : 'var(--muted)'}">${pct}%</b><span>${t('left')}</span>`
+  const shownPct = pct != null ? formatPct(pct) : null;
+  const center = shownPct != null
+    ? `<b class="${pctClass(pct).trim()}" style="color:${live ? health(pct) : 'var(--muted)'}">${shownPct}%</b><span>${t('left')}</span>`
     : tokens ? `<b style="font-size:13px">${tokens}</b><span>TOKENS</span>` : '<b>—</b>';
-  const sec = view.limits.filter(l => l !== p0).map(l => secondaryQuota(id, l, view.at, now)).join('');
+  const sec = view.limits.filter(l => l !== p0).map(l => secondaryQuota(id, l, view.at, now, fail)).join('');
   const title = p0 ? limLabel(p0.label) : tokens ? t('thisPeriod') :
     t(a.noPublishedLimit === true ? 'quotaUnpublished' : 'quotaNA');
 
@@ -987,25 +1026,26 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
     latestAttempt.attempted_at >= view.at
     ? `<div class="attempt">${t('lastAttempt', { time: ago(latestAttempt.attempted_at) })}</div>`
     : '';
+  const cachedNote = fail && !stale ? `<div class="quota-note cached-note">${t('quotaCached')}</div>` : '';
 
-  return `<div class="card${stale ? ' stale' : fail ? ' failed' : ''}">
+  return `<div class="card${stale ? ' stale' : ''}${fail ? ' failed cached' : ''}">
     <div class="chead">
       <div class="name">${logo(id, meta.color)}${a.name ? esc(a.name) : meta.name}</div>
       ${plan ? `<span class="plan">${plan}</span>` : ''}
     </div>
+    ${failLine}
+    ${cachedNote}
     <div class="mid">
       <div class="ring">${ring(pct, live ? meta.color : 'var(--muted)')}<div class="c">${center}</div></div>
       <div class="stats">
         <div class="l0"><span>${title}</span>${resetLabel ? `<span class="r">${resetLabel}</span>` : ''}</div>
         ${sec}${breakdownBar(a.breakdown)}
-        ${view.partial && p0 && !stale ? `<div class="quota-note">${t('quotaPartial')}</div>` : ''}
-        ${fail && !stale ? `<div class="quota-note">${t('quotaCached')}</div>` : ''}
+        ${cardPartial(id, a, view) && p0 && !stale && !fail ? `<div class="quota-note">${t('quotaPartial')}</div>` : ''}
       </div>
     </div>
     ${burn}
     ${sparkline(series, meta.color)}
     ${freshness}
-    ${failLine}
     ${lastAttempt}
     <div class="foot"><span>${foot.filter(Boolean).join(' · ')}</span><span>${view.at ? t('lastSuccess', { time: ago(view.at) }) : ''}</span></div>
   </div>`;
@@ -1447,7 +1487,7 @@ function render() {
     let latest = 0;
     shown.forEach((id) => { if (map[id] && map[id].scraped_at > latest) latest = map[id].scraped_at; });
     document.getElementById('upd').textContent = latest
-      ? t('updated', { time: new Date(latest).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
+      ? t('updated', { time: panelClock(latest) })
       : '';
     if (running) {
       if (btn) { btn.textContent = t('fetching'); btn.disabled = true; }

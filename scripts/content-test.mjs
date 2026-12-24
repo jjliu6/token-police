@@ -72,6 +72,7 @@ function runPage({ host, path = '/', search = '', hash = '', text, nodes = [], b
     },
     setText: (t) => { body.innerText = t; if (observerCb) observerCb([{ type: 'childList', addedNodes: [{ textContent: t }] }]); },
     tick: () => { if (intervalCb) intervalCb(); },
+    loc: ctxObj.location,
     flush: async (n = 8) => { for (let i = 0; i < n; i++) await Promise.resolve(); },
     message: (data) => { listeners.forEach((fn) => fn({ source: win, data })); },
     agents: () => sent.filter((m) => m.type === 'agentData').map((m) => m.agent),
@@ -796,6 +797,59 @@ function grokFetch(json, status = 200) {
   check(slot && slot.limits[0].percent_left === 91 && slot.limits[1].percent_left === 56, `Gemini usage under an account slot is read, got ${JSON.stringify(slot)}`);
   const lang = settle(runPage({ host: 'cursor.com', path: '/cn/dashboard/spending', text: 'Cursor Models\n96% used\nOther Models\n54% used\nResets Jan 1' })).agents().find((a) => a.id === 'cursor');
   check(lang && lang.limits.some((l) => l.percent_left === 4), `Cursor dashboard under a language prefix is read, got ${JSON.stringify(lang)}`);
+}
+
+// Claude refresh: SPA drops the usage hash after the first restore. A loaded
+// overlay must still be read, and a later drop must put the hash back.
+{
+  const USAGE = 'Your usage Max\nFresh week. 63% of your weekly limit used.\nCurrent session\nResets at 4:20 PM\n25%\nThis week\nResets Saturday 5:00 PM\n63%';
+  const RECENTS = 'Coding agent usage widget\nView all\nRecents\n1 session: Estha and more words to pass the length gate here.';
+  const scrape = { url: 'https://claude.ai/new?cawrefresh=1&cawtrigger=manual#settings/usage', trigger: 'manual' };
+
+  const dropped = runPage({
+    host: 'claude.ai', path: '/new', search: '?cawrefresh=1&cawtrigger=manual', hash: '',
+    text: RECENTS, scrapeInfo: scrape,
+  });
+  await dropped.flush();
+  dropped.setText(USAGE);
+  settle(dropped);
+  check(dropped.agents()[0]?.limits[0]?.percent_left === 37,
+    `Claude scrape with a dropped hash must still read a loaded usage overlay, got ${JSON.stringify(dropped.agents()[0])}`);
+
+  const lateDrop = runPage({
+    host: 'claude.ai', path: '/new', search: '?cawrefresh=1', hash: '#settings/usage', text: RECENTS,
+  });
+  for (let i = 0; i < 5; i++) lateDrop.tick();
+  lateDrop.navigate('', '?cawrefresh=1');
+  lateDrop.tick();
+  check(/settings\/usage/.test(lateDrop.loc.hash || ''),
+    `Claude scrape must restore #settings/usage after a late hash drop, got ${JSON.stringify(lateDrop.loc.hash)}`);
+  lateDrop.setText(USAGE);
+  settle(lateDrop);
+  check(lateDrop.agents()[0]?.limits[0]?.percent_left === 37,
+    `Claude scrape must recover after the hash is dropped later in the watch, got ${JSON.stringify({ agents: lateDrop.agents(), fail: lateDrop.failures() })}`);
+
+  const rewritten = runPage({
+    host: 'claude.ai', path: '/new', search: '?cawrefresh=1', hash: '#settings/usage', text: RECENTS,
+  });
+  rewritten.navigate('', '');
+  rewritten.setText(USAGE);
+  settle(rewritten);
+  check(rewritten.agents()[0]?.limits[0]?.percent_left === 37,
+    `Claude scrape whose address was rewritten must still read the loaded overlay, got ${JSON.stringify({ agents: rewritten.agents(), fail: rewritten.failures() })}`);
+
+  const rewrittenBeforeIdle = runPage({
+    host: 'claude.ai', path: '/new', search: '', hash: '',
+    text: USAGE, scrapeInfo: scrape,
+  });
+  await rewrittenBeforeIdle.flush();
+  settle(rewrittenBeforeIdle);
+  check(rewrittenBeforeIdle.agents()[0]?.limits[0]?.percent_left === 37,
+    `Claude scrape tab rewritten before idle must still read usage, got ${JSON.stringify(rewrittenBeforeIdle.agents()[0])}`);
+
+  const chat = runPage({ host: 'claude.ai', path: '/new', text: USAGE });
+  await chat.flush();
+  check(!chat.agents().length, 'a Claude chat the user opened must not scrape leftover from usage wording');
 }
 
 if (problems.length) {

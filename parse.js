@@ -276,10 +276,12 @@ function parseCursorDashboard(usage, plan, sand, now) {
 
 function codexPctRemaining(block) {
   if (!block) return null;
-  // 旧版 "44% remaining"，2026-10 新版 "97% left"
-  const m = block.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*(?:remaining|left)/i);
-  if (!m) return null;
-  return parseQuotaPct(m[1]);
+  // 旧版 "44% remaining"，2026-10 新版 "97% left"。页面改成 used% 时换成剩余。
+  const left = block.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*(?:remaining|left)/i);
+  if (left) return parseQuotaPct(left[1]);
+  const used = block.match(/(?<![-.\d])(\d+(?:\.\d+)?)\s*%\s*used/i);
+  if (used) return quotaPctLeft(used[1]);
+  return null;
 }
 
 function codexResetsText(block) {

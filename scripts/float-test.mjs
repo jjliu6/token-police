@@ -42,6 +42,12 @@ check(F.quotaMenuEmpty({}, {}) === 'none', 'empty badge menu says there is no qu
 check(F.quotaMenuEmpty({ codex: { id: 'codex', scraped_at: Date.now() - 5 * 3600000, limits: [{ label: 'Weekly', percent_left: 40 }] } }, {}) === 'stale',
   'cached but expired quota must not be described as missing');
 check(F.quotaRows({ gemini: agents.gemini }, {})[0].best === false, 'a single row is not flagged as "most"');
+const partialCodex = F.quotaRows({
+  'claude-code': { id: 'claude-code', scraped_at: Date.now(), limits: [{ label: 'Weekly (All models)', percent_left: 37 }] },
+  codex: { id: 'codex', scraped_at: Date.now(), incomplete: true, limits: [{ label: 'Weekly', percent_left: 5 }] },
+}, {});
+check(partialCodex.some((r) => r.id === 'codex' && r.pct === 5 && r.incomplete),
+  'badge menu must still list Codex when the weekly leftover is known but another window is unread');
 check(F.ringColor(null) === '#8e98a8', 'unknown remaining uses muted gray');
 check(F.ringColor(12) === '#f07a7a', 'low remaining uses rose');
 check(F.ringColor(32) === '#e7b85a', 'mid remaining uses amber');

@@ -93,3 +93,9 @@ Two independent read-only reviews (Cursor, Grok) of main `26f3026`, #101 `41d44c
 - What to watch first on real accounts: quota refresh for all five products (readings are now accepted only from the agent's own site); whole-conversation reading on long threads per site (the page is taken to the top to load earlier messages; "earlier messages may not be loaded" is expected on Grok); whether a target's editor keeps pasted text as written; Bring back, including with a draft in the original box.
 - Open after the merge: #101 and #100 are based on #97's branch and stay open although their content is on main; #94 conflicts with main in `float.js`, `popup.html`, `popup.js` and one test; the failure screenshot does not work under the current permissions; `docs/AI-USAGE-AUDIT.md` carries a note for the one placement change.
 
+### Follow-up (2026-12-24) — v1.9.3 panel / Claude scrape
+- Branch `cursor/claude-panel-ui-fix-56a7`, version **1.9.4**. Not merged.
+- Claude scrape: remember refresh tabs after the SPA drops `cawrefresh` / `#settings/usage`, keep restoring the usage hash, and bring Claude forward on quiet refresh. `content.js` stays `document_idle`.
+- Panel: last cards scroll above the footer; failed cards lead with the error and mark cached numbers; percents share one integer format; Grok slices say used; Gemini current usage is a snapshot; incomplete Codex stays visible on the badge.
+- Tests: `npm run validate`, `npm test` passed on synthetic fixtures. Real signed-in Chrome was not available.
+

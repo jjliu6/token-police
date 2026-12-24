@@ -255,8 +255,14 @@ Resets 9月3日 (23 hours and 4 minutes left)
   const fail = p.failures()[0];
   check(fail && fail.agent_id === 'gemini' && fail.status === 'failed' && fail.reason === 'blank_page',
     `page timeout on an unrendered page should report failed/blank_page, got ${JSON.stringify(p.failures())}`);
-  check(fail && fail.trigger === 'page' && /text=/.test(fail.detail || ''),
-    `page failure should carry the trigger and a text sample, got ${JSON.stringify(fail)}`);
+  check(fail && fail.trigger === 'page' && /shape=/.test(fail.detail || '') && !/text=|Loading/.test(fail.detail || ''),
+    `page failure should carry the trigger and the page's shape, never its words, got ${JSON.stringify(fail)}`);
+  // A failed read on a page that shows someone's words keeps none of them.
+  const wordy = runPage({ host: 'gemini.google.com', path: '/usage', text: 'Jane Doe jane.doe@example.com\nProject Falcon notes\nUsage limits PRO\nSomething new 20% consumed\nResets on a date we do not recognise' });
+  for (let i = 0; i < 31; i++) wordy.tick();
+  const kept = JSON.stringify(wordy.sent);
+  check(wordy.failures().length && /shape=/.test(kept) && !/Jane|Falcon|example\.com|Something|recognise/.test(kept),
+    `the log keeps usage words and numbers only, got ${kept.slice(0, 300)}`);
 }
 
 // --- Gemini usage page from the user's screenshot ---

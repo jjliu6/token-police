@@ -710,6 +710,38 @@ function classifyCaptureFailure(host, text) {
 // A short, email-free sample of the page text around the usage block for the
 // local log. Everything stays on the machine; this exists so a layout change
 // can be fixed from the log instead of from guesswork.
+// What a failed read keeps for the local log: the shape of the page, not its
+// words. Usage vocabulary, numbers, dates and times stay, so a changed layout
+// can still be diagnosed; every other word — a name, a title, anything typed
+// by someone — becomes a dot.
+const CAPTURE_SHAPE_WORDS = new RegExp('^(?:' + [
+  'usage', 'used?', 'limits?', 'weekly', 'weeks?', 'daily', 'days?', 'monthly', 'months?', 'sessions?', 'current', 'resets?', 'resetting', 'remaining', 'left',
+  'plans?', 'models?', 'all', 'total', 'spending', 'spen[dt]', 'requests?', 'tokens?', 'credits?', 'included', 'on-demand', 'premium', 'fast', 'slow', 'extra',
+  'pro', 'max', 'plus', 'free', 'team', 'ultra', 'business', 'enterprise', 'hours?', 'hrs?', 'mins?', 'minutes?', 'in', 'at', 'on', 'of', 'per', 'your', 'this', 'next',
+  'the', 'and', 'or', 'to', 'am', 'pm', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun',
+  'today', 'tomorrow', 'codex', 'cursor', 'gemini', 'claude', 'grok', 'supergrok', 'chatgpt', 'gpt', 'opus', 'sonnet', 'haiku', 'flash', 'composer', 'auto', 'api',
+  'billing', 'cycle', 'period', 'consumed', 'quota', 'rate', 'cap', 'unlimited', 'upgrade', 'sign', 'log', 'login', 'continue', 'welcome', 'fresh', 'hour', '5-hour', 'limit',
+].join('|') + ')$', 'i');
+function captureShape(text, max) {
+  const limit = max || 700;
+  const lines = String(text || '').split(/\n+/).map((line) => {
+    const out = [];
+    line.trim().split(/\s+/).forEach((raw) => {
+      if (!raw) return;
+      const word = raw.replace(/^[^\p{L}\p{N}$€£%]+|[^\p{L}\p{N}%]+$/gu, '');
+      const keep = /^[$€£]?\d[\d.,:/-]*(?:%|[a-z]{1,3})?$/i.test(word) || CAPTURE_SHAPE_WORDS.test(word);
+      if (keep) out.push(word); else if (out[out.length - 1] !== '·') out.push('·');
+    });
+    return out.join(' ');
+  }).filter(Boolean);
+  let s = lines.join('\n');
+  // Start where the usage words start, when there are any.
+  const anchor = s.search(/usage|limit|quota|spending/i);
+  const start = anchor > 120 ? anchor - 120 : 0;
+  const cut = s.slice(start, start + limit);
+  return (start > 0 ? '…' : '') + cut + (start + limit < s.length ? '…' : '');
+}
+
 function captureTextSample(text, max) {
   const limit = max || 700;
   let T = (text || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();

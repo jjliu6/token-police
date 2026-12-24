@@ -358,10 +358,27 @@ await test('R custom audit dates: both real days, start ≤ end ≤ today; anyth
   const text = prompt({ lang: 'en', scope: 'custom', focus: ['friction'], from: p.from, to: p.to, tz: 'Asia/Singapore' });
   assert(text.includes('from 2026-12-28 to 2027-01-02, both days included') && text.includes('wait for my confirmation') && text.endsWith(get(ui, 'INS_AUDIT.en.rules')));
   assert.deepEqual(plain(period('7', now)), { from: '2026-12-27', to: '2027-01-02' }, 'rolling periods are unchanged');
-  const outcome = get(ui, 'insAuditOutcome');
-  const logs = [{ event: 'fill_result', outcome: 'filled', timestamp: 50 }, { event: 'fill_result', outcome: 'draft_kept', timestamp: 120 }, { event: 'fill_result', outcome: 'filled', timestamp: 130 },
-    { event: 'fill_result', outcome: 'fill_failed', timestamp: 140 }, { event: 'ask_prefilled', timestamp: 150 }, null];
-  assert.deepEqual(plain(outcome(logs, 100)), { filled: 1, kept: 1, failed: 1 }, 'only what happened after this audit was prepared');
+});
+await test('R each chat an audit opened says how it went: what the page reported, never a guess', () => {
+  const state = get(ui, 'insJobState'), settle = get(ui, 'INS_SETTLE_MS');
+  const row = { id: 'chatgpt', tabId: 7, state: 'opening', at: 1000 };
+  for (const word of ['filled', 'draft_kept', 'fill_failed', 'prompt_lost']) assert.equal(state(row, { outcome: word, open: true }, 2000), word);
+  assert.equal(state(row, { outcome: null, open: true }, 2000), 'opening', 'no report yet: still opening');
+  assert.equal(state(row, { outcome: null, open: true }, 1000 + settle + 1), 'unverified', 'no report in time: not confirmed, not “filled”');
+  assert.equal(state(row, { outcome: null, open: false }, 2000), 'closed');
+  assert.equal(state(row, { outcome: 'filled', open: false }, 2000), 'filled', 'what was reported stands after the tab is closed');
+  assert.equal(state(row, undefined, 2000), 'opening');
+  assert.equal(state(row, { outcome: 'sent', open: true }, 2000), 'opening', 'an unknown word is not taken as success');
+  assert.equal(state({ ...row, state: 'noopen', tabId: null }, { outcome: 'filled', open: true }, 2000), 'noopen');
+  const sum = get(ui, 'insAuditSummary');
+  const jobs = (...states) => states.map((s, i) => ({ id: 'a' + i, state: s }));
+  assert.equal(sum(jobs('filled', 'filled')).bad, false);
+  assert.equal(sum(jobs('filled', 'draft_kept')).bad, true, 'one kept draft is said, even if the others were filled');
+  assert.equal(sum(jobs('filled', 'fill_failed')).bad, true);
+  assert.equal(sum(jobs('filled', 'opening')), null, 'nothing is summed up while a chat is still opening');
+  assert.equal(sum(jobs('filled', 'unverified')), null, 'and “all filled” is never said with one unconfirmed');
+  const b = get(ui, 'insBuild')([{ timestamp: new Date(2026, 11, 23, 9).getTime(), event: 'audit_prepare', targets: ['chatgpt'] }], {});
+  assert.equal(b.days['2026-12-23'].items[0].stage, 'opened', 'an audit in the activity list says a chat was opened, not that it was prepared');
 });
 await test('R a prompt waiting for a tab that is gone is dropped; one whose tab is open is kept', () => {
   const prune = get(core, 'pruneDispatchPending');

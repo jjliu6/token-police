@@ -29,13 +29,13 @@ const INS_STR = {
     record: 'Record my actions on this device', exportLog: 'Export', clearLog: 'Clear', cleared: 'Activity record cleared.',
     analytics: 'Open quota analytics', analyticsNote: 'Quota history, trends and the quota heat map open in a tab, as before.',
     t_ask: 'Ask multiple AIs', t_review: 'Cross-check (whole session)', t_audit: 'Usage audit', t_custom: 'Custom check', t_check: 'Check',
-    s_prefilled: 'prepared, not confirmed sent', s_sent: 'opened with auto-send', s_byhand: 'handed over by hand', s_reply: 'reply collected', s_returned: 'brought back',
+    s_prefilled: 'prepared, not confirmed sent', s_opened: 'chat opened', s_sent: 'opened with auto-send', s_byhand: 'handed over by hand', s_reply: 'reply collected', s_returned: 'brought back',
     audit: 'Usage audit', auditNote: 'Token Police only prepares the request. The AI reads its own history and writes the review; what it can see varies.',
     scope: 'Scope', sc_chat: 'This chat', sc_7: 'Past 7 days', sc_30: 'Past 30 days', sc_custom: 'Custom dates', from: 'From', to: 'To', needDates: 'Pick a start and an end date. The start cannot be after the end, and neither can be after today.', who: 'Whose history', focus: 'Focus',
     f_use: 'What I used AI for', f_friction: 'Friction', f_repeat: 'Repeated effort', f_output: 'Output quality', f_next: 'Next steps',
     needFocus: 'Pick at least one focus.', needWho: 'Pick an AI.', preview: 'Exact prompt', copy: 'Copy prompt', copied: 'Copied. Paste it and send it yourself.', copyFail: 'Could not copy. Select the text in “Exact prompt” and copy it by hand.',
     chatHow: 'Paste it into the conversation you want reviewed. Nothing is opened and no chat is read.',
-    prep1: 'Prepare audit in {name}', prepN: 'Prepare {n} audits', prepNote: 'Opens a new chat with the prompt filled in. You send it. Each AI may see the draft once it is filled.', opened: 'Opening {n}. The prompt goes in once the page is ready. Nothing is sent.', filled: 'Filled in, not sent: {n}.', kept: 'A chat that was opened already had text in its box. Nothing was written over it. Use “Copy prompt” and paste it yourself.', notFilled: 'The prompt could not be put into a chat that was opened. Use “Copy prompt” and paste it yourself.',
+    prep1: 'Prepare audit in {name}', prepN: 'Prepare {n} audits', prepNote: 'Opens a new chat with the prompt filled in. You send it. Each AI may see the draft once it is filled.', opened: 'Opening {n}. The prompt goes in once the page is ready. Nothing is sent.', filled: 'Filled in, not sent: {n}.', statusHead: 'Each chat', st_opening: 'opening…', st_filled: 'filled in, not sent', st_draft_kept: 'text was already in the box; nothing written', st_fill_failed: 'could not be filled in', st_prompt_lost: 'changed after it was filled in; check the box', st_unverified: 'the page did not report back; not confirmed', st_closed: 'tab closed', st_noopen: 'could not be opened', view: 'Show', retry: 'Try again', kept: 'A chat that was opened already had text in its box. Nothing was written over it. Use “Copy prompt” and paste it yourself.', notFilled: 'The prompt could not be put into a chat that was opened. Use “Copy prompt” and paste it yourself.',
     mine: 'My contribution', mineNote: 'A prompt for the chat you are in: what the AI first proposed, where you stepped in and why, what changed, and what is still unverified. No percentages.', mineCopy: 'Copy prompt for this chat',
   },
   zh: {
@@ -48,13 +48,13 @@ const INS_STR = {
     record: '在本机记录我的操作', exportLog: '导出', clearLog: '清除', cleared: '活动记录已清除。',
     analytics: '打开额度分析', analyticsNote: '额度历史、趋势和额度热力图仍在单独的标签页里，和以前一样。',
     t_ask: '同时问多个 AI', t_review: '交叉检查（整段会话）', t_audit: '使用复盘', t_custom: '自定义检查', t_check: '检查',
-    s_prefilled: '已准备，未确认发送', s_sent: '已打开并自动发送', s_byhand: '已手动交接', s_reply: '已取回回复', s_returned: '已带回原对话',
+    s_prefilled: '已准备，未确认发送', s_opened: '已打开对话', s_sent: '已打开并自动发送', s_byhand: '已手动交接', s_reply: '已取回回复', s_returned: '已带回原对话',
     audit: '使用复盘', auditNote: 'Token Police 只负责准备请求。由 AI 读取它自己的历史并写出复盘；它能看到多少因平台而异。',
     scope: '范围', sc_chat: '当前对话', sc_7: '最近 7 天', sc_30: '最近 30 天', sc_custom: '自定义日期', from: '从', to: '到', needDates: '请选择开始和结束日期。开始不能晚于结束，两者都不能晚于今天。', who: '看谁的历史', focus: '关注点',
     f_use: '我用 AI 做了什么', f_friction: '协作摩擦', f_repeat: '重复劳动', f_output: '产出质量', f_next: '下一步',
     needFocus: '至少选一个关注点。', needWho: '请选一个 AI。', preview: '完整提示词', copy: '复制提示词', copied: '已复制。请粘贴后由你自己发送。', copyFail: '复制失败。请在“完整提示词”里选中文字手动复制。',
     chatHow: '把它粘贴到你想复盘的那段对话里。不会打开任何页面，也不会读取聊天内容。',
-    prep1: '在 {name} 里准备复盘', prepN: '准备 {n} 份复盘', prepNote: '会打开新对话并填好提示词，由你发送。填入后，对应的 AI 可能读到这段草稿。', opened: '正在打开 {n} 个对话。页面就绪后填入提示词，不会发送。', filled: '已填入、未发送：{n} 个。', kept: '打开的对话输入框里已经有内容，没有覆盖。请用“复制提示词”自己粘贴。', notFilled: '提示词没能填进打开的对话。请用“复制提示词”自己粘贴。',
+    prep1: '在 {name} 里准备复盘', prepN: '准备 {n} 份复盘', prepNote: '会打开新对话并填好提示词，由你发送。填入后，对应的 AI 可能读到这段草稿。', opened: '正在打开 {n} 个对话。页面就绪后填入提示词，不会发送。', filled: '已填入、未发送：{n} 个。', statusHead: '各对话的状态', st_opening: '正在打开…', st_filled: '已填入，未发送', st_draft_kept: '输入框里已有内容，没有写入', st_fill_failed: '没能填入', st_prompt_lost: '填入后内容变了，请检查输入框', st_unverified: '页面没有回报，是否填入未确认', st_closed: '标签页已关闭', st_noopen: '没能打开', view: '查看', retry: '重试', kept: '打开的对话输入框里已经有内容，没有覆盖。请用“复制提示词”自己粘贴。', notFilled: '提示词没能填进打开的对话。请用“复制提示词”自己粘贴。',
     mine: '我的贡献', mineNote: '给你当前对话的一段提示词：AI 最初的建议、你在哪里介入及理由、之后的变化，以及还未验证的结果。不给百分比。', mineCopy: '复制给当前对话的提示词',
   },
   fr: {
@@ -67,13 +67,13 @@ const INS_STR = {
     record: 'Enregistrer mes actions sur cet appareil', exportLog: 'Exporter', clearLog: 'Effacer', cleared: 'Relevé d’activité effacé.',
     analytics: 'Ouvrir les analyses de quota', analyticsNote: 'Historique, tendances et carte de chaleur des quotas s’ouvrent dans un onglet, comme avant.',
     t_ask: 'Demander à plusieurs IA', t_review: 'Contre-expertise (session entière)', t_audit: 'Bilan d’usage', t_custom: 'Vérification personnalisée', t_check: 'Vérification',
-    s_prefilled: 'préparé, envoi non confirmé', s_sent: 'ouvert avec envoi automatique', s_byhand: 'transmis à la main', s_reply: 'réponse récupérée', s_returned: 'rapporté',
+    s_prefilled: 'préparé, envoi non confirmé', s_opened: 'discussion ouverte', s_sent: 'ouvert avec envoi automatique', s_byhand: 'transmis à la main', s_reply: 'réponse récupérée', s_returned: 'rapporté',
     audit: 'Bilan d’usage', auditNote: 'Token Police prépare seulement la demande. L’IA lit son propre historique et rédige le bilan ; ce qu’elle peut voir varie.',
     scope: 'Périmètre', sc_chat: 'Cette discussion', sc_7: '7 derniers jours', sc_30: '30 derniers jours', sc_custom: 'Dates au choix', from: 'Du', to: 'Au', needDates: 'Choisis une date de début et une date de fin. Le début ne peut pas suivre la fin, et aucune ne peut dépasser aujourd’hui.', who: 'Historique de', focus: 'Axes',
     f_use: 'Mes usages de l’IA', f_friction: 'Frictions', f_repeat: 'Efforts répétés', f_output: 'Qualité des résultats', f_next: 'Prochaines étapes',
     needFocus: 'Choisissez au moins un axe.', needWho: 'Choisissez une IA.', preview: 'Prompt exact', copy: 'Copier le prompt', copied: 'Copié. Collez-le et envoyez-le vous-même.', copyFail: 'Copie impossible. Sélectionnez le texte dans « Prompt exact » et copiez-le à la main.',
     chatHow: 'Collez-le dans la conversation à analyser. Rien n’est ouvert et aucune discussion n’est lue.',
-    prep1: 'Préparer le bilan dans {name}', prepN: 'Préparer {n} bilans', prepNote: 'Ouvre une nouvelle discussion avec le prompt rempli. Vous l’envoyez. Chaque IA peut lire le brouillon une fois rempli.', opened: 'Ouverture : {n}. Le prompt est placé quand la page est prête. Rien n’est envoyé.', filled: 'Rempli, non envoyé : {n}.', kept: 'Une discussion ouverte avait déjà du texte dans sa zone de saisie. Rien n’a été écrasé. Utilise « Copier le prompt » et colle-le toi-même.', notFilled: 'Le prompt n’a pas pu être placé dans une discussion ouverte. Utilise « Copier le prompt » et colle-le toi-même.',
+    prep1: 'Préparer le bilan dans {name}', prepN: 'Préparer {n} bilans', prepNote: 'Ouvre une nouvelle discussion avec le prompt rempli. Vous l’envoyez. Chaque IA peut lire le brouillon une fois rempli.', opened: 'Ouverture : {n}. Le prompt est placé quand la page est prête. Rien n’est envoyé.', filled: 'Rempli, non envoyé : {n}.', statusHead: 'Chaque discussion', st_opening: 'ouverture…', st_filled: 'rempli, non envoyé', st_draft_kept: 'la zone contenait déjà du texte ; rien n’a été écrit', st_fill_failed: 'n’a pas pu être rempli', st_prompt_lost: 'modifié après le remplissage ; vérifie la zone', st_unverified: 'la page n’a rien signalé ; non confirmé', st_closed: 'onglet fermé', st_noopen: 'n’a pas pu être ouvert', view: 'Voir', retry: 'Réessayer', kept: 'Une discussion ouverte avait déjà du texte dans sa zone de saisie. Rien n’a été écrasé. Utilise « Copier le prompt » et colle-le toi-même.', notFilled: 'Le prompt n’a pas pu être placé dans une discussion ouverte. Utilise « Copier le prompt » et colle-le toi-même.',
     mine: 'Ma contribution', mineNote: 'Un prompt pour la discussion en cours : ce que l’IA proposait, où vous êtes intervenu et pourquoi, ce qui a changé, et ce qui reste non vérifié. Sans pourcentages.', mineCopy: 'Copier le prompt pour cette discussion',
   },
 };
@@ -132,7 +132,8 @@ function insBuild(logs, opts) {
     const key = insDayKey(d);
     const day = days[key] || (days[key] = { count: 0, items: [] });
     const task = e.event === 'dispatch_send' ? 'ask' : e.event === 'crosscheck_send' ? 'review' : e.event === 'audit_prepare' ? 'audit' : (e.task || 'check');
-    const stage = e.stage || (e.autoSend ? 'sent' : 'prefilled');
+    // An audit entry records that chats were opened; whether each was filled is on the audit card.
+    const stage = e.stage || (e.event === 'audit_prepare' ? 'opened' : e.autoSend ? 'sent' : 'prefilled');
     day.items.push({ t: e.timestamp, hour: d.getHours(), task, stage, who, source: e.source || '', start });
     if (start) day.count += 1;
     if (first == null || e.timestamp < first) first = e.timestamp;
@@ -193,7 +194,7 @@ function insCustomRange(from, to, now) {
 }
 
 const insUi = { open: false, mode: 'days', page: 0, platform: '', day: '', hour: -1, logs: [], off: false, note: '', noteBad: false,
-  audit: { scope: '30', focus: INS_FOCUS.slice(), who: [], from: '', to: '', busy: false, at: 0, n: 0 } };
+  audit: { scope: '30', focus: INS_FOCUS.slice(), who: [], from: '', to: '', busy: false, at: 0, n: 0, jobs: [], timer: null } };
 
 const insNode = (tag, props, ...kids) => askNode(tag, props, ...kids);
 const insName = (id) => { const a = dispatchById(id); return a ? a.name : id; };
@@ -297,6 +298,72 @@ function insCopy(text) {
 
 // History audits open a new chat per chosen AI with the request filled in.
 // Prefill only, whatever Dispatch's own auto-send switch says.
+// One row per chat the audit opened: { id, tabId, state, at }. A row moves from
+// "opening" to what the page reported — filled, a draft was there, could not be
+// filled — or, when nothing comes back in time, to "not confirmed".
+const INS_SETTLE_MS = 45000;
+const INS_DONE = ['filled', 'draft_kept', 'fill_failed', 'prompt_lost', 'unverified', 'closed', 'noopen'];
+function insJobState(row, got, now) {
+  if (row.state === 'noopen') return 'noopen';
+  const word = got && got.outcome;
+  if (word === 'filled' || word === 'draft_kept' || word === 'fill_failed' || word === 'prompt_lost') return word;
+  if (got && got.open === false) return 'closed';
+  return now - row.at > INS_SETTLE_MS ? 'unverified' : 'opening';
+}
+function insAuditSummary(jobs) {
+  const count = (state) => jobs.filter((j) => j.state === state).length;
+  if (count('draft_kept')) return { text: insT('kept'), bad: true };
+  if (count('fill_failed') || count('noopen') || count('prompt_lost')) return { text: insT('notFilled'), bad: true };
+  if (jobs.length && count('filled') === jobs.length) return { text: insT('filled', { n: jobs.length }), bad: false };
+  return null;
+}
+function insWatch() {
+  const a = insUi.audit;
+  if (a.timer) { clearTimeout(a.timer); a.timer = null; }
+  const pending = a.jobs.filter((j) => j.state === 'opening' && j.tabId != null);
+  if (!pending.length) return;
+  a.timer = setTimeout(() => {
+    a.timer = null;
+    chrome.runtime.sendMessage({ type: 'dispatchOutcomes', tabIds: a.jobs.map((j) => j.tabId).filter((id) => id != null) }, (got) => {
+      void chrome.runtime.lastError;
+      const now = Date.now();
+      let changed = false;
+      a.jobs.forEach((row) => {
+        if (INS_DONE.includes(row.state)) return;
+        const next = insJobState(row, got && got[row.tabId], now);
+        if (next !== row.state) { row.state = next; changed = true; }
+      });
+      if (changed) {
+        const sum = insAuditSummary(a.jobs);
+        if (sum) { insUi.note = sum.text; insUi.noteBad = sum.bad; }
+        renderInsights();
+      }
+      insWatch();
+    });
+  }, 1200);
+}
+function insOpenJobs(agents, text, replace) {
+  const a = insUi.audit;
+  const jobs = agents.map((agent) => makeDispatchJob(agent, text, '', false, false));
+  a.busy = true; a.at = Date.now(); a.n = jobs.length;
+  const rows = agents.map((agent) => ({ id: agent.id, tabId: null, state: 'opening', at: Date.now() }));
+  a.jobs = replace ? a.jobs.map((row) => rows.find((r) => r.id === row.id) || row) : rows;
+  renderInsights();
+  // One AI: its chat opens in front, since that is where the user sends from. Several: in the background, as Dispatch does.
+  chrome.runtime.sendMessage(jobs.length === 1 ? { type: 'reviewOpen', job: jobs[0] } : { type: 'dispatchOpen', jobs, tile: false }, (opened) => {
+    void chrome.runtime.lastError;
+    a.busy = false;
+    const list = Array.isArray(opened) ? opened : opened && Array.isArray(opened.opened) ? opened.opened : opened && opened.tabId != null ? [opened] : [];
+    rows.forEach((row, i) => {
+      const hit = list.find((o) => o && o.agentId === row.id) || list[i];
+      row.tabId = hit && hit.tabId != null ? hit.tabId : null;
+      row.at = Date.now();
+      if (row.tabId == null) row.state = 'noopen';
+    });
+    insSay(insT('opened', { n: rows.filter((r) => r.tabId != null).length }));
+    insWatch();
+  });
+}
 function insPrepare() {
   const a = insUi.audit;
   // One press, one set of chats.
@@ -305,35 +372,28 @@ function insPrepare() {
   if (!text) { insSay(insT('needFocus'), true); return; }
   const agents = a.who.map(dispatchById).filter((x) => x && canDispatch(x) && agentKind(x) === 'chat');
   if (!agents.length) { insSay(insT('needWho'), true); return; }
-  const jobs = agents.map((agent) => makeDispatchJob(agent, text, '', false, false));
   if (typeof tpAskLog === 'function') tpAskLog('audit_prepare', { kind: a.scope, targets: agents.map((x) => x.id), count: agents.length, promptChars: text.length });
-  // One AI: its chat opens in front, since that is where the user sends from. Several: in the background, as Dispatch does.
-  a.busy = true; a.at = Date.now(); a.n = jobs.length;
-  renderInsights();
-  chrome.runtime.sendMessage(jobs.length === 1 ? { type: 'reviewOpen', job: jobs[0] } : { type: 'dispatchOpen', jobs, tile: false }, (opened) => {
-    void chrome.runtime.lastError;
-    a.busy = false;
-    insSay(insT('opened', { n: Array.isArray(opened) ? opened.length : jobs.length }));
-  });
+  insOpenJobs(agents, text, false);
 }
-
-// How the chats opened for the last audit took the prompt, from the local
-// record of fill outcomes. A draft that was already there is said first.
-function insAuditOutcome(logs, since) {
-  const out = { filled: 0, kept: 0, failed: 0 };
-  (logs || []).forEach((e) => {
-    if (!e || e.event !== 'fill_result' || !(e.timestamp >= since)) return;
-    if (e.outcome === 'draft_kept') out.kept += 1; else if (e.outcome === 'fill_failed') out.failed += 1; else if (e.outcome === 'filled') out.filled += 1;
-  });
-  return out;
-}
-function insAuditNote() {
+// One chat again, on its own: a new chat in front. The others are left as they are.
+function insRetry(id) {
   const a = insUi.audit;
-  if (!a.at || Date.now() - a.at > 120000) return;
-  const got = insAuditOutcome(insUi.logs, a.at);
-  if (got.kept) { insUi.note = insT('kept'); insUi.noteBad = true; }
-  else if (got.failed) { insUi.note = insT('notFilled'); insUi.noteBad = true; }
-  else if (got.filled) { insUi.note = insT('filled', { n: got.filled }); insUi.noteBad = false; }
+  if (a.busy) return;
+  const text = insAuditText();
+  const agent = dispatchById(id);
+  if (!text || !agent || !canDispatch(agent)) { insSay(insT('needFocus'), true); return; }
+  insOpenJobs([agent], text, true);
+}
+function insStatus() {
+  const a = insUi.audit;
+  if (!a.jobs.length) return null;
+  return insNode('div', { class: 'ins-status', id: 'ins-status' },
+    insNode('p', { class: 'ask-grp', text: insT('statusHead') }),
+    a.jobs.map((row) => insNode('div', { class: 'ins-job' + (['draft_kept', 'fill_failed', 'prompt_lost', 'noopen', 'closed'].includes(row.state) ? ' bad' : row.state === 'filled' ? ' ok' : ''), id: 'ins-job-' + row.id, 'data-state': row.state },
+      insNode('div', { class: 'ins-job-main' }, insNode('b', { text: insName(row.id) }), insNode('span', { text: insT('st_' + row.state) })),
+      insNode('div', { class: 'ins-job-acts' },
+        row.tabId != null && row.state !== 'closed' ? insNode('button', { type: 'button', class: 'ins-link', id: 'ins-view-' + row.id, text: insT('view'), on: { click: () => chrome.runtime.sendMessage({ type: 'dispatchFocus', tabId: row.tabId }, () => void chrome.runtime.lastError) } }) : null,
+        row.state !== 'opening' && row.state !== 'filled' ? insNode('button', { type: 'button', class: 'ins-link', id: 'ins-retry-' + row.id, disabled: a.busy, text: insT('retry'), on: { click: () => insRetry(row.id) } }) : null))));
 }
 
 function insAudit() {
@@ -368,6 +428,7 @@ function insAudit() {
     insNode('div', { class: 'ask-actions' },
       hist ? insNode('button', { type: 'button', class: 'btn ask-go', id: 'ins-prepare', disabled: !text || !n || a.busy, text: n === 1 ? insT('prep1', { name: insName(a.who[0]) }) : n ? insT('prepN', { n }) : insT('needWho'), on: { click: insPrepare } }) : null,
       insNode('button', { type: 'button', class: 'btn' + (hist ? '' : ' ask-go'), id: 'ins-copy', disabled: !text, text: insT('copy'), on: { click: () => insCopy(text) } })),
+    hist ? insStatus() : null,
     insNode('p', { class: 'ask-fine', id: 'ins-audit-how', text: hist ? insT('prepNote') : insT('chatHow') }));
 }
 
@@ -436,7 +497,7 @@ function setInsightsOpen(on, section) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.uiLang) setTimeout(renderInsights, 0);
-    if (insUi.open && (changes.featureLogs || changes.featureLogOff)) insLoad(() => { insAuditNote(); renderInsights(); });
+    if (insUi.open && (changes.featureLogs || changes.featureLogOff)) insLoad(renderInsights);
   });
   renderInsights();
 })();

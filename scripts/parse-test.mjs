@@ -275,6 +275,14 @@ const { learnGrokApiMap, readGrokApiMap, grokFormatReset, grokParseResetMs, clas
   check('sample: email removed', /\[email\]/.test(sample) && !/example\.com/.test(sample), true);
   check('sample: blank lines squeezed', /\n\n/.test(sample), false);
   check('sample: capped', captureTextSample('x'.repeat(5000)).length <= 702, true);
+  // What the log keeps of a failed read: usage words, numbers and dates. No other word.
+  const shape = ctx.captureShape('Account\njane.doe@example.com\nProject Falcon notes for Maria\n\nWeekly limit\nResets Sep 6 at 8:29 AM\n9% used\nCurrent usage 44% used, $23.50 of $40 included');
+  check('shape: usage wording kept', /Weekly limit\nResets Sep 6 at 8:29 AM\n9% used\nCurrent usage 44% used \$23\.50 of \$40 included/.test(shape), true);
+  check('shape: no name, title or address survives', /jane|example|Falcon|Maria|Account|notes/i.test(shape), false);
+  check('shape: other words collapse to one dot a run', /· ·/.test(shape), false);
+  check('shape: capped', ctx.captureShape('Weekly limit 9% used '.repeat(900)).length <= 702, true);
+  check('shape: empty in, empty out', ctx.captureShape(''), '');
+  check('shape: Chinese and French prose is not kept either', /我们|项目|bonjour|réunion/i.test(ctx.captureShape('我们的项目计划 bonjour réunion\nWeekly limit 9% used')), false);
 }
 
 const { parseCursorDashboard } = ctx;

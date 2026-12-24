@@ -332,7 +332,7 @@ function failureDetail(id, text) {
   if (id === 'claude-code' || id === 'grok-build') {
     const markers = text.match(/Your usage|Current session|This week|All models|Fresh week|SuperGrok|Total Usage|Resets|\d{1,3}\s*%/gi) || [];
     bits.push('markers=' + JSON.stringify(markers.slice(0, 12)));
-  } else bits.push('text=' + JSON.stringify(captureTextSample(text)));
+  } else bits.push('shape=' + JSON.stringify(captureShape(text)));
   return bits.join('; ').slice(0, 1500);
 }
 
@@ -567,7 +567,15 @@ function grokRestListen() {
   window.addEventListener('message', (ev) => {
     if (!isGrokUsagePage() || closing) return;
     if (ev.source !== window || !ev.data || ev.data.__tokenPolice !== 'grok-rest') return;
+    if (ev.origin && ev.origin !== location.origin) return;
     const c = ev.data;
+    // Anything on the page can post a message that looks like the tap's. Only
+    // plain, bounded fields get further; the request itself is checked below.
+    if (typeof c.url !== 'string' || c.url.length > 400) return;
+    if (c.text != null && (typeof c.text !== 'string' || c.text.length > 300000)) return;
+    if (c.method != null && typeof c.method !== 'string') return;
+    if (c.body != null && c.body !== false && (typeof c.body !== 'string' || c.body.length > 128)) return;
+    if (c.status != null && typeof c.status !== 'number') return;
     let label = '';
     try { const u = new URL(c.url); label = (u.hostname === L().hostname ? '' : u.hostname) + u.pathname; } catch (e) { label = String(c.url || ''); }
     if (grokRest.seen.length >= 150 || !/usage|quota|limit|consumption|billing/i.test(label)) return;

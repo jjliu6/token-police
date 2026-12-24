@@ -588,6 +588,22 @@ for (const [name, cfg, keep] of [['a draft already in the box', { draft: 'MY-DRA
     assert.equal(got, keep, 'the draft is as it was: ' + got.slice(0, 80));
     assert.equal((await h.site(B)).sends, 0);
     assert(((await h.local()).featureLogs || []).some((e) => e.event === 'fill_result' && e.outcome === 'draft_kept'), 'and the outcome is recorded as such');
+    // The card says so for that chat, with the activity record switched off too, and offers to try again.
+    await h.panel.bringToFront();
+    await h.panel.waitForSelector('#ins-job-chatgpt[data-state="draft_kept"]', { timeout: 15000 });
+    assert.equal(await h.panel.innerText('#ins-job-chatgpt span'), await ui(h, () => insT('st_draft_kept')));
+    assert.equal(await h.panel.innerText('#ins-note'), await ui(h, () => insT('kept')));
+    await h.worker.evaluate(() => chrome.storage.local.set({ featureLogOff: true }));
+    h.serveReviewer('chatgpt', {});
+    const again = tabSoon(h);
+    await h.panel.click('#ins-retry-chatgpt');
+    const C = await again;
+    await C.waitForFunction(() => window.site && site.model.includes('等我确认'), null, { timeout: 20000 });
+    await h.panel.bringToFront();
+    await h.panel.waitForSelector('#ins-job-chatgpt[data-state="filled"]', { timeout: 15000 });
+    assert.equal(await h.panel.locator('#ins-status .ins-job').count(), 1, 'the same row, now filled');
+    assert.equal(await model(h, B), keep, 'and the first chat still has its draft');
+    assert.deepEqual([(await h.site(C)).sends, (await h.site(B)).sends], [0, 0]);
   }, { fresh: true });
 }
 add('R10', 'an editor that only takes a paste gets a Dispatch prompt whole', async (h) => {
@@ -620,6 +636,41 @@ add('R2', 'from the badge at the bottom of a long page: no warning for being scr
   const got = await model(h, B);
   assert(got.includes(A73) && got.includes(B94) && got.includes(S4) && got.includes('第 1 至 4 条') && !got.includes('更早的消息可能没有包含'), got.slice(0, 200));
   assert.deepEqual([(await h.site(A)).sends, (await h.site(A)).writes], [0, 0]);
+}, { fresh: true });
+add('R9', 'bring back to a conversation whose beginning is only on the page while it is scrolled to the top', async (h) => {
+  await withBadge(h);
+  const A = await source(h, 'claude-chat', FOUR); h.serveReviewer('gemini', { reply: ['<p>Gemini view. TOP-BACK-5</p>'] });
+  await lazy(A, 'unload');
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  assert.deepEqual([(await cover(h)).n, (await cover(h)).start], [4, 'reached']);
+  const B = await h.fill('gemini');
+  await h.send(B); await answered(B);
+  assert.equal(await A.evaluate(() => document.querySelectorAll('#log .turn').length), 2, 'the page has dropped its beginning again');
+  const where = await A.evaluate(() => document.querySelector('main').scrollTop);
+  await B.bringToFront(); await B.waitForTimeout(2600);
+  await axClick(h, B, '带回 Claude');
+  await A.waitForFunction(() => window.site && site.model.includes('TOP-BACK-5'), null, { timeout: 25000 }).catch(async () => { throw new Error('not brought back: ' + JSON.stringify({ phase: await h.phase(), reason: await h.reason() })); });
+  assert.equal((await h.site(A)).sends, 0);
+  // The page goes back once the write has been read back and confirmed.
+  await A.waitForFunction(() => document.querySelector('main').scrollTop > 100, null, { timeout: 8000 }).catch(() => {});
+  const after = await A.evaluate(() => document.querySelector('main').scrollTop);
+  assert(Math.abs(after - where) < 400, `the page is back where it was: ${where} → ${after}`);
+  // A beginning that really changed is still refused: the first message is edited, then the same again.
+  h.serveReviewer('gemini', { reply: ['<p>Second view. NOT-BACK-6</p>'] });
+  await h.panel.bringToFront();
+  if (await h.panel.isVisible('#rt-again')) await h.panel.click('#rt-again');
+  await A.evaluate(() => { site.type(''); });
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  const B2 = await h.fill('gemini');
+  await h.send(B2); await answered(B2);
+  await A.evaluate(() => { const main = document.querySelector('main'); main.scrollTop = 0; });
+  await A.waitForTimeout(200);
+  await A.evaluate(() => { document.querySelector('#log .turn p').textContent = 'A different first message now.'; const main = document.querySelector('main'); main.scrollTop = main.scrollHeight; });
+  await A.waitForTimeout(200);
+  await B2.bringToFront(); await B2.waitForTimeout(2600);
+  await axClick(h, B2, '带回 Claude');
+  await B2.waitForTimeout(4000);
+  assert.equal(await model(h, A), '', 'nothing is written into a conversation whose beginning is no longer what was read');
 }, { fresh: true });
 add('R4', 'four tasks are already waiting: a fifth is refused with the reason, and none of the four is pushed out', async (h) => {
   const A = await source(h, 'chatgpt', FOUR); h.serveReviewer('gemini'); h.serveReviewer('grok-build');
@@ -859,6 +910,12 @@ add('D1', 'Usage audit and My contribution: a prompt to copy for this chat; a ne
   await B.waitForFunction(() => window.site && site.model.includes('等我确认'), null, { timeout: 20000 }).catch(async () => { throw new Error('audit not filled: ' + B.url() + ' ' + JSON.stringify(h.requests.slice(-6)) + JSON.stringify(h.errors.slice(-4)) + ' ' + JSON.stringify(await B.evaluate(() => (window.site ? site.model.slice(0, 200) : document.title)))); });
   await B.waitForTimeout(2500);
   assert.equal((await h.site(B)).sends, 0, 'prefill only, even with Dispatch auto-send switched on');
+  // The card says how that chat went, from what the page itself reported.
+  await h.panel.bringToFront();
+  await h.panel.waitForSelector('#ins-status [data-state="filled"]', { timeout: 15000 });
+  assert.equal(await h.panel.locator('#ins-status .ins-job').count(), 1);
+  assert(await h.panel.isHidden('[id^="ins-retry-"]').catch(() => true), 'a chat that was filled has nothing to retry');
+  assert(await h.panel.isVisible('[id^="ins-view-"]'));
   const mine = await ui(h, () => askT('mine'));
   assert(mine.includes('引用我的原话') && mine.includes('未验证') && mine.includes('不要给出百分比'), 'my contribution: interventions, reasons, changes, unverified; no percentage');
 }, { fresh: true });

@@ -724,8 +724,41 @@ if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.ad
 // records come from this extension's own pages: the side panel and Analytics.
 // A script inside a web page is not one of them, this extension's included —
 // if such a page were ever taken over, it could not use these.
-const OWN_PAGE_ONLY = ['dispatchOpen', 'dispatchFocus', 'dispatchLiveTabs', 'dispatchCloseTabs', 'captureConversation', 'reviewOpen',
+const OWN_PAGE_ONLY = ['dispatchOpen', 'dispatchFocus', 'dispatchLiveTabs', 'dispatchCloseTabs', 'dispatchOutcomes', 'captureConversation', 'reviewOpen',
   'refreshAll', 'clearCaptureLogs', 'clearFailureShot', 'clearFeatureLogs', 'takePanelIntent'];
+
+// How each tab that was opened with a prompt took it: one outcome word and a
+// time, by tab. No text. Kept for the browser session, so the panel can say
+// "filled", "a draft was there", "could not be filled" for each chat it opened
+// even when the activity record is switched off.
+const FILL_OUTCOME_KEEP_MS = 30 * 60 * 1000;
+let fillOutcomes = null;
+function fillOutcomesLoad() {
+  if (fillOutcomes) return Promise.resolve(fillOutcomes);
+  return new Promise((resolve) => {
+    const done = (map) => { fillOutcomes = fillOutcomes || (map && typeof map === 'object' && !Array.isArray(map) ? map : {}); resolve(fillOutcomes); };
+    try {
+      if (!chrome.storage.session) { done({}); return; }
+      chrome.storage.session.get(['fillOutcomes'], (res) => { void chrome.runtime.lastError; done(res && res.fillOutcomes); });
+    } catch (e) { done({}); }
+  });
+}
+function noteFillOutcome(tabId, outcome) {
+  if (tabId == null || typeof outcome !== 'string') return Promise.resolve();
+  return fillOutcomesLoad().then((map) => {
+    const now = Date.now();
+    Object.keys(map).forEach((key) => { if (!map[key] || !(now - map[key].at < FILL_OUTCOME_KEEP_MS)) delete map[key]; });
+    map[tabId] = { outcome: outcome.replace(/[^a-z_]/gi, '').slice(0, 40), at: now };
+    try { if (chrome.storage.session) chrome.storage.session.set({ fillOutcomes: map }, () => void chrome.runtime.lastError); } catch (e) {}
+  });
+}
+function readFillOutcomes(tabIds) {
+  return Promise.all([fillOutcomesLoad(), liveDispatchTabs(tabIds)]).then(([map, live]) => {
+    const out = {};
+    tabIds.forEach((id) => { out[id] = { outcome: map[id] ? map[id].outcome : null, open: Array.isArray(live) ? live.includes(id) : !!(live && live[id]) }; });
+    return out;
+  });
+}
 function fromOwnPage(sender) {
   if (!sender || sender.id !== chrome.runtime.id || !sender.url) return false;
   return String(sender.url).startsWith(chrome.runtime.getURL(''));
@@ -770,7 +803,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try { return sender && sender.tab && sender.tab.url ? new URL(sender.tab.url).host : ''; } catch (e) { return ''; }
     })();
     logFeature(msg.event, Object.assign({}, msg, { type: undefined, event: undefined, host: msg.host || host }));
+    if (msg.event === 'fill_result' && sender && sender.tab) noteFillOutcome(sender.tab.id, msg.outcome);
     return false;
+  }
+  if (msg && msg.type === 'dispatchOutcomes' && Array.isArray(msg.tabIds)) {
+    readFillOutcomes(msg.tabIds.filter((id) => Number.isInteger(id)).slice(0, 20)).then((out) => sendResponse(out));
+    return true;
   }
   if (msg && msg.type === 'clearFeatureLogs') {
     clearFeatureLogs().then(() => sendResponse({ ok: true }));

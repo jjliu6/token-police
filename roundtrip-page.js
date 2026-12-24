@@ -299,6 +299,22 @@
     return null;
   }
 
+  // A reply to a whole-conversation task goes back only if the conversation is
+  // still what was read, from its first message. A page that keeps its
+  // beginning loaded only while it is scrolled there would fail that check for
+  // no reason, so when the check fails the page is taken to its top, the check
+  // and the write happen there, and the caller puts the page back.
+  async function topFor(adapter, msg) {
+    if (!msg || !msg.thread) return null;
+    const gone = () => { try { const look = adapter.restoreDraft(msg); return !!look && !look.ok && look.reason === 'source_changed'; } catch (e) { return false; } };
+    // Looked at twice, a moment apart: a page lets go of what it had loaded a
+    // little after it is scrolled, not at once.
+    let missing = gone();
+    if (!missing) { await sleep(350); missing = gone(); }
+    if (!missing) return null;
+    try { return await loadEarlier(adapter); } catch (e) { return null; }
+  }
+
   // Older messages some pages only load when scrolled to. Go to the top of
   // every box the conversation sits in, as often as that brings more, and
   // hand back a way to put the page where the user had it. The caller reads
@@ -461,8 +477,11 @@
       if (!adapter) return elsewhere;
       const other = await bound(msg, true);
       if (other) return { ok: false, reason: other };
-      const look = adapter.restoreDraft(msg);
-      return look.ok ? { ok: true } : { ok: false, reason: look.reason };
+      const back = await topFor(adapter, msg);
+      try {
+        const look = adapter.restoreDraft(msg);
+        return look.ok ? { ok: true } : { ok: false, reason: look.reason };
+      } finally { if (back) { try { back(); } catch (e) {} } }
     },
 
     async rtRestore(msg) {
@@ -473,13 +492,16 @@
       const a = anchors.get(msg.runId);
       let sentIt = false;
       let unlisten = null;
-      const res = await fill(msg, () => (accountChanged(a) ? { ok: false, reason: 'account_changed' } : adapter.restoreDraft(msg)), {
-        arm: () => { unlisten = sendWatch(adapter, msg.text, (sent) => { sentIt = sentIt || sent; }); },
-        sent: () => sentIt,
-        find: () => adapter.composer(),
-      });
-      if (unlisten) unlisten();
-      return res;
+      const back = await topFor(adapter, msg);
+      try {
+        const res = await fill(msg, () => (accountChanged(a) ? { ok: false, reason: 'account_changed' } : adapter.restoreDraft(msg)), {
+          arm: () => { unlisten = sendWatch(adapter, msg.text, (sent) => { sentIt = sentIt || sent; }); },
+          sent: () => sentIt,
+          find: () => adapter.composer(),
+        });
+        if (unlisten) unlisten();
+        return res;
+      } finally { if (back) { try { back(); } catch (e) {} } }
     },
 
     // Keep an account mark for the source page once the task exists.

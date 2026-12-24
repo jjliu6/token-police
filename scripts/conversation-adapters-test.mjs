@@ -117,6 +117,7 @@ function allElements(root, acc) {
 
 function match(el, sel) {
   const s = sel.trim();
+  if (['[data-response-markdown]', '[data-bubble-text]', '[data-message-bubble]'].includes(s)) return el.getAttribute(s.slice(1, -1)) != null;
   if (/^[a-z][\w-]*$/i.test(s)) return el.tagName === s.toUpperCase();
   if (s[0] === '.' && s.indexOf('[') < 0) {
     const cls = s.slice(1);
@@ -274,6 +275,27 @@ const grokPage = docWith([
 ]);
 const grokMsgs = extractGrokMessages(grokPage);
 check(grokMsgs.length === 2 && grokMsgs[1].text.includes('Percent remaining'), `Grok turns, got ${JSON.stringify(grokMsgs)}`);
+
+for (const f of ['agents.js', 'review.js']) vm.runInContext(readFileSync(resolve(root, f), 'utf8'), ctx, { filename: f });
+const grokOptions = {
+  location: { hostname: 'grok.com', pathname: '/c/sample', href: 'https://grok.com/c/sample' },
+  document: docWith([
+    node('article', { 'data-testid': 'user-message' }, [node('span', { 'data-bubble-text': '' }, ['Question?']), node('button', {}, ['Edit'])]),
+    node('article', { 'data-testid': 'assistant-message' }, [
+      node('p', { 'data-response-markdown': '' }, ['First paragraph.']),
+      node('p', { 'data-response-markdown': '' }, ['Final paragraph.']), node('button', {}, ['Copy']),
+    ]),
+  ]),
+};
+const captured = await extractConversation(null, grokOptions);
+check(ctx.reviewHasAnswer(captured) && captured.conversation.length === 2, 'Grok needs both sides');
+const geminiJob = ctx.makeReviewJob(ctx.dispatchById('gemini'), ctx.reviewPayload(captured, ''), captured, true);
+check(geminiJob.prompt.includes('Question?') && geminiJob.prompt.includes('First paragraph.\n\nFinal paragraph.') &&
+  !/Copy|Edit/.test(geminiJob.prompt), 'Gemini receives both Grok paragraphs without controls');
+const streaming = await extractConversation(null, { ...grokOptions, document: docWith([node('button', { 'data-testid': 'stop-button' }, [])]) });
+check(!streaming.ok && streaming.reason === 'streaming', 'Grok streaming is not reviewable');
+const labelled = extractGrokMessages(docWith([node('div', { class: 'message-bubble', 'aria-label': 'Grok' }, ['Answer'])]));
+check(labelled.length === 1 && labelled[0].role === 'assistant', 'Grok label fallback');
 
 const geminiPage = docWith([
   node('user-query', {}, [node('div', { class: 'query-text' }, ['Summarize the thread.'])]),

@@ -222,11 +222,27 @@ function rtThreadMessages(spec, composer) {
 // scrolled away from its top, or a page known to drop messages as it scrolls.
 // 'reached' means no such sign was found; it is not proof.
 const RT_EARLIER = /^(load|show|view|see) (earlier|older|previous|more) (messages|history)|^(load|show) (earlier|older|more)$|加载更早|显示更早|查看更早|更早的消息|加载更多|messages précédents|messages plus anciens|charger plus/i;
+// Something that says "loading" sitting above the first message: a progress
+// bar, a busy region, a spinner. Earlier messages may be on their way.
+const RT_LOADING = '[role="progressbar"], [aria-busy="true"], mat-progress-spinner, mat-spinner, [class*="spinner" i], [class*="skeleton" i]';
+function rtLoadingAbove(first) {
+  if (!first) return false;
+  const top = first.getBoundingClientRect().top;
+  let box = first.parentElement;
+  for (let p = first.parentElement; p && p !== document.body; p = p.parentElement) { box = p; if (p.scrollHeight > p.clientHeight + 8 && /(auto|scroll)/.test(getComputedStyle(p).overflowY)) break; }
+  return qsa(box || document, RT_LOADING).some((el) => {
+    if (!rtShown(el) || el.contains(first) || first.contains(el) || el.closest(RT_BODIES)) return false;
+    const r = el.getBoundingClientRect();
+    return r.height > 0 && r.height < 240 && r.bottom <= top + 4;
+  });
+}
+
 function rtThreadStart(spec, list) {
   if (spec.virtual) return { start: 'unverified', why: 'virtual_list' };
   if (qsa(document, 'button, [role="button"], a').some((b) => rtShown(b) && !b.closest(RT_BODIES) && RT_EARLIER.test((b.innerText || b.textContent || '').trim()))) return { start: 'unverified', why: 'more_available' };
   const first = list[0] && list[0].el;
   if (!first) return { start: 'reached', why: null };
+  if (rtLoadingAbove(first)) return { start: 'unverified', why: 'more_available' };
   const away = { start: 'unverified', why: 'not_at_top' };
   // Every box the first message sits in has to be at its own top, the page
   // included: one of them scrolled is enough for something to be above it.

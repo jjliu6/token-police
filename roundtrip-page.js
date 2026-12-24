@@ -331,16 +331,27 @@
     const page = document.scrollingElement;
     const y = window.scrollY > 0 && page ? page.scrollHeight - window.scrollY : 0;
     if (!moved.length && !y) return null;
-    let count = -1;
+    // Settled means three looks in a row with the same messages, the same
+    // heights and nothing saying "loading" above the first one. Each look
+    // puts every box back at its top and lets the page know it was scrolled,
+    // since what loads above can push the view down again.
+    let seen = '';
     let same = 0;
-    for (let i = 0; i < 10 && same < 2; i++) {
+    for (let i = 0; i < 14 && same < 3; i++) {
       const now = head();
-      for (let p = now.el && now.el.parentElement; p; p = p.parentElement) if (p.scrollTop > 0) p.scrollTop = 0;
+      const boxes = [];
+      for (let p = now.el && now.el.parentElement; p; p = p.parentElement) {
+        if (p.scrollTop > 0) p.scrollTop = 0;
+        if (p.scrollHeight > p.clientHeight + 8) boxes.push(p);
+      }
       if (window.scrollY > 0) window.scrollTo(0, 0);
-      await sleep(220);
-      const n = head().n;
-      same = n === count ? same + 1 : 0;
-      count = n;
+      boxes.forEach((p) => { try { p.dispatchEvent(new Event('scroll', { bubbles: false })); } catch (e) {} });
+      await sleep(300);
+      const after = head();
+      const busy = typeof rtLoadingAbove === 'function' && rtLoadingAbove(after.el);
+      const mark = after.n + ':' + boxes.map((p) => p.scrollHeight).join(',');
+      same = !busy && mark === seen ? same + 1 : 0;
+      seen = mark;
     }
     return () => {
       moved.forEach(([p, fromEnd]) => { if (p.isConnected) p.scrollTop = Math.max(0, p.scrollHeight - fromEnd); });

@@ -476,6 +476,8 @@ add('C2', 'the branch changed (an edited message): the way back closes instead o
 //   unload: they are dropped again as soon as the page is scrolled away
 //   nested: the list is at its own top; the box around it is scrolled, and loads at its top
 //   resist: as nested, but the box around it cannot be brought to its top
+//   slow:   a "loading" bar shows at the top for two seconds before they appear
+//   stuck:  the "loading" bar never goes away and nothing arrives
 async function lazy(A, kind) {
   await A.evaluate((kind) => {
     const log = document.querySelector('#log'), main = document.querySelector('main');
@@ -485,7 +487,18 @@ async function lazy(A, kind) {
     window.lazy = { loads: 0 };
     const show = () => { if (!early[0].isConnected) { log.prepend(...early); window.lazy.loads += 1; } };
     main.style.cssText = 'display:block;height:320px;overflow:auto;flex:none;overflow-anchor:none';
-    if (kind === 'load' || kind === 'unload') {
+    if (kind === 'slow' || kind === 'stuck') {
+      log.append(fill);
+      const bar = document.createElement('div'); bar.setAttribute('role', 'progressbar'); bar.style.cssText = 'height:6px;background:#888'; bar.hidden = true;
+      log.prepend(bar);
+      let asked = false;
+      main.addEventListener('scroll', () => {
+        if (main.scrollTop >= 20 || asked) return;
+        asked = true; bar.hidden = false;
+        if (kind === 'slow') setTimeout(() => { bar.remove(); show(); }, 2000);
+      });
+      main.scrollTop = main.scrollHeight;
+    } else if (kind === 'load' || kind === 'unload') {
       log.append(fill);
       main.addEventListener('scroll', () => { if (main.scrollTop < 20) show(); else if (kind === 'unload') early.forEach((el) => el.remove()); });
       main.scrollTop = main.scrollHeight;
@@ -501,7 +514,7 @@ async function lazy(A, kind) {
 }
 const cover = (h) => ui(h, () => ({ n: rtUi.run.thread.messages.length, start: rtUi.run.thread.coverage.start, why: rtUi.run.thread.coverage.why, first: rtUi.run.thread.messages[0].text.slice(0, 40) }));
 
-for (const kind of ['load', 'unload', 'nested']) add('R2', `earlier messages that load at the top (${kind}): read whole while the page is there, then the page is put back`, async (h) => {
+for (const kind of ['load', 'unload', 'nested', 'slow']) add('R2', `earlier messages that load at the top (${kind}): read whole while the page is there, then the page is put back`, async (h) => {
   const A = await source(h, 'claude-chat', FOUR); h.serveReviewer('gemini');
   await lazy(A, kind);
   const before = await A.evaluate(() => document.querySelector('main').scrollTop);
@@ -515,6 +528,15 @@ for (const kind of ['load', 'unload', 'nested']) add('R2', `earlier messages tha
   const B = await h.fill('gemini');
   const got = await model(h, B);
   assert(got.includes(A73) && got.includes(B94) && got.includes(S4) && !got.includes('更早的消息可能没有包含'), got.slice(0, 160));
+}, { fresh: true });
+add('R3', 'earlier messages are still said to be loading when the wait runs out: not called complete', async (h) => {
+  const A = await source(h, 'claude-chat', FOUR); h.serveReviewer('gemini');
+  await lazy(A, 'stuck');
+  await task(h, A, 'second'); await h.choose('gemini'); await frozen(h);
+  const c = await cover(h);
+  assert.deepEqual([c.n, c.start, c.why], [2, 'unverified', 'more_available'], JSON.stringify(c));
+  assert(await h.panel.isVisible('#rt-coverage') && await h.panel.isDisabled('#rt-fill'));
+  assert((await h.panel.innerText('#rt-coverage')).includes(await h.text('rtCov_more_available')));
 }, { fresh: true });
 add('R3', 'the list is at its top but the page around it cannot be brought to its top: not called complete, from the card or from the badge', async (h) => {
   await withBadge(h);

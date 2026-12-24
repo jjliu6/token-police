@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "en",
   "name": "__MSG_extName__",
-  "version": "1.8.3",
+  "version": "1.9.3",
   "description": "__MSG_extDesc__",
   "action": {
     "default_title": "__MSG_extName__",
@@ -56,7 +56,7 @@
         "https://cursor.com/*",
         "https://gemini.google.com/*"
       ],
-      "js": ["float.js"],
+      "js": ["analytics-normalize.js", "quota-core.js", "agents.js", "router-core.js", "review.js", "page-bridge.js", "float.js"],
       "run_at": "document_idle",
       "all_frames": false
     },

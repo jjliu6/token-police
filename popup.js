@@ -1,2682 +1,1587 @@
-// 产品列表（名字/颜色/额度页 URL）统一放在 agents.js
-const ORDER = AGENTS.map((a) => a.id);
-const META = {};
-AGENTS.forEach((a) => { META[a.id] = a; });
+// Token Police Side Panel Controller (Recovery R1 Rebuild)
+// Single unified controller for Quotas, Ask AIs, Playbooks, Insights, Audit V1, Settings, Logs, and Share.
 
-// 抓取值来自目标网页的文本，进 innerHTML 前必须转义，防止页面内容注入面板
-const esc = (s) => ('' + s).replace(/[&<>"']/g, (c) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-));
-
-const fmtTok = (n) => {
-  if (n == null) return '';
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-  return '' + n;
-};
-const health = (p) => (p > 50 ? 'var(--good)' : p >= 20 ? 'var(--warn)' : 'var(--bad)');
-const ago = (ts) => {
-  if (!ts) return '';
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return t('justNow');
-  if (m < 60) return t('minsAgo', { n: m });
-  const h = Math.round(m / 60);
-  if (h < 24) return t('hoursAgo', { n: h });
-  return t('daysAgo', { n: Math.round(h / 24) });
+const SHARE_URLS = {
+  en: 'https://token-police.philosophie.ai/en/',
+  zh: 'https://token-police.philosophie.ai/zh/',
+  fr: 'https://token-police.philosophie.ai/fr/',
 };
 
-// 把各家五花八门的"重置时间"文字，统一解析成一个真实的日期
-function parseReset(txt, now) {
-  if (!txt) return null;
-  const t = txt.trim()
-    .replace(/\s+\((?:PT|PST|PDT|ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|UTC|GMT)\)\s*$/i, '')
-    .replace(/\s+(?:PT|PST|PDT|ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|UTC|GMT)\s*$/i, '');
-  let m;
-  // "(31 days)" 这种直接给了天数（Cursor）
-  if ((m = t.match(/\((\d+)\s*days?\)/i))) { const d = new Date(now); d.setDate(d.getDate() + +m[1]); return d; }
-  // "23 hours and 4 minutes left" / "2 days left"（Cursor 的 Grok Bot）
-  if (/\bleft\b/i.test(t)) {
-    const d = new Date(now); let hit = false, mm;
-    if ((mm = t.match(/(\d+)\s*days?/i))) { d.setDate(d.getDate() + +mm[1]); hit = true; }
-    if ((mm = t.match(/(\d+)\s*hours?/i))) { d.setHours(d.getHours() + +mm[1]); hit = true; }
-    if ((mm = t.match(/(\d+)\s*min/i))) { d.setMinutes(d.getMinutes() + +mm[1]); hit = true; }
-    if (hit) return d;
-  }
-  // "in 1 hr 58 min" / "in 2 days"（Claude 会话）
-  if ((m = t.match(/^in\s+(.+)/i))) {
-    const d = new Date(now), s = m[1]; let mm;
-    if ((mm = s.match(/(\d+)\s*day/i))) d.setDate(d.getDate() + +mm[1]);
-    if ((mm = s.match(/(\d+)\s*hr/i))) d.setHours(d.getHours() + +mm[1]);
-    if ((mm = s.match(/(\d+)\s*min/i))) d.setMinutes(d.getMinutes() + +mm[1]);
-    return d;
-  }
-  // 中文 "9月26日"
-  if ((m = t.match(/(\d+)\s*月\s*(\d+)\s*日/))) {
-    const d = new Date(now); d.setMonth(+m[1] - 1, +m[2]); d.setHours(0, 0, 0, 0);
-    if (d < now) d.setFullYear(d.getFullYear() + 1);
-    return d;
-  }
-  // "August 28, 2026 at 2:20 AM"
-  if (/\d{4}/.test(t) && /[A-Za-z]{3,}/.test(t)) {
-    const d = new Date(t.replace(/\s+at\s+/i, ' '));
-    if (!isNaN(d.getTime())) return d;
-  }
-  // "Sep 6 at 8:29 AM"（月 日 + 时间，没有年份 —— Gemini）
-  if ((m = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:\s+at\s+|,?\s+)(\d{1,2}):(\d{2})\s*([AP]M)?$/i))) {
-    // now 可能是时间戳数字，也可能是 Date，先统一成 Date 再取年份
-    const d = new Date(`${m[1]} ${m[2]}, ${new Date(now).getFullYear()} ${m[3]}:${m[4]} ${m[5] || ''}`);
-    if (!isNaN(d.getTime())) {
-      if (d < now - 86400000) d.setFullYear(d.getFullYear() + 1); // 跨年：12月看到 "Jan 3"
-      return d;
-    }
-  }
-  // "Sat 5:00 PM"（星期几 + 时间）
-  if ((m = t.match(/(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[a-z]*\s+(\d{1,2}):(\d{2})\s*([AP]M)?/i))) {
-    const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-    const target = days.indexOf(m[1].toLowerCase().slice(0, 3));
-    let h = +m[2]; const ap = (m[4] || '').toUpperCase();
-    if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
-    const d = new Date(now); d.setHours(h, +m[3], 0, 0);
-    let diff = (target - d.getDay() + 7) % 7;
-    if (diff === 0 && d <= now) diff = 7;
-    d.setDate(d.getDate() + diff);
-    return d;
-  }
-  // "6:20 PM"（只有时间）
-  if ((m = t.match(/^(\d{1,2}):(\d{2})\s*([AP]M)?$/i))) {
-    let h = +m[1]; const ap = (m[3] || '').toUpperCase();
-    if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
-    const d = new Date(now); d.setHours(h, +m[2], 0, 0);
-    if (d <= now) d.setDate(d.getDate() + 1);
-    return d;
-  }
-  return null;
-}
-
-// "reset in X 天 / X 小时"
-function untilText(d, now) {
-  if (!d) return null;
-  const ms = d - now;
-  if (ms <= 0) return t('resettingSoon');
-  const days = ms / 86400000;
-  if (days >= 1) return t('resetInDays', { n: Math.round(days) });
-  const hrs = ms / 3600000;
-  if (hrs >= 1) return t('resetInHours', { n: Math.round(hrs) });
-  return t('resetInMins', { n: Math.max(1, Math.round(ms / 60000)) });
-}
-
-// 科学的判断：要有足够历史、并且拿"预计见底时间"和"真实重置时间"比，才敢说够不够
-function verdict(seg0, resetDate, now) {
-  if (!seg0 || seg0.length < 3) return { text: t('burnCollecting'), color: 'var(--muted)' };
-  seg0 = seg0.slice().sort((a, b) => a.t - b.t);
-  let start = 0;
-  for (let i = 1; i < seg0.length; i++) { if (seg0[i].pct > seg0[i - 1].pct + 2) start = i; } // 涨上去=重置过
-  const seg = seg0.slice(start);
-  const a = seg[0], b = seg[seg.length - 1];
-  const span = (b.t - a.t) / 3600000; // 小时
-  if (seg.length < 3 || span < 4) return { text: t('burnCollecting'), color: 'var(--muted)' };
-  const perH = (a.pct - b.pct) / span;
-  const perDay = perH * 24;
-  if (perH < 0.1) return { text: t('burnBarely'), color: 'var(--ink2)' };
-  const h2z = b.pct / perH; // 还能撑多少小时到 0
-  const h2r = resetDate ? (resetDate - now) / 3600000 : null; // 离重置多少小时
-  if (h2r != null && h2z > h2r) return { text: t('burnTillReset', { n: perDay.toFixed(0) }), color: 'var(--good)' };
-  const eta = h2z < 48 ? t('burnEmptyHours', { n: Math.round(h2z) }) : t('burnEmptyDays', { n: Math.round(h2z / 24) });
-  const color = h2r != null ? 'var(--bad)' : (h2z < 24 ? 'var(--bad)' : h2z < 72 ? 'var(--warn)' : 'var(--ink2)');
-  return { text: t('burnLine', { n: perDay.toFixed(0), eta }) + (h2r != null ? t('burnBefore') : ''), color };
-}
-
-// 各产品的小标记（简约几何图形，不是官方 logo 的精确复制）
-function logo(id, c) {
-  if (id === 'claude-code') {
-    let ls = '';
-    for (let i = 0; i < 12; i++) { const a = i * 30 * Math.PI / 180; ls += `<line x1="${(10 + 3.6 * Math.cos(a)).toFixed(1)}" y1="${(10 + 3.6 * Math.sin(a)).toFixed(1)}" x2="${(10 + 8.4 * Math.cos(a)).toFixed(1)}" y2="${(10 + 8.4 * Math.sin(a)).toFixed(1)}"/>`; }
-    return `<svg width="20" height="20"><g stroke="${c}" stroke-width="1.4" stroke-linecap="round">${ls}</g></svg>`;
-  }
-  if (id === 'codex') return `<svg width="20" height="20" fill="none" stroke="${c}" stroke-width="1.6"><polygon points="10,3 16,6.5 16,13.5 10,17 4,13.5 4,6.5"/><circle cx="10" cy="10" r="2.2"/></svg>`;
-  if (id === 'grok-build') return `<svg width="20" height="20" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="3.5" width="13" height="13" rx="4"/><line x1="7.5" y1="12.5" x2="12.5" y2="7.5"/></svg>`;
-  if (id === 'cursor') return `<svg width="20" height="20" fill="${c}"><path d="M6 4 L15 10 L10.6 11 L13 15.6 L11 16.6 L8.6 12 L6 15 Z"/></svg>`;
-  // 小机器人头：圆角矩形 + 两只眼睛 + 天线
-  if (id === 'grok-bot') return `<svg width="20" height="20" fill="none" stroke="${c}" stroke-width="1.6" stroke-linecap="round"><rect x="3.5" y="6" width="13" height="10" rx="3"/><line x1="10" y1="3" x2="10" y2="6"/><circle cx="7.5" cy="11" r="1.1" fill="${c}" stroke="none"/><circle cx="12.5" cy="11" r="1.1" fill="${c}" stroke="none"/></svg>`;
-  // 四角星
-  if (id === 'gemini') return `<svg width="20" height="20" fill="${c}"><path d="M10 2 C10 6.4 13.6 10 18 10 C13.6 10 10 13.6 10 18 C10 13.6 6.4 10 2 10 C6.4 10 10 6.4 10 2 Z"/></svg>`;
-  return `<span style="width:10px;height:10px;border-radius:3px;background:${c};display:inline-block"></span>`;
-}
-
-const BD_COLOR = {
-  Chat: '#5ccf9e',
-  'App Builder': '#6E9BF5',
-  'Grok Build': '#6E9BF5',
-  Automations: '#e6b45c',
-  Imagine: '#e57373',
-  Voice: '#B78CF0',
-  API: '#aab2c0',
-};
-const BD_SHORT_KEY = {
-  Chat: 'chat',
-  'App Builder': 'build',
-  'Grok Build': 'build',
-  Automations: 'auto',
-  Imagine: 'imagine',
-  Voice: 'voice',
-  API: 'api',
-};
-const LIMIT_KEYS = {
-  'Weekly (All models)': 'weeklyAll',
-  'Weekly 额度 (All models)': 'weeklyAll',
-  'Session (5h)': 'session5h',
-  '当前会话 (5h)': 'session5h',
-  Weekly: 'weekly',
-  'Weekly 额度': 'weekly',
-  '5-hour limit': 'fiveHour',
-  '5 小时额度': 'fiveHour',
-  'Weekly (SuperGrok)': 'weeklyGrok',
-  'Weekly 额度 (SuperGrok)': 'weeklyGrok',
-  'Cursor Models': 'cursorModels',
-  'Other Models': 'otherModels',
-  'Current usage': 'currentUsage',
-  当前用量: 'currentUsage',
-  'This period': 'thisPeriod',
-  本周期: 'thisPeriod',
-};
-
-function limLabel(s) {
-  const key = LIMIT_KEYS[s];
-  return key ? t(key) : esc(s);
-}
-
-function bdShort(name) {
-  const key = BD_SHORT_KEY[name];
-  return key ? t(key) : esc(name);
-}
-
-function breakdownBar(bd) {
-  if (!bd || !bd.length) return '';
-  const segs = bd.map((x) => {
-    const c = BD_COLOR[x.name] || '#8a92a0';
-    const p = Math.max(0, Math.min(100, +x.percent || 0));
-    return `<i title="${esc(x.name)} ${p}%" style="width:${p}%;background:${c}"></i>`;
-  }).join('');
-  const legend = bd.map((x) => `${bdShort(x.name)} ${Math.max(0, Math.min(100, +x.percent || 0))}%`).join(' · ');
-  return `<div class="barwrap"><div class="t"><span>${legend}</span></div>
-    <div class="bar stacked">${segs}</div></div>`;
-}
-
-// 近 7 天剩余额度的迷你走势图（额度重置会画出"锯齿"，一眼看出使用节奏）
-function sparkline(entries, color) {
-  const now = Date.now();
-  const from = now - 7 * 86400000;
-  const pts = (entries || [])
-    .filter((e) => e && e.t >= from && e.pct != null)
-    .slice()
-    .sort((a, b) => a.t - b.t);
-  if (pts.length < 2) return '';
-  const W = 100, H = 26, P = 2;
-  const t0 = pts[0].t;
-  const span = Math.max(pts[pts.length - 1].t - t0, 1);
-  const xy = pts.map((e) => [
-    ((e.t - t0) / span * W).toFixed(1),
-    (P + (100 - e.pct) / 100 * (H - 2 * P)).toFixed(1),
-  ]);
-  const line = xy.map((p) => p.join(',')).join(' ');
-  const area = `0,${H} ${line} ${W},${H}`;
-  return `<div class="spark" title="${t('spark7d')}">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-      <polygon points="${area}" fill="${color}" fill-opacity="0.10"/>
-      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2"
-        vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
-    </svg></div>`;
-}
-
-function ring(pct, color) {
-  const R = 28, C = 2 * Math.PI * R, off = C * (1 - (pct || 0) / 100);
-  return `<svg width="66" height="66" viewBox="0 0 66 66">
-    <circle cx="33" cy="33" r="${R}" fill="none" stroke="var(--track)" stroke-width="6"/>
-    <circle cx="33" cy="33" r="${R}" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round"
-      stroke-dasharray="${C}" stroke-dashoffset="${off}" transform="rotate(-90 33 33)"/>
-  </svg>`;
-}
-
-// ---- 发量：画一个会谢顶的人，不是色块拼图 ----
-// 24 缕是手摆的头发，从脑顶先掉、刘海最后掉，看起来像发际线往后推。
-const HAIR_N = 24;
-const HAIR_FILL = '#c9842c';
-const HAIR_EDGE = '#7a4a14';
-
-// 每一缕：[根x, 根y, 控制点x, 控制点y, 梢x, 梢y, 宽度]
-// 0–7 刘海（最后掉）  8–15 两侧  16–23 头顶（最先掉）
-const HAIR_LOCKS = [
-  [29, 41, 27, 49, 27, 55, 4.0],
-  [33, 39, 32, 49, 31, 56, 4.2],
-  [37, 38, 37, 49, 36, 57, 4.4],
-  [43, 38, 43, 49, 44, 57, 4.4],
-  [47, 39, 48, 49, 49, 56, 4.2],
-  [51, 41, 53, 49, 53, 55, 4.0],
-  [35, 40, 34, 48, 33, 54, 3.6],
-  [45, 40, 46, 48, 47, 54, 3.6],
-  [22, 44, 18, 48, 17, 56, 3.8],
-  [20, 40, 15, 42, 14, 50, 3.8],
-  [21, 35, 16, 34, 14, 40, 4.0],
-  [25, 32, 20, 30, 17, 34, 4.0],
-  [58, 44, 62, 48, 63, 56, 3.8],
-  [60, 40, 65, 42, 66, 50, 3.8],
-  [59, 35, 64, 34, 66, 40, 4.0],
-  [55, 32, 60, 30, 63, 34, 4.0],
-  [30, 30, 28, 22, 26, 18, 5.2],
-  [35, 28, 34, 20, 33, 16, 5.4],
-  [40, 27, 40, 19, 40, 15, 5.6],
-  [45, 28, 46, 20, 47, 16, 5.4],
-  [50, 30, 52, 22, 54, 18, 5.2],
-  [37, 29, 36, 21, 35, 17, 4.6],
-  [43, 29, 44, 21, 45, 17, 4.6],
-  [40, 31, 40, 24, 40, 19, 5.0],
-];
-
-function hairSet(pct) {
-  const shown = Math.round(Math.max(0, Math.min(100, pct == null ? 0 : pct)) / 100 * HAIR_N);
-  const on = new Set();
-  for (let k = 0; k < shown; k++) on.add(k);
-  return on;
-}
-
-function hairLockPath(x0, y0, cx, cy, x1, y1, w) {
-  const dx = x1 - x0, dy = y1 - y0;
-  const len = Math.hypot(dx, dy) || 1;
-  const px = -dy / len * w, py = dx / len * w;
-  const n = (v) => v.toFixed(1);
-  return `M${n(x0)} ${n(y0)} Q${n(cx + px)} ${n(cy + py)} ${n(x1)} ${n(y1)} Q${n(cx - px)} ${n(cy - py)} ${n(x0)} ${n(y0)} Z`;
-}
-
-function hairLockEl(i, visible) {
-  const [x0, y0, cx, cy, x1, y1, w] = HAIR_LOCKS[i];
-  return `<path class="h${visible ? '' : ' off'}" data-i="${i}" style="--i:${i}" d="${hairLockPath(x0, y0, cx, cy, x1, y1, w)}" fill="${HAIR_FILL}" stroke="${HAIR_EDGE}" stroke-width="1.05" stroke-linejoin="round"/>`;
-}
-
-function mouthMood(pct) {
-  if (pct > 50) return 'smile';
-  if (pct >= 20) return 'flat';
-  return 'frown';
-}
-
-function mouthPath(pct) {
-  if (pct > 50) return 'M33 62 Q40 67.5 47 62';
-  if (pct >= 20) return 'M34 63 H46';
-  return 'M33 64.2 Q40 60.2 47 64.2';
-}
-
-function faceMarkup(pct) {
-  const mood = mouthMood(pct);
-  const brows = mood === 'frown'
-    ? '<path d="M27 48.2 Q31 46.6 35 48.6" fill="none" stroke="#3a2a20" stroke-width="1.6" stroke-linecap="round"/><path d="M53 48.2 Q49 46.6 45 48.6" fill="none" stroke="#3a2a20" stroke-width="1.6" stroke-linecap="round"/>'
-    : '<path d="M27 48 Q31 46.4 35 48.2" fill="none" stroke="#3a2a20" stroke-width="1.55" stroke-linecap="round"/><path d="M53 48 Q49 46.4 45 48.2" fill="none" stroke="#3a2a20" stroke-width="1.55" stroke-linecap="round"/>';
-  const eyes = '<ellipse cx="31" cy="53.2" rx="4.1" ry="4.8" fill="#fff"/><ellipse cx="49" cy="53.2" rx="4.1" ry="4.8" fill="#fff"/><ellipse cx="31.4" cy="53.6" rx="2.3" ry="2.7" fill="#3a2416"/><ellipse cx="49.4" cy="53.6" rx="2.3" ry="2.7" fill="#3a2416"/><circle cx="30.4" cy="52.2" r="1" fill="#fff"/><circle cx="48.4" cy="52.2" r="1" fill="#fff"/>';
-  return `${brows}${eyes}<ellipse cx="24.5" cy="58.5" rx="4.2" ry="2.1" fill="#f0a090" opacity=".45"/><ellipse cx="55.5" cy="58.5" rx="4.2" ry="2.1" fill="#f0a090" opacity=".45"/><path d="M39.2 57.6 Q40 59.2 40.8 57.6" fill="none" stroke="#d4a07a" stroke-width="1.3" stroke-linecap="round"/><path class="m" data-mood="${mood}" d="${mouthPath(pct)}" fill="none" stroke="#3a2a20" stroke-width="2.1" stroke-linecap="round"/>`;
-}
-
-function hairHead(pct) {
-  const on = hairSet(pct);
-  let locks = '';
-  for (let i = 16; i < HAIR_N; i++) locks += hairLockEl(i, on.has(i));
-  for (let i = 8; i < 16; i++) locks += hairLockEl(i, on.has(i));
-  for (let i = 0; i < 8; i++) locks += hairLockEl(i, on.has(i));
-  return `<svg viewBox="0 0 80 96" aria-hidden="true">
-    <path d="M26 76 C26 70 31 68 40 72 C49 68 54 70 54 76 L52 96 H28 Z" fill="#3a4c68" stroke="#2a3548" stroke-width="1.8" stroke-linejoin="round"/>
-    <path d="M34 78 C36 83 44 83 46 78" fill="none" stroke="#2a3548" stroke-width="1.4" stroke-linecap="round"/>
-    <path d="M28.5 77.5 C31 72.5 34.5 70.5 40 74 C45.5 70.5 49 72.5 51.5 77.5" fill="none" stroke="#5CD6B3" stroke-width="2.3" stroke-linecap="round"/>
-    <circle cx="40" cy="86" r="5.2" fill="#101218"/>
-    <circle cx="40" cy="86" r="4.15" fill="#5CD6B3"/>
-    <path fill="#101218" d="M40 82.4l1.5 3.3 3.3 1.5-3.3 1.5-1.5 3.3-1.5-3.3-3.3-1.5 3.3-1.5z"/>
-    <path d="M35 71 h10 v9 H35 Z" fill="#f3c29a"/>
-    <ellipse cx="20" cy="52" rx="5.2" ry="7.2" fill="#f3c29a" stroke="#c47a4a" stroke-width="1.8"/>
-    <ellipse cx="60" cy="52" rx="5.2" ry="7.2" fill="#f3c29a" stroke="#c47a4a" stroke-width="1.8"/>
-    <ellipse cx="40" cy="52" rx="22" ry="23" fill="#f3c29a" stroke="#c47a4a" stroke-width="2.15"/>
-    <ellipse cx="40" cy="40" rx="9" ry="4.2" fill="#fff" opacity=".22"/>
-    <g class="locks">${locks}</g>
-    <g class="face">${faceMarkup(pct)}</g>
-  </svg>`;
-}
-
-// 所有显示中的产品的平均剩余%（只算有数据的），没有任何数据就返回 null
-function avgPct(map, ids) {
-  let sum = 0, n = 0;
-  ids.forEach((id) => {
-    const a = map[id];
-    const p = a && a.limits && a.limits[0] ? a.limits[0].percent_left : null;
-    if (p != null) { sum += p; n++; }
-  });
-  return n ? Math.round(sum / n) : null;
-}
-
-// 每个发量阶段从一大池子里随机抽 2–3 个活动；同一轮提醒里保持不变
-// 到点才催：默认每 2 小时；近 2 小时烧掉超过 10% 则改成 1 小时
-var SIT_INTERVAL_MS = 2 * 3600000;
-var SIT_INTERVAL_BURN_MS = 3600000;
-var MOVE_WINDOW_MS = 2 * 3600000;
-var MOVE_DROP_PCT = 10;
-var ACT_SNOOZE_MS = SIT_INTERVAL_MS;
-
-function activityStage(pct) {
-  if (pct > 50) return 'high';
-  if (pct >= 20) return 'mid';
-  return 'low';
-}
-
-function activityIds(stage) {
-  const pool = (typeof ACTS !== 'undefined' && ACTS[stage]) || [];
-  return pool.slice();
-}
-
-function actLabel(id) {
-  const a = typeof ACT_BY_ID !== 'undefined' ? ACT_BY_ID[id] : null;
-  if (a) return a[currentLang()] || a.en;
-  return t(id);
-}
-
-function shufflePick(ids, n, rnd) {
-  rnd = typeof rnd === 'function' ? rnd : Math.random;
-  n = Math.max(0, Math.min(n, ids.length));
-  const copy = ids.slice();
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(rnd() * (i + 1));
-    const tmp = copy[i];
-    copy[i] = copy[j];
-    copy[j] = tmp;
-  }
-  return copy.slice(0, n);
-}
-
-function makeActivityOffer(stage, rnd) {
-  rnd = typeof rnd === 'function' ? rnd : Math.random;
-  const pool = activityIds(stage);
-  const n = rnd() < 0.35 ? 2 : 3;
-  return { stage, ids: shufflePick(pool, Math.min(n, pool.length), rnd) };
-}
-
-function offerFits(offer, stage) {
-  const pool = activityIds(stage);
-  if (!offer || offer.stage !== stage || !offer.ids || !offer.ids.length) return false;
-  if (offer.ids.length < 2 || offer.ids.length > 3) return false;
-  return offer.ids.every((id) => pool.indexOf(id) !== -1);
-}
-
-function currentOffer(pct, pick, snoozed, stored) {
-  if (pct == null || snoozed || pick) return stored || null;
-  const stage = activityStage(pct);
-  if (offerFits(stored, stage)) return stored;
-  const offer = makeActivityOffer(stage);
-  chrome.storage.local.set({ activityOffer: offer });
-  return offer;
-}
-
-function actsSnoozed(doneAt, now) {
-  now = now == null ? Date.now() : now;
-  return !!(doneAt && now - doneAt < ACT_SNOOZE_MS);
-}
-
-function recentSitBurn(hist, id, now) {
-  const seg = (hist || []).filter((h) => h.id === id && h.t >= now - MOVE_WINDOW_MS && h.t <= now)
-    .sort((x, y) => x.t - y.t);
-  if (seg.length < 2) return 0;
-  let start = 0;
-  for (let i = 1; i < seg.length; i++) { if (seg[i].pct > seg[i - 1].pct + 2) start = i; }
-  const a = seg[start], b = seg[seg.length - 1];
-  return a === b ? 0 : a.pct - b.pct;
-}
-
-function sitIntervalMs(hist, ids, now) {
-  now = now == null ? Date.now() : now;
-  const hard = (ids || []).some((id) => recentSitBurn(hist, id, now) > MOVE_DROP_PCT);
-  return hard ? SIT_INTERVAL_BURN_MS : SIT_INTERVAL_MS;
-}
-
-function sitDue(lastMovedAt, pick, now, interval) {
-  now = now == null ? Date.now() : now;
-  // 跟 sitHairPct 一样：0 / 负数当没传，避免时钟已到期但头发还停在 99%。
-  interval = interval == null || interval <= 0 ? SIT_INTERVAL_MS : interval;
-  if (pick) return true;
-  if (!lastMovedAt) return false;
-  return now - lastMovedAt >= interval;
-}
-
-// 遮罩和「做完头发长回来」只在显示发量真的掉光时出现。
-// 额度还剩 99% 就催复原是错的：活动档位必须看头发，不能看额度。
-var RESTORE_HAIR_MAX = 0;
-
-function restoreDue(hairPct, clockDue, pick) {
-  if (pick) return true;
-  if (!clockDue || hairPct == null) return false;
-  return hairPct <= RESTORE_HAIR_MAX;
-}
-
-// 掉发引擎：显示发量 = min(额度发量, 久坐时钟)
-//
-// 额度发量 = avg + boost。做完运动把 boost 补到 100-avg，显示先回到 100%；
-// 之后平均额度每掉 1%，头发也掉 1%。6 个产品里只有一个 2 小时烧掉 10% 时，
-// 平均额度只掉 ~1.7%，24 缕里可能一根都不掉——所以单靠额度对不齐 1 小时提醒。
-//
-// 久坐时钟：从 lastMovedAt 起在当前 sit interval 内从 100 线性掉到 0。
-//   平时 2 小时掉完 → 每缕 ≈ 5 分钟（24 缕 / 7200s）
-//   近 2 小时某个产品烧掉 >10% 则 1 小时掉完 → 每缕 ≈ 2.5 分钟
-// 催你动的那一刻显示发量一定是 0（restoreDue 再卡一道：头发还在就不催复原）。
-// 活动池按显示发量分档，所以催的时候一定是 low（离开座位），不会在 99% 时甩「坐着绷小腿」。
-// 额度仍是上限：刚打开、还没做过运动时，发量不会高于当前平均剩余。
-function restoreHairBoost(avg) {
-  if (avg == null) return 0;
-  return Math.max(0, Math.min(100, 100 - avg));
-}
-
-function clampHairBoost(avg, boost) {
-  if (avg == null) return 0;
-  return Math.min(Math.max(0, boost || 0), restoreHairBoost(avg));
-}
-
-function sitHairPct(lastMovedAt, interval, now) {
-  now = now == null ? Date.now() : now;
-  interval = interval == null || interval <= 0 ? SIT_INTERVAL_MS : interval;
-  if (!lastMovedAt) return 100;
-  const elapsed = now - lastMovedAt;
-  if (elapsed <= 0) return 100;
-  if (elapsed >= interval) return 0;
-  return 100 * (1 - elapsed / interval);
-}
-
-function displayHairPct(avg, boost, lastMovedAt, interval, now) {
-  if (avg == null) return null;
-  const quota = Math.max(0, Math.min(100, Math.round(avg + clampHairBoost(avg, boost))));
-  const sit = Math.round(sitHairPct(lastMovedAt, interval, now));
-  return Math.max(0, Math.min(quota, sit));
-}
-
-// 面板开着时按「每 1% 久坐时钟」重绘，24 缕会一根根掉，到点遮罩也会自己出现。
-// 1 小时间隔 → 36s 一跳；2 小时 → 72s。已经到期就不再排。
-var hairTickTimer = null;
-function nextSitHairTickMs(lastMovedAt, interval, now) {
-  now = now == null ? Date.now() : now;
-  interval = interval == null || interval <= 0 ? SIT_INTERVAL_MS : interval;
-  if (!lastMovedAt) return 0;
-  const untilDue = lastMovedAt + interval - now;
-  if (untilDue <= 0) return 0;
-  const step = Math.max(1000, Math.round(interval / 100));
-  return Math.max(200, Math.min(untilDue, step));
-}
-
-function scheduleHairTick(lastMovedAt, interval, now) {
-  if (typeof setTimeout !== 'function' || typeof clearTimeout !== 'function') return;
-  if (hairTickTimer != null) {
-    clearTimeout(hairTickTimer);
-    hairTickTimer = null;
-  }
-  const wait = nextSitHairTickMs(lastMovedAt, interval, now);
-  if (wait <= 0) return;
-  hairTickTimer = setTimeout(render, wait);
-}
-
-// 点「完成」后播一次长发闪光：逐缕长回 + 星点。只在这一次重绘里触发，重开面板不重播。
-var hairRegrowFx = false;
-var hairRegrowTimer = null;
-var HAIR_REGROW_MS = 2200;
-
-function growFxMarkup() {
-  const bits = [
-    [18, 16, 0.04, 1],
-    [74, 12, 0.14, 1.15],
-    [48, 4, 0.26, 0.85],
-    [8, 38, 0.2, 1.05],
-    [90, 34, 0.32, 0.9],
-    [28, 8, 0.4, 1.2],
-    [64, 20, 0.08, 0.75],
-    [42, 30, 0.48, 1],
-    [80, 50, 0.36, 0.8],
-    [22, 52, 0.44, 0.7],
-  ];
-  const dots = bits.map(([l, t, d, s]) =>
-    `<i style="left:${l}%;top:${t}%;--d:${d}s;--s:${s}"></i>`
-  ).join('');
-  return `<span class="grow-fx" aria-hidden="true">${dots}</span>`;
-}
-
-function stopHairRegrow(box) {
-  if (hairRegrowTimer != null && typeof clearTimeout === 'function') {
-    clearTimeout(hairRegrowTimer);
-    hairRegrowTimer = null;
-  }
-  if (!box) return;
-  if (box.classList && box.classList.remove) box.classList.remove('regrow');
-  const fx = box.querySelector ? box.querySelector('.grow-fx') : null;
-  if (fx && fx.parentNode) fx.parentNode.removeChild(fx);
-  const buddy = document.getElementById('buddy');
-  if (buddy && buddy.style && !(buddy.classList && buddy.classList.contains && buddy.classList.contains('dragging'))) {
-    buddy.style.transition = buddyGlide();
-  }
-}
-
-function startHairRegrow(box) {
-  if (!box) return;
-  if (box.classList && box.classList.add) box.classList.add('regrow');
-  const buddy = document.getElementById('buddy');
-  if (buddy && buddy.style && buddy.getBoundingClientRect) {
-    const r = buddy.getBoundingClientRect();
-    buddy.style.left = r.left + 'px';
-    buddy.style.top = r.top + 'px';
-    buddy.style.right = 'auto';
-    buddy.style.transition = 'none';
-  }
-  const strands = box.querySelectorAll ? box.querySelectorAll('.h') : null;
-  if (strands && strands.forEach) {
-    strands.forEach((el) => {
-      if (el.style && el.style.setProperty) el.style.setProperty('--i', String(+el.dataset.i || 0));
-    });
-  }
-  if (box.querySelector && !box.querySelector('.grow-fx') && box.insertAdjacentHTML) {
-    box.insertAdjacentHTML('beforeend', growFxMarkup());
-  }
-  if (hairRegrowTimer != null && typeof clearTimeout === 'function') clearTimeout(hairRegrowTimer);
-  if (typeof setTimeout === 'function') {
-    hairRegrowTimer = setTimeout(() => {
-      hairRegrowTimer = null;
-      stopHairRegrow(box);
-    }, HAIR_REGROW_MS);
-  }
-  blurtSay(100, false, null, 'regrow');
-}
-
-function completeActivity() {
-  hairRegrowFx = true;
-  chrome.storage.local.get(['agents', 'enabledAgents'], (res) => {
-    const en = res.enabledAgents || {};
-    const shown = ORDER.filter((id) => en[id] !== false);
-    const avg = avgPct(res.agents || {}, shown);
-    chrome.storage.local.set({
-      activityPick: null,
-      activityDoneAt: Date.now(),
-      lastMovedAt: Date.now(),
-      hairBoostPct: restoreHairBoost(avg),
-      activityOffer: null,
-    });
-  });
-}
-
-function buddyBounds(buddy) {
-  const w = (buddy && buddy.offsetWidth) || 176;
-  const h = (buddy && buddy.offsetHeight) || 160;
-  const vw = (typeof window !== 'undefined' && window.innerWidth) || 360;
-  const vh = (typeof window !== 'undefined' && window.innerHeight) || 640;
-  return {
-    minX: 8,
-    minY: 8,
-    maxX: Math.max(8, vw - w - 8),
-    maxY: Math.max(8, vh - h - 8),
-  };
-}
-
-function clampBuddy(x, y, buddy) {
-  const b = buddyBounds(buddy);
-  return {
-    x: Math.max(b.minX, Math.min(x, b.maxX)),
-    y: Math.max(b.minY, Math.min(y, b.maxY)),
-  };
-}
-
-function placeBuddy(x, y) {
-  const buddy = document.getElementById('buddy');
-  if (!buddy || !buddy.style) return;
-  const p = clampBuddy(x, y, buddy);
-  buddy.style.left = p.x + 'px';
-  buddy.style.top = p.y + 'px';
-  buddy.style.right = 'auto';
-}
-
-// 乱逛：朝一个方向做大跨度滑行，碰到边就反弹。旧逻辑每 4.8s 只抖 ±18×±14，
-// 看起来像在原地磨蹭。最短步长约是短边的 38%，最长约是对角线的 85%。
-// 滑行约 7.2s（CSS 里同期），8.4s 开下一程，留一秒落稳。2.4s/2.8s 会整屏闪过去。
-var WANDER_MIN_RATIO = 0.38;
-var WANDER_MAX_RATIO = 0.85;
-var WANDER_GLIDE_MS = 7200;
-var WANDER_INTERVAL_MS = 8400;
-
-function wanderStep(x, y, bounds, rnd, heading) {
-  rnd = typeof rnd === 'function' ? rnd : Math.random;
-  bounds = bounds || { minX: 8, minY: 8, maxX: 176, maxY: 472 };
-  const spanX = Math.max(0, bounds.maxX - bounds.minX);
-  const spanY = Math.max(0, bounds.maxY - bounds.minY);
-  if (spanX < 1 && spanY < 1) {
-    return { x: bounds.minX, y: bounds.minY, heading: heading || 0 };
-  }
-  const short = Math.max(1, Math.min(spanX || spanY, spanY || spanX));
-  const minDist = Math.max(48, short * WANDER_MIN_RATIO);
-  const maxDist = Math.max(minDist + 8, Math.hypot(spanX, spanY) * WANDER_MAX_RATIO);
-  let ang = heading;
-  if (ang == null || !isFinite(ang)) ang = rnd() * Math.PI * 2;
-  else if (rnd() < 0.28) ang = rnd() * Math.PI * 2;
-  else ang += (rnd() - 0.5) * 1.15;
-  const dist = minDist + rnd() * (maxDist - minDist);
-  let nx = x + Math.cos(ang) * dist;
-  let ny = y + Math.sin(ang) * dist;
-  if (nx < bounds.minX) { nx = bounds.minX + (bounds.minX - nx); ang = Math.PI - ang; }
-  if (nx > bounds.maxX) { nx = bounds.maxX - (nx - bounds.maxX); ang = Math.PI - ang; }
-  if (ny < bounds.minY) { ny = bounds.minY + (bounds.minY - ny); ang = -ang; }
-  if (ny > bounds.maxY) { ny = bounds.maxY - (ny - bounds.maxY); ang = -ang; }
-  nx = Math.max(bounds.minX, Math.min(bounds.maxX, nx));
-  ny = Math.max(bounds.minY, Math.min(bounds.maxY, ny));
-  return { x: nx, y: ny, heading: ang };
-}
-
-function wanderBuddy() {
-  const buddy = document.getElementById('buddy');
-  if (!buddy || buddy.hidden || !buddy.getBoundingClientRect) return;
-  if (buddy.classList && buddy.classList.contains && buddy.classList.contains('dragging')) return;
-  if (hairRegrowTimer != null) return;
-  const w = typeof window !== 'undefined' ? window : {};
-  const r = buddy.getBoundingClientRect();
-  const fromX = w.__buddyTarget && typeof w.__buddyTarget.x === 'number' ? w.__buddyTarget.x : r.left;
-  const fromY = w.__buddyTarget && typeof w.__buddyTarget.y === 'number' ? w.__buddyTarget.y : r.top;
-  const next = wanderStep(fromX, fromY, buddyBounds(buddy), Math.random, w.__buddyHeading);
-  w.__buddyHeading = next.heading;
-  w.__buddyTarget = { x: next.x, y: next.y };
-  placeBuddy(next.x, next.y);
-}
-
-function buddyGlide() {
-  return `left ${WANDER_GLIDE_MS}ms cubic-bezier(.4,.08,.2,1), top ${WANDER_GLIDE_MS}ms cubic-bezier(.4,.08,.2,1)`;
-}
-
-function initBuddy(pos) {
-  const buddy = document.getElementById('buddy');
-  if (!buddy || (buddy.dataset && buddy.dataset.ready)) return;
-  if (buddy.dataset) buddy.dataset.ready = '1';
-  if (buddy.style) buddy.style.transition = buddyGlide();
-  if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') placeBuddy(pos.x, pos.y);
-  // 右上角 ×：等同于设置里取消勾选「发量小人」，onChanged 会重绘把小人藏起来
-  const close = document.getElementById('buddy-close');
-  if (close && close.addEventListener) {
-    close.addEventListener('click', (e) => {
-      if (e && e.stopPropagation) e.stopPropagation();
-      chrome.storage.local.set({ showHair: false });
-    });
-  }
-  if (buddy.addEventListener) {
-    let dragging = false, ox = 0, oy = 0;
-    const endDrag = () => {
-      if (!dragging) return;
-      dragging = false;
-      if (buddy.classList && buddy.classList.remove) buddy.classList.remove('dragging');
-      if (buddy.style) buddy.style.transition = buddyGlide();
-      const r = buddy.getBoundingClientRect ? buddy.getBoundingClientRect() : null;
-      if (r) {
-        const w = typeof window !== 'undefined' ? window : {};
-        w.__buddyTarget = { x: r.left, y: r.top };
-        chrome.storage.local.set({ buddyPos: { x: r.left, y: r.top } });
-      }
-    };
-    buddy.addEventListener('pointerdown', (e) => {
-      if (e.button != null && e.button !== 0) return;
-      let n = e.target;
-      while (n && n !== buddy) {
-        if (n.tagName === 'BUTTON' || (n.dataset && n.dataset.act)) return;
-        n = n.parentNode;
-      }
-      const r = buddy.getBoundingClientRect ? buddy.getBoundingClientRect() : { left: e.clientX, top: e.clientY };
-      // 先钉在当前画面位置，再关掉 7.2s 滑行。只加 .dragging 不够：
-      // initBuddy 写的 inline transition 会盖掉 CSS 的 transition:none，拖起来像没动。
-      if (buddy.style) {
-        buddy.style.left = r.left + 'px';
-        buddy.style.top = r.top + 'px';
-        buddy.style.right = 'auto';
-        buddy.style.transition = 'none';
-      }
-      dragging = true;
-      if (buddy.classList && buddy.classList.add) buddy.classList.add('dragging');
-      ox = e.clientX - r.left;
-      oy = e.clientY - r.top;
-      if (e.preventDefault) e.preventDefault();
-      if (buddy.setPointerCapture && e.pointerId != null) {
-        try { buddy.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-      }
-    });
-    buddy.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      placeBuddy(e.clientX - ox, e.clientY - oy);
-    });
-    buddy.addEventListener('pointerup', endDrag);
-    buddy.addEventListener('pointercancel', endDrag);
-  }
-  const w = typeof window !== 'undefined' ? window : null;
-  if (w && !w.__buddyWander && typeof setInterval === 'function') {
-    w.__buddyWander = setInterval(wanderBuddy, WANDER_INTERVAL_MS);
-  }
-}
-
-function renderActs(pct, pick, due, offer) {
-  const wrap = document.getElementById('acts');
-  if (!wrap) return;
-  if (!due || pct == null) {
-    wrap.hidden = true;
-    wrap.innerHTML = '';
-    return;
-  }
-  wrap.hidden = false;
-  if (pick) {
-    wrap.innerHTML = `<p class="ttl">${t('actDoing', { act: actLabel(pick) })}</p><p class="note">${t('actDoingNote')}</p><button type="button" class="done" data-act="done">${t('actDone')}</button>`;
-    return;
-  }
-  const ids = (offer && offer.ids) || [];
-  const btns = ids.map((id) => `<button type="button" data-act="${id}">${actLabel(id)}</button>`).join('');
-  wrap.innerHTML = `<p class="ttl">${t('actHint')}</p>${btns}`;
-}
-
-// 嘴里偶尔冒一句。按发量 / 该不该动 换词库，中英两套口语，不连着重复。
-var SAYS = {
-  high: {
-    zh: ['加油，vibe 住', '这波能成', '额度还在，大胆写', '今天额度自由', '再推一把就收工', 'agent 比你还卷', '写就完了', '灵感在，发也在', '来都来了'],
-    en: ['vibe coding. don\'t die', 'this one\'s gonna slap', 'quota\'s fat, go wild', 'living that remaining-% life', 'one more push then ship', 'the agent is grinding harder than you', 'just write the thing', 'ideas in, hair in', 'you\'re already here'],
-    fr: ['vibe coding. on lâche rien', 'celle-là va claquer', 'quota en forme, go', 'la belle vie du % restant', 'un dernier push et on ship', 'l\'agent grind plus dur que toi', 'écris, un point c\'est tout', 'les idées y sont, les cheveux aussi', 't\'es déjà lancé'],
+const ui = {
+  view: 'quotas', // quotas | ask | books | bookform | insights | audit | settings | logs
+  store: {
+    agents: {},
+    history: [],
+    latestAttempts: {},
+    analyticsCtl: null,
+    enabledAgents: {},
+    autoRefresh: true,
+    autoRefreshInterval: 60,
+    notifyLow: true,
+    moveReminder: true,
+    showHair: true,
+    floatBadge: true,
+    checkUpdates: true,
+    updateCheck: null,
+    refresh: { running: false },
+    captureLogs: [],
+    featureLogs: [],
+    tpPlaybooks: { pins: [], customs: [] },
+    tpActivityCfg: { paused: false, retentionDays: 30, startedAt: null, pauses: [] },
+    tpTasks: [],
+    uiLang: 'en',
+    uiTheme: 'system',
+    sitAt: null,
   },
-  mid: {
-    zh: ['再问一句就掉一根', '提示词越写越长，发际线不是', '喝口水，代码又不会跑', '腰开始抗议了', '别坐成一尊佛', 'token 在烧，人别废', '先保存，再站起来', '这需求我看行，椅子不行'],
-    en: ['one more prompt, one more follicle', 'prompt got longer. hairline didn\'t', 'sip water. the code will wait', 'your lumbar just filed a ticket', 'you\'ve become furniture', 'tokens burning, human optional?', 'save, then stand', 'the spec is fine. the chair isn\'t'],
-    fr: ['encore un prompt, encore un cheveu', 'le prompt s\'allonge. pas la raie', 'bois une gorgée. le code attendra', 'tes lombaires viennent de poser un ticket', 't\'es devenu un meuble', 'les tokens brûlent, l\'humain optionnel ?', 'sauvegarde, puis lève-toi', 'le spec est bon. la chaise non'],
+  // Unified Ask AIs task state
+  task: null,
+  // Playbooks state
+  bookFilter: '',
+  editBookId: null,
+  // Insights Activity heatmap state
+  heatPage: 0,
+  heatProvider: 'all',
+  heatDayIndex: null,
+  heatMode: 'day', // day | hour
+  heatHour: -1,
+  // Audit V1 state
+  audit: {
+    scope: '30',
+    startDate: '',
+    endDate: '',
+    targets: [],
+    focuses: ['effectiveness', 'friction', 'waste', 'quality', 'recommendations'],
+    busy: false,
   },
-  low: {
-    zh: ['你不休息，我先秃', '发比 token 金贵', '我快见底了你还坐着', '低空飞过重置日', '留点发过年行不行', '再熬我就剩刘海了', '额度和人都见底了', '风好大，我头皮冷'],
-    en: ['you stay seated, i go bald', 'hair > tokens. fight me', 'i\'m almost gone and you\'re still typing', 'skating into reset on fumes', 'leave me some hair for the holidays', 'one more all-nighter and it\'s just bangs', 'quota\'s empty. so is my scalp', 'breeze on the scalp. uncool'],
-    fr: ['tu restes assis, moi je pelade', 'les cheveux > les tokens. débat ouvert', 'je suis presque à sec et tu tapes encore', 'on rentre au reset sur les vapeurs', 'laisse-moi deux trois cheveux pour les fêtes', 'encore une nuit blanche et il reste la frange', 'quota à sec. cuir chevelu aussi', 'il y a du vent, j\'ai le crâne à l\'air'],
-  },
-  due: {
-    zh: ['站起来晃两下嘛', '草还在外面长着呢', '动一动，我想留点发', '去做那个，别光点着玩', '起来，vibe 也要呼吸', '摸摸草，字面意思', '椅子会想你的，去吧', '先动，再继续造'],
-    en: ['stand up. wiggle. please', 'grass is still growing out there', 'move. i\'d like to keep these', 'go do the thing. don\'t just hover', 'vibe needs oxygen too', 'touch grass. the plant', 'the chair will miss you. go', 'stretch first, then keep building'],
-    fr: ['lève-toi. remue-toi. s\'il te plaît', 'l\'herbe pousse encore, dehors', 'bouge. j\'aimerais garder ceux-là', 'va faire le truc. arrête de survoler', 'le vibe aussi a besoin d\'air', 'touche de l\'herbe. la plante', 'la chaise va te manquer. vas-y', 'étire-toi d\'abord, ensuite on construit'],
-  },
-  regrow: {
-    zh: ['发回来了！', '这下值了', '头皮回温', '根根到位', '谢了，真的', '又是满头的一天', '动得漂亮', '发比额度先回来'],
-    en: ["hair's back!", 'worth the wiggle', 'follicles online', 'scalp: restored', 'ok that helped', 'full head. for now', 'nice move', 'tokens stay. hair stays'],
-    fr: ['les cheveux sont de retour !', 'le mouvement valait le coup', 'follicules en ligne', 'cuir chevelu : restauré', 'ok, ça m\'a fait du bien', 'tête pleine. pour l\'instant', 'joli move', 'les tokens restent. les cheveux aussi'],
-  },
+  // Logs filter
+  logFilter: 'all',
+  toastTimer: null,
+  activeSourceTab: null,
 };
-var SAY_FIRST_MS = 2200;
-var SAY_MIN_GAP_MS = 18000;
-var SAY_MAX_GAP_MS = 32000;
-var SAY_HOLD_MS = 4400;
-var sayCtx = { pct: 80, due: false };
-var lastSays = [];
-var sayTimer = null;
-var sayHideTimer = null;
-var sayArmed = false;
 
-function sayStage(pct, due) {
-  if (due) return 'due';
-  return activityStage(pct == null ? 100 : pct);
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function sayPool(stage, lang) {
-  const pack = SAYS[stage] || SAYS.high;
-  return ((pack[lang] || pack.en) || []).slice();
-}
-
-function pickSay(stage, lang, avoid, rnd) {
-  rnd = typeof rnd === 'function' ? rnd : Math.random;
-  const pool = sayPool(stage, lang);
-  const blocked = avoid || [];
-  const open = pool.filter((s) => blocked.indexOf(s) === -1);
-  const src = open.length ? open : pool;
-  if (!src.length) return '';
-  return src[Math.floor(rnd() * src.length)];
-}
-
-function hideSay() {
-  const el = document.getElementById('say');
-  if (el) {
-    el.hidden = true;
-    el.textContent = '';
-    if (el.classList && el.classList.remove) el.classList.remove('on');
-  }
-  if (sayHideTimer != null && typeof clearTimeout === 'function') {
-    clearTimeout(sayHideTimer);
-    sayHideTimer = null;
-  }
-}
-
-function blurtSay(pct, due, rnd, stage) {
-  const buddy = document.getElementById('buddy');
-  const el = document.getElementById('say');
-  if (!buddy || buddy.hidden || !el) return '';
-  if (buddy.classList && buddy.classList.contains && buddy.classList.contains('dragging')) return '';
-  const line = pickSay(stage || sayStage(pct, due), currentLang(), lastSays, rnd);
-  if (!line) return '';
-  lastSays.push(line);
-  if (lastSays.length > 3) lastSays.shift();
-  el.textContent = line;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
   el.hidden = false;
-  if (el.classList && el.classList.add) el.classList.add('on');
-  if (typeof setTimeout === 'function') {
-    if (sayHideTimer != null) clearTimeout(sayHideTimer);
-    sayHideTimer = setTimeout(() => {
-      hideSay();
-      scheduleSay(false);
-    }, SAY_HOLD_MS);
-  }
-  return line;
+  clearTimeout(ui.toastTimer);
+  ui.toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
 }
 
-function scheduleSay(first) {
-  if (typeof setTimeout !== 'function') return;
-  if (sayTimer != null) clearTimeout(sayTimer);
-  const wait = first ? SAY_FIRST_MS : SAY_MIN_GAP_MS + Math.random() * (SAY_MAX_GAP_MS - SAY_MIN_GAP_MS);
-  sayTimer = setTimeout(() => {
-    if (!first && Math.random() < 0.18) {
-      scheduleSay(false);
-      return;
-    }
-    blurtSay(sayCtx.pct, sayCtx.due);
-  }, wait);
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function armSay(pct, due, show) {
-  sayCtx.pct = pct;
-  sayCtx.due = !!due;
-  if (!show) {
-    sayArmed = false;
-    if (sayTimer != null && typeof clearTimeout === 'function') clearTimeout(sayTimer);
-    sayTimer = null;
-    hideSay();
-    return;
-  }
-  if (!sayArmed) {
-    sayArmed = true;
-    scheduleSay(true);
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t('copiedDraft'));
+    return true;
+  } catch (e) {
+    return false;
   }
 }
 
-function renderBuddy(show, pct, pick, due, pos, offer) {
-  const buddy = document.getElementById('buddy');
-  if (!buddy) return;
-  buddy.hidden = !show;
-  if (!show) {
-    armSay(pct, due, false);
-    return;
+function formatUpdatedClock(ts) {
+  if (!Number.isFinite(ts)) return '';
+  const lang = currentLang();
+  const d = new Date(ts);
+  if (lang === 'zh') {
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm} 更新`;
   }
-  initBuddy(pos);
-  const x = document.getElementById('buddy-close');
-  if (x) {
-    x.title = t('hideHair');
-    if (x.setAttribute) x.setAttribute('aria-label', t('hideHair'));
-  }
-  renderActs(pct, pick, due, offer);
-  armSay(pct, due, true);
+  const locale = lang === 'fr' ? 'fr-FR' : 'en-US';
+  const timeStr = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: lang === 'en' });
+  return t('updated', { time: timeStr });
 }
 
-function setVeil(on) {
-  const veil = document.getElementById('veil');
-  const stage = document.getElementById('stage');
-  const grid = document.getElementById('grid');
-  if (grid && grid.style) grid.style.display = '';
-  if (veil) veil.hidden = !on;
-  if (stage && stage.classList) {
-    if (on) stage.classList.add('veiled');
-    else stage.classList.remove('veiled');
+function formatResetShort(resetAt, resetText, now) {
+  if (Number.isFinite(resetAt)) {
+    const ms = resetAt - now;
+    if (ms <= 0) return t('resettingSoon');
+    const mins = Math.floor(ms / 60000);
+    const hrs = Math.floor(ms / 3600000);
+    const days = Math.floor(ms / 86400000);
+    if (days >= 1) return t('resetInDays', { n: days });
+    if (hrs >= 1) return t('resetInHours', { n: hrs });
+    return t('resetInMins', { n: Math.max(1, mins) });
   }
+  return resetText ? String(resetText) : t('resetUnknown');
 }
 
-function renderHair(pct, show) {
-  const box = document.getElementById('hair');
-  if (!box) return;
-  box.hidden = show === false || pct == null;
-  if (box.hidden) {
-    hairRegrowFx = false;
-    stopHairRegrow(box);
-    return;
+function localizeLimitLabel(label) {
+  const map = {
+    'Weekly (All models)': 'weeklyAll',
+    'Session (5h)': 'session5h',
+    Weekly: 'weekly',
+    '5-hour limit': 'fiveHour',
+    'Weekly (SuperGrok)': 'weeklyGrok',
+    'Cursor Models': 'cursorModels',
+    'Other Models': 'otherModels',
+    'Current usage': 'currentUsage',
+  };
+  return map[label] ? t(map[label]) : String(label || '');
+}
+
+function localizeGrokSlice(name) {
+  const key = { Chat: 'chat', 'Grok Build': 'build', 'App Builder': 'build', Automations: 'auto', Imagine: 'imagine', Voice: 'voice', API: 'api' }[name];
+  return key ? t(key) : name;
+}
+
+function localizeReason(reason) {
+  const map = {
+    login_required: 'reasonLogin',
+    usage_view_closed: 'reasonViewClosed',
+    parse_failed: 'reasonParse',
+    blank_page: 'reasonBlank',
+    tab_timeout: 'reasonTimeout',
+    section_missing: 'sectionMissing',
+    incomplete_limits: 'partialLimits',
+    stale_reading: 'stale2h',
+  };
+  return map[reason] ? t(map[reason]) : t('fetchFailed');
+}
+
+function formatTokensCompact(n) {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '';
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(n);
+}
+
+// ---------------------------------------------------------------------------
+// 1. Quotas Cockpit View
+// ---------------------------------------------------------------------------
+
+function buildSparkline(card) {
+  if (!card.live || !card.row || !card.selected) return '';
+  const hist = typeof quotaHistory === 'function' ? quotaHistory(ui.store.history, card.row, card.selected) : [];
+  const weekCutoff = Date.now() - 7 * 86400000;
+  const pts = hist.filter((h) => h.t >= weekCutoff).sort((a, b) => a.t - b.t);
+  if (pts.length < 2) return '';
+  const minT = pts[0].t;
+  const span = Math.max(1, pts[pts.length - 1].t - minT);
+  const poly = pts.map((p) => {
+    const x = ((p.t - minT) / span) * 136 + 1;
+    const y = 23 - (p.pct / 100) * 20;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  return `<svg class="spark" viewBox="0 0 138 25" preserveAspectRatio="none" aria-label="${esc(t('spark7d'))}"><polyline points="${poly}" fill="none" stroke="${card.toneColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function renderQuotaCard(card) {
+  const now = Date.now();
+  const isEmpty = card.state === 'no_data';
+  const isFailed = card.state === 'failed';
+  const isMissing = card.state === 'missing';
+  const isStale = card.state === 'stale';
+  const isPartial = card.state === 'partial';
+  const isUnknown = card.state === 'unknown';
+
+  const cls = ['card', isEmpty ? 'empty' : '', isFailed ? 'failed' : ''].filter(Boolean).join(' ');
+  let banner = '';
+  if (isFailed) {
+    const lastStr = card.at ? ` · ${t('lastSuccess', { time: formatUpdatedClock(card.at) })}` : '';
+    banner = `<div class="fail">${esc(localizeReason(card.reason))}${esc(lastStr)}</div>`;
+  } else if (isMissing) {
+    banner = `<div class="warn-flag">${esc(t('sectionMissing'))}</div>`;
+  } else if (isStale) {
+    banner = `<div class="warn-flag">${esc(card.cached24h ? t('stale24h') : t('stale2h'))}</div>`;
+  } else if (isPartial) {
+    banner = `<div class="warn-flag">${esc(t('partialLimits'))}</div>`;
   }
-  // 点完「完成」这一帧才播长发闪光；普通重绘（掉发、刷新）不要重来一遍。
-  const grew = !!(hairRegrowFx && pct > RESTORE_HAIR_MAX);
-  hairRegrowFx = false;
-  box.title = t('hairTip', { n: pct });
-  if (grew && box.classList && box.classList.add) box.classList.add('regrow');
-  // 已经画过就只切换 class，保留原来的 DOM 节点，CSS 过渡才会播放"掉发"动画
-  const strands = box.querySelectorAll ? box.querySelectorAll('.h') : null;
-  if (strands && strands.length === HAIR_N) {
-    const on = hairSet(pct);
-    strands.forEach((el) => el.classList.toggle('off', !on.has(+el.dataset.i)));
-    const face = box.querySelector('.face');
-    if (face) face.innerHTML = faceMarkup(pct);
-    const m = box.querySelector('.m');
-    if (m) {
-      m.setAttribute('d', mouthPath(pct));
-      m.setAttribute('data-mood', mouthMood(pct));
-    }
-    const b = box.querySelector('.hl b');
-    if (b) {
-      b.textContent = pct + '%';
-      b.style.color = health(pct);
-    }
-    const lab = box.querySelector('.hl i');
-    if (lab) lab.textContent = t('hairLabel');
+
+  let bodyHtml = '';
+  if (isEmpty) {
+    bodyHtml = `<p class="qsub">${esc(t('empty'))}</p>`;
+  } else if (isUnknown && card.tokens && card.tokens.total != null) {
+    bodyHtml = `<div class="ring-row"><div class="ring unknown" style="--p:0;--tone:var(--muted)"><b>—</b></div><div class="qmeta"><b>${esc(t('tokens', { n: formatTokensCompact(card.tokens.total) }))}</b><small>${esc(t('resetUnknown'))}</small></div></div>`;
   } else {
-    box.innerHTML = hairHead(pct) + `<span class="hl"><b style="color:${health(pct)}">${pct}%</b><i>${t('hairLabel')}</i></span>` + (grew ? growFxMarkup() : '');
-  }
-  if (grew) startHairRegrow(box);
-}
-
-function openLink(id) {
-  return `<a href="#" data-open="${id}">${t('openPage')} ↗</a>`;
-}
-
-// 失败原因 → 卡片文案。content.js 现在会说清楚是哪一层坏了（见 parse.js classifyCaptureFailure），
-// 不再一律"没抓到数据"。
-const FAIL_REASON_KEYS = {
-  usage_view_closed: 'reasonViewClosed',
-  login_required: 'reasonLogin',
-  parse_failed: 'reasonParse',
-  blank_page: 'reasonBlank',
-  tab_timeout: 'reasonTimeout',
-};
-function failText(fail, attempt) {
-  if (fail === 'missing') return t('sectionMissing');
-  const key = attempt && attempt.status !== 'success' && FAIL_REASON_KEYS[attempt.reason];
-  return key ? t(key) : t('fetchFailed');
-}
-
-const STALE_WARNING_MS = 2 * 3600000;
-const STALE_CACHE_MS = 24 * 3600000;
-
-function staleLevel(scrapedAt, now) {
-  if (!scrapedAt) return 0;
-  const age = (now == null ? Date.now() : now) - scrapedAt;
-  if (age > STALE_CACHE_MS) return 2;
-  if (age > STALE_WARNING_MS) return 1;
-  return 0;
-}
-
-function failShotButton(id, fail, failureShot) {
-  if (!fail || !failureShot || failureShot.agent_id !== id || !failureShot.dataUrl) return '';
-  return ` <button type="button" class="fail-shot-btn" data-fail-shot="${esc(id)}">${t('viewFailShot')}</button>`;
-}
-
-function card(id, a, hist, fail, latestAttempt, failureShot) {
-  const meta = META[id];
-  if (!a) {
-    return `<div class="card">
-      <div class="chead"><div class="name">${logo(id, meta.color)}${meta.name}</div></div>
-      <div class="empty">${t('empty')} ${openLink(id)}</div>
-      ${fail ? `<div class="fail">⚠ ${failText(fail, latestAttempt)}${failShotButton(id, fail, failureShot)}</div>` : ''}
+    const pctVal = card.rawPct != null && !isFailed && !isStale ? card.rawPct : 0;
+    const ringCls = (isFailed || isStale || card.rawPct == null) ? 'ring unknown' : 'ring';
+    const labelText = card.selected ? localizeLimitLabel(card.selected.label) : '';
+    // Q10: Failed card MUST NOT show a stale live reset countdown as if freshly read
+    const subMeta = isFailed
+      ? t('lastKnownOnly')
+      : isStale
+        ? (card.cached24h ? t('stale24h') : t('stale2h'))
+        : formatResetShort(card.selectedResetAt, card.selectedResetText, now);
+    bodyHtml = `<div class="ring-row">
+      <div class="${ringCls}" style="--p:${pctVal};--tone:${card.toneColor}"><b>${esc(card.displayPct)}</b></div>
+      <div class="qmeta"><b>${esc(labelText || card.name)}</b><small>${esc(subMeta)}</small></div>
     </div>`;
   }
-  const L = a.limits || [], p0 = L[0], p1 = L[1];
-  const pct = p0 ? p0.percent_left : null;
-  const now = Date.now();
-  const stale = staleLevel(a.scraped_at, now);
-  const resetDate = p0 ? parseReset(p0.resets_text, now) : null;
-  const resetLabel = untilText(resetDate, now) || (p0 && p0.resets_text && esc(p0.resets_text)) || '';
-  const est = pct != null && stale === 0 ? verdict(hist, resetDate, now) : null;
-  const plan = a.plan ? esc(a.plan) : null;
-  const foot = [];
-  if (a.tokens && a.tokens.total != null) foot.push(t('tokens', { n: fmtTok(a.tokens.total) }));
-  if (a.credits && a.credits !== '0' && a.credits !== '$0.00') foot.push(t('credits', { n: esc(a.credits) }));
-  else if (plan) foot.push(plan);
 
-  const center = pct != null
-    ? `<b style="color:${health(pct)}">${pct}%</b><span>${t('left')}</span>`
-    : `<b style="font-size:13px">${fmtTok(a.tokens && a.tokens.total)}</b><span>TOKENS</span>`;
-  const sec = p1
-    ? `<div class="barwrap"><div class="t"><span>${limLabel(p1.label)}</span><span>${t('pctLeft', { n: p1.percent_left })}</span></div>
-    <div class="bar"><i style="width:${p1.percent_left}%;background:${meta.color}"></i></div></div>`
-    : breakdownBar(a.breakdown);
+  const spark = buildSparkline(card);
 
-  let burn = '';
-  if (est) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
-  const failLine = fail
-    ? `<div class="fail">⚠ ${failText(fail, latestAttempt)} ${openLink(id)}${failShotButton(id, fail, failureShot)}</div>`
-    : '';
-  const freshness = stale
-    ? `<div class="freshness${stale === 2 ? ' cache' : ''}">⚠ ${t(stale === 2 ? 'stale24h' : 'stale2h')}</div>`
-    : '';
-  const lastAttempt = latestAttempt && latestAttempt.status !== 'success' &&
-    latestAttempt.attempted_at > a.scraped_at
-    ? `<div class="attempt">${t('lastAttempt', { time: ago(latestAttempt.attempted_at) })}</div>`
-    : '';
+  // Secondary windows: show first secondary directly, fold 3rd+ into <details> (Q02/Q03)
+  let secHtml = '';
+  const allSec = card.allSecondary || [];
+  const renderSecRow = (s) => {
+    const toneStyle = s.scope === 'independent' && s.pct === 0 ? 'color:var(--bad)' : '';
+    const extraTag = s.scope === 'independent' ? ' · ' + (currentLang() === 'zh' ? '独立' : 'indep.')
+      : s.isSnapshot ? ' · ' + (currentLang() === 'zh' ? '快照' : 'snapshot')
+      : s.scope === 'unknown' ? ' · ?' : '';
+    return `<div class="secondary"><span>${esc(localizeLimitLabel(s.label))}${esc(extraTag)}</span><b style="${toneStyle}">${esc(s.displayPct)}</b></div>`;
+  };
+  if (allSec.length >= 1) secHtml += renderSecRow(allSec[0]);
+  if (allSec.length > 1) {
+    secHtml += `<details><summary>${esc(t('moreWindows', { n: allSec.length - 1 }))}</summary>${allSec.slice(1).map(renderSecRow).join('')}</details>`;
+  }
 
-  return `<div class="card${stale ? ' stale' : ''}">
-    <div class="chead">
-      <div class="name">${logo(id, meta.color)}${a.name ? esc(a.name) : meta.name}</div>
-      ${plan ? `<span class="plan">${plan}</span>` : ''}
+  // Provider-specific honest semantic notes (Q03 / Q04 / Q08)
+  let notesHtml = '';
+  if (card.id === 'grok-build' && card.breakdown && card.breakdown.length) {
+    const items = card.breakdown.map((b) => {
+      const lbl = localizeGrokSlice(b.name);
+      const pctStr = formatQuotaPct(b.percent);
+      return currentLang() === 'zh' ? `${lbl} ${t('usedSuffix')} ${pctStr}` : `${lbl} ${pctStr} ${t('usedSuffix')}`;
+    }).join(' · ');
+    notesHtml += `<div class="qsub">${esc(items)}</div>`;
+  }
+  if (card.id === 'cursor' && card.independent && card.independent.length) {
+    notesHtml += `<div class="qsub">${esc(t('independentPoolNote'))}</div>`;
+  }
+  if (card.id === 'gemini' && card.hasSnapshot) {
+    notesHtml += `<div class="qsub">${esc(t('snapshotNote'))}</div>`;
+  }
+  if (card.id === 'codex' && card.credits) {
+    notesHtml += `<details><summary>Credits</summary><small>${esc(t('credits', { n: card.credits }))}</small></details>`;
+  }
+  if (card.tokens && card.tokens.total != null && card.rawPct != null) {
+    notesHtml += `<div class="qsub">${esc(t('tokens', { n: formatTokensCompact(card.tokens.total) }))}</div>`;
+  }
+
+  let actionsHtml = '';
+  if (isFailed || isEmpty || isStale) {
+    actionsHtml = `<div class="card-actions">
+      <button type="button" class="smallbtn" data-act="retryOne" data-id="${esc(card.id)}">${esc(t('retryCard'))}</button>
+      <button type="button" class="quiet smallbtn" data-open="${esc(card.id)}">${esc(t('openPage'))} ↗</button>
+    </div>`;
+  }
+
+  return `<article class="${cls}" data-agent="${esc(card.id)}">
+    <div class="qhead">
+      <i class="dot" style="background:${esc(card.color)}"></i>
+      <div class="qhead-text"><b>${esc(card.name)}</b><small>${esc(card.plan || '')}</small></div>
     </div>
-    <div class="mid">
-      <div class="ring">${ring(pct == null ? 0 : pct, meta.color)}<div class="c">${center}</div></div>
-      <div class="stats">
-        <div class="l0"><span>${p0 ? limLabel(p0.label) : (a.tokens ? t('thisPeriod') : '')}</span>${resetLabel ? `<span class="r">${resetLabel}</span>` : ''}</div>
-        ${sec}
-      </div>
+    ${banner}
+    ${bodyHtml}
+    ${spark}
+    ${secHtml}
+    ${notesHtml}
+    ${actionsHtml}
+  </article>`;
+}
+
+function renderQuotasView() {
+  const cards = evaluateAllQuotas(ui.store).filter((c) => c.enabled !== false);
+  const paused = !!(ui.store.analyticsCtl && ui.store.analyticsCtl.paused);
+  const ver = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.9.3';
+  const upd = ui.store.updateCheck;
+  const hasNewer = upd && upd.latest && typeof updateAvailable === 'function' && updateAvailable(ver, upd.latest);
+
+  let mascotHtml = '';
+  if (ui.store.showHair !== false) {
+    const livePcts = cards.filter((c) => c.live && c.rawPct != null).map((c) => c.rawPct);
+    const avg = livePcts.length ? Math.round(livePcts.reduce((s, n) => s + n, 0) / livePcts.length) : 100;
+    const sitMins = ui.store.sitAt ? Math.floor((Date.now() - ui.store.sitAt) / 60000) : 0;
+    const hairPct = Math.max(0, Math.min(avg, Math.round(100 - (sitMins / 120) * 100)));
+    mascotHtml = `<div class="mascot-strip">
+      <span>🙂 <strong>${esc(t('hairLabel'))}</strong>: ${hairPct}%</span>
+      <button type="button" class="smallbtn" data-act="openRest">${esc(t('moveReminder'))}</button>
+    </div>`;
+  }
+
+  return `
+    <div class="heading">
+      <h2>${esc(t('navQuotas'))}</h2>
+      <button type="button" id="analytics-open" class="quiet smallbtn" data-act="openAnalytics">${esc(t('analyticsLink'))}</button>
     </div>
-    ${burn}
-    ${sparkline(hist, meta.color)}
-    ${freshness}
-    ${failLine}
-    ${lastAttempt}
-    <div class="foot"><span>${foot.filter(Boolean).join(' · ')}</span><span>${t('lastSuccess', { time: ago(a.scraped_at) })}</span></div>
+    <div class="row between" style="margin-bottom:8px">
+      <small>${esc(t('tightestHint'))}</small>
+      <small>${esc(paused ? t('recordingOff') : t('recordingOn'))}</small>
+    </div>
+    <div id="grid" class="quota-grid">${cards.map(renderQuotaCard).join('')}</div>
+    ${mascotHtml}
+    <div class="ver-foot">
+      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t('upToDate'))}</span>
+      <a href="${esc(SHARE_URLS[currentLang()] || SHARE_URLS.en)}" target="_blank" rel="noopener">token-police.philosophie.ai ↗</a>
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Unified Ask AIs View (Single Surface — Zero Jump to Legacy Forms)
+// ---------------------------------------------------------------------------
+
+function queryActiveAiTab() {
+  return new Promise((resolve) => {
+    if (!chrome.tabs || !chrome.tabs.query) return resolve(null);
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || tab.id == null) return resolve(null);
+      chrome.tabs.sendMessage(tab.id, { type: 'tpReadThread', opts: { scrollToTop: true } }, { frameId: 0 }, (res) => {
+        if (chrome.runtime.lastError || !res || !res.ok) return resolve({ tab, thread: null });
+        resolve({ tab, thread: res });
+      });
+    });
+  });
+}
+
+async function initTask(taskId, opts) {
+  const o = opts || {};
+  const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+  if (taskId === 'audit') {
+    await prepareAuditDefaults();
+    ui.view = 'audit';
+    renderActiveView();
+    return;
+  }
+  const pb = tpPlaybookById(taskId, customs);
+  if (pb && pb.inPlace) {
+    const pack = tpLangPack(currentLang());
+    const text = (pack[taskId] && pack[taskId].prompt) || '';
+    const active = await queryActiveAiTab();
+    if (active && active.tab && active.tab.id != null && text) {
+      chrome.tabs.sendMessage(active.tab.id, { type: 'tpInPlaceFill', text }, { frameId: 0 }, async (res) => {
+        if (!chrome.runtime.lastError && res && res.ok) {
+          toast(t('statusPrefilled'));
+        } else {
+          await copyText(text);
+          toast(res && res.reason === 'draft_kept' ? t('statusDraftKept') : t('copiedDraft'));
+        }
+      });
+    } else if (text) {
+      await copyText(text);
+    }
+    return;
+  }
+
+  const active = o.thread ? { tab: o.tab || null, thread: o.thread } : await queryActiveAiTab();
+  const thread = active && active.thread;
+  const sourceSite = (thread && thread.sourceSite) || null;
+  const cards = evaluateAllQuotas(ui.store);
+  const rec = recommendTargets({
+    sourceId: sourceSite,
+    taskId,
+    kind: o.kind || null,
+    quotaCards: cards,
+    customs,
+  });
+
+  const isWhole = tpIsWholeThreadTask(taskId);
+  const isNew = tpIsNewTask(taskId, customs);
+  const defaultMode = o.mode
+    || (isWhole ? 'all'
+      : isNew ? 'new'
+      : taskId === 'code' ? 'code'
+      : (thread && thread.selection) ? 'selection'
+      : 'pair');
+
+  const chosenTargets = o.targetId ? [o.targetId] : (rec.pick ? [rec.pick] : []);
+  const messages = (thread && Array.isArray(thread.messages)) ? thread.messages : [];
+  const anchor = o.anchor != null ? Math.min(messages.length, Math.max(1, Number(o.anchor))) : ((thread && thread.anchor) || messages.length);
+
+  ui.task = {
+    taskId,
+    sourceTabId: active && active.tab ? active.tab.id : null,
+    sourceWindowId: active && active.tab ? active.tab.windowId : null,
+    sourceSite,
+    sourceName: (thread && thread.sourceName) || '',
+    sourceConversationId: (thread && thread.conversationId) || '',
+    sourceBranchSig: (thread && thread.branchSig) || '',
+    messages,
+    anchor,
+    streaming: !!(thread && thread.streaming),
+    coverage: (thread && thread.coverage) || { start: 'reached', why: null },
+    ackPartial: false,
+    branchChanged: false,
+    selection: (thread && thread.selection) || '',
+    repo: (thread && thread.repository) || '',
+    pullRequest: (thread && thread.pullRequest) || '',
+    codeRequest: '',
+    codeSnippet: '',
+    acceptance: '',
+    kind: rec.kind,
+    recommend: rec.pick,
+    recommendReason: rec.reason,
+    targets: chosenTargets,
+    userChangedTarget: !!o.targetId,
+    mode: defaultMode,
+    edits: {},
+    tile: false,
+    autoSend: false,
+  };
+  ui.view = 'ask';
+  renderActiveView();
+}
+
+function getTaskCandidates() {
+  if (!ui.task) return { sameKind: [], otherKind: [], candidates: [] };
+  const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+  const cards = evaluateAllQuotas(ui.store);
+  // Recommendation refreshes live without ever reverting ui.task.targets!
+  return recommendTargets({
+    sourceId: ui.task.sourceSite,
+    taskId: ui.task.taskId,
+    kind: ui.task.kind,
+    quotaCards: cards,
+    customs,
+  });
+}
+
+function canExecuteTask(built, rec) {
+  if (!ui.task || !built || !built.ok) return false;
+  if (!ui.task.targets.length) return false;
+  if (ui.task.branchChanged) return false;
+  if (built.oversize) return false;
+  if (ui.task.mode === 'all' && ui.task.coverage && ui.task.coverage.start === 'unverified' && !ui.task.ackPartial) return false;
+  const byId = Object.fromEntries((rec.candidates || []).map((c) => [c.id, c]));
+  return ui.task.targets.every((tid) => byId[tid] && !byId[tid].blockedZero);
+}
+
+function renderTaskStatusRow(run) {
+  const statusMap = {
+    prepared: 'statusPrepared',
+    prefilled: 'statusPrefilled',
+    draft_kept: 'statusDraftKept',
+    fill_failed: 'statusFillFailed',
+    prompt_lost: 'statusFillFailed',
+    reply_ready: 'statusReplyReady',
+    returned: 'statusReturned',
+    closed: 'statusClosed',
+    cancelled: 'statusCancelled',
+  };
+  const label = t(statusMap[run.state] || 'statusPrepared');
+  return `<div class="listline">
+    <div style="min-width:0"><strong>${esc(run.targetName || run.targetSite)}</strong><small style="display:block">${esc(label)}</small></div>
+    <div class="row">
+      ${run.targetTabId != null && run.state !== 'closed' ? `<button type="button" class="smallbtn" data-act="focusTab" data-id="${run.targetTabId}">${esc(t('showTab'))}</button>` : ''}
+      ${!['returned', 'cancelled', 'closed'].includes(run.state) ? `<button type="button" class="quiet smallbtn" data-act="cancelTask" data-id="${esc(run.taskId)}">${esc(t('cancelRun'))}</button>` : ''}
+    </div>
   </div>`;
 }
 
-function renderSettings(en, prefs) {
-  const box = document.getElementById('settings');
-  if (!box) return;
-  const agents = AGENTS.map((a) =>
-    `<label><input type="checkbox" data-agent="${a.id}"${en[a.id] !== false ? ' checked' : ''}>${a.name}</label>`
-  ).join('');
-  // 功能开关：自动检查间隔、低额度通知、发量小人、每天检查更新、动一动提醒
-  const mins = resolveAutoRefreshMinutes(prefs);
-  const intervalOpts = AUTO_REFRESH_PRESETS.map((n) =>
-    `<option value="${n}"${n === mins ? ' selected' : ''}>${t(AUTO_REFRESH_LABEL[n])}</option>`
-  ).join('');
-  const interval = `<label class="ival" title="${t('autoCheckTip')}"><span>${t('autoCheck')}</span><select data-pref="autoRefreshInterval">${intervalOpts}</select></label>`;
-  const toggles = [
-    ['notifyLow', t('notifyLow'), t('notifyLowTip'), true],
-    ['showHair', t('showHair'), t('showHairTip'), true],
-    ['checkUpdates', t('checkUpdates'), t('checkUpdatesTip'), true],
-    ['moveReminder', t('moveReminder'), t('moveReminderTip'), true],
-    ['floatBadge', t('floatBadge'), t('floatBadgeTip'), true],
-  ].map(([k, label, tip, dflt]) => {
-    const on = prefs[k] == null ? dflt : prefs[k] !== false;
-    return `<label title="${tip}"><input type="checkbox" data-pref="${k}"${on ? ' checked' : ''}>${label}</label>`;
-  }).join('');
-  box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}${toggles}`;
-}
+function renderAskView() {
+  const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+  const lang = currentLang();
+  const activeRuns = (ui.store.tpTasks || []).filter((r) => r && r.type !== 'audit' && r.state !== 'cancelled').slice(-6).reverse();
 
-// 面板底部的版本行：
-// - 平时：  "v1.2.1"（点开落地页）
-// - 查过了：  "v1.2.1 · up to date"
-// - 有新版：  "v1.2.1 · New version v1.3.0 available — download ↗"（橙色，链到落地页）
-// 版本号读自 manifest（update.js 的 currentVersion），不在这里手写。
-// 下载链接始终走 UPDATE_PAGE，不信 storage 里可能残留的 GitHub Releases URL。
-function versionLine(info) {
-  const cur = currentVersion();
-  if (!cur) return '';
-  const link = (href, cls, text) =>
-    `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer"${cls ? ` class="${cls}"` : ''}>${text}</a>`;
-  const me = `<a href="${esc(UPDATE_PAGE)}" target="_blank" rel="noopener noreferrer" title="${esc(t('versionTitle'))}">v${esc(cur)}</a>`;
-  if (updateAvailable(info, cur)) {
-    return `${me} · ${link(UPDATE_PAGE, 'new', esc(t('updateAvail', { v: 'v' + info.latest })))}`;
+  if (!ui.task) {
+    const quickIds = ['ask', 'facts', 'second', 'continue', 'code', 'research', 'brainstorm'];
+    const itemsHtml = quickIds.map((id) => {
+      const pb = tpPlaybookById(id, customs);
+      const lbl = tpPlaybookLabel(pb, lang);
+      return `<button type="button" class="action-item" data-act="startTask" data-id="${esc(id)}">
+        <div><strong>${esc(lbl.name)}</strong><small>${esc(lbl.desc)}</small></div><span style="color:var(--mint);font-size:16px">›</span>
+      </button>`;
+    }).join('');
+    return `<div class="stack">
+      <div class="heading">
+        <h2>${esc(t('navAsk'))}</h2>
+        <button type="button" class="quiet smallbtn" data-act="openBooks">${esc(t('playbooksTitle'))} ›</button>
+      </div>
+      <p class="muted">${esc(t('askSubtitle'))}</p>
+      <div class="action-list">${itemsHtml}</div>
+      ${activeRuns.length ? `<div class="box stack"><h3>${esc(t('activeRuns'))}</h3>${activeRuns.map(renderTaskStatusRow).join('')}</div>` : ''}
+    </div>`;
   }
-  if (info && info.latest) return `${me} · ${esc(t('upToDate'))}`;
-  return me;
+
+  const tk = ui.task;
+  const rec = getTaskCandidates();
+  const isWhole = tpIsWholeThreadTask(tk.taskId);
+  const isNew = tpIsNewTask(tk.taskId, customs);
+  const pb = tpPlaybookById(tk.taskId, customs);
+  const built = buildTaskPayload(tk, lang, customs);
+  const body = resolveTaskBody(tk, lang, customs);
+  const canGo = canExecuteTask(built, rec);
+
+  const kindSwitch = isNew ? `<div class="row">
+    <button type="button" class="chip ${tk.kind === 'chat' ? 'on' : ''}" data-act="taskKind" data-id="chat">${esc(t('dispatchChat'))}</button>
+    <button type="button" class="chip ${tk.kind === 'code' ? 'on' : ''}" data-act="taskKind" data-id="code">${esc(t('dispatchCode'))}</button>
+  </div>` : '';
+
+  const opts = rec.sameKind.length ? rec.sameKind : rec.candidates;
+  const targetChips = opts.map((c) => {
+    const selected = tk.targets.includes(c.id);
+    const tag = c.failed ? ' · cached' : c.partial ? ' · partial' : '';
+    return `<button type="button" class="chip ${selected ? 'on' : ''}" data-act="pickTaskTarget" data-id="${esc(c.id)}" ${c.blockedZero ? 'disabled' : ''}>
+      <span>${esc(c.name)}</span>
+      <small>${esc(c.displayPct + tag)}</small>
+    </button>`;
+  }).join('');
+
+  const recMeta = rec.pick ? dispatchById(rec.pick) : null;
+  const recNote = recMeta ? t('askRecHint', { name: recMeta.name }) : t('askNoRecHint');
+
+  const allTaskOpts = [...TP_BUILTIN_PLAYBOOKS, ...customs]
+    .filter((x) => !['mine', 'audit', 'where'].includes(x.id))
+    .map((x) => {
+      const l = tpPlaybookLabel(x, lang);
+      return `<option value="${esc(x.id)}" ${x.id === tk.taskId ? 'selected' : ''}>${esc(l.name)}</option>`;
+    }).join('');
+
+  const modeList = isWhole
+    ? [['all', t('modeEntire')], ['brief', t('modeBrief')]]
+    : isNew
+      ? [['new', t('modeNew')]]
+      : tk.taskId === 'code'
+        ? [['code', t('modeCode')], ['all', t('modeEntire')]]
+        : [['pair', t('modePair')], ['selection', t('modeSelection')], ['all', t('modeEntire')]];
+
+  const modesHtml = `<div class="row">${modeList.map(([k, lbl]) =>
+    `<button type="button" class="chip ${tk.mode === k ? 'on' : ''}" data-act="taskMode" data-id="${esc(k)}">${esc(lbl)}</button>`
+  ).join('')}</div>`;
+
+  let anchorHtml = '';
+  if ((isWhole || tk.mode === 'all') && tk.messages.length) {
+    anchorHtml = `<label class="stack" style="gap:4px">
+      <small>${esc(t('anchorLabel'))}</small>
+      <select id="task-anchor">${tk.messages.map((m, i) =>
+        `<option value="${i + 1}" ${tk.anchor === i + 1 ? 'selected' : ''}>#${i + 1} (${m.role === 'user' ? 'User' : 'AI'}) · ${esc((m.text || '').slice(0, 36))}</option>`
+      ).join('')}</select>
+    </label>
+    <small>${esc(tk.mode === 'brief' ? t('briefNote') : t('entireNote', { n: tk.anchor }))}</small>`;
+  }
+
+  let warningsHtml = '';
+  if (!isNew && !tk.messages.length && tk.mode !== 'brief' && tk.mode !== 'code') {
+    warningsHtml += `<div class="notice">${esc(t('noActiveAiTab'))} <button type="button" class="smallbtn" data-act="rereadTab">${esc(t('readCurrentTab'))}</button></div>`;
+  }
+  if (tk.mode === 'all' && tk.coverage && tk.coverage.start === 'unverified') {
+    warningsHtml += `<div class="notice stack">
+      <div>${esc(t('partialWarn', { why: tk.coverage.why || 'unverified' }))}</div>
+      <div class="row"><button type="button" class="smallbtn" data-act="rereadTab">${esc(t('partialRetry'))}</button></div>
+      <label class="check"><input type="checkbox" id="task-ack-partial" ${tk.ackPartial ? 'checked' : ''}><span>${esc(t('partialAck'))}</span></label>
+    </div>`;
+  }
+  if (tk.branchChanged) {
+    warningsHtml += `<div class="error-box stack">
+      <div>${esc(t('branchChangedWarn'))}</div>
+      <button type="button" class="smallbtn" data-act="rereadTab">${esc(t('reconfirmBtn'))}</button>
+    </div>`;
+  }
+  if (tk.mode === 'brief' && !body.trim()) {
+    warningsHtml += `<div class="error-box">${esc(t('briefEmptyErr'))}</div>`;
+  }
+  if (built.oversize) {
+    warningsHtml += `<div class="notice stack">
+      <div>${esc(t('oversizeWarn', { chars: built.chars }))}</div>
+      <button type="button" class="smallbtn" data-act="downloadMd">${esc(t('downloadMd'))}</button>
+    </div>`;
+  }
+
+  let editorHtml = '';
+  if (tk.mode === 'code') {
+    editorHtml = `<div class="stack">
+      <input id="code-repo" placeholder="owner/repo" value="${esc(tk.repo)}">
+      <input id="code-pr" placeholder="PR / Ref URL" value="${esc(tk.pullRequest)}">
+      <textarea id="code-req" rows="2" placeholder="Task / acceptance criteria">${esc(tk.codeRequest)}</textarea>
+      <textarea id="code-diff" rows="4" placeholder="Paste code or diff (optional)">${esc(tk.codeSnippet)}</textarea>
+    </div>`;
+  } else if (isWhole || isNew || tk.mode === 'brief') {
+    editorHtml = `<textarea id="task-draft" rows="6" placeholder="${esc(t('dispatchPlaceholder'))}">${esc(body)}</textarea>`;
+  } else {
+    editorHtml = `<details><summary>${esc(t('viewContext'))}</summary><div class="contentbox" style="margin-top:6px">${esc(body)}</div></details>
+      <details><summary>${esc(t('editContext'))}</summary><textarea id="task-draft" rows="5" style="margin-top:6px">${esc(body)}</textarea></details>`;
+  }
+
+  // Legacy Dispatch options isolated strictly to multi-target new tasks
+  let dispatchExtras = '';
+  if (isNew && tk.targets.length > 1) {
+    dispatchExtras += `<label class="check"><input type="checkbox" id="task-tile" ${tk.tile ? 'checked' : ''}><span>${esc(t('dispatchTile'))}</span></label>`;
+  }
+  if (isNew && tk.kind === 'chat') {
+    dispatchExtras += `<label class="check"><input type="checkbox" id="task-autosend" ${tk.autoSend ? 'checked' : ''}><span>${esc(t('dispatchSend'))}</span></label>`;
+  }
+
+  const chosenNames = tk.targets.map((id) => (dispatchById(id) || {}).name || id);
+  const openBtnLabel = !tk.targets.length
+    ? t('chooseTarget')
+    : tk.targets.length > 1
+      ? t('openMulti', { n: tk.targets.length })
+      : t('openSingle', { name: chosenNames[0] });
+
+  return `<div class="stack">
+    <div class="heading">
+      <h2>${esc(t('navAsk'))}</h2>
+      <div class="row">
+        <button type="button" class="quiet smallbtn" data-act="clearTask">${esc(t('backBtn'))}</button>
+        <button type="button" class="quiet smallbtn" data-act="openBooks">${esc(t('playbooksTitle'))}</button>
+      </div>
+    </div>
+
+    <div class="section-label">${esc(t('askTargetLabel'))}</div>
+    ${kindSwitch}
+    <div class="targets">${targetChips}</div>
+    <small>${esc(recNote)}</small>
+
+    <div class="section-label">${esc(t('askTaskLabel'))}</div>
+    <select id="task-type-select">${allTaskOpts}</select>
+
+    <div class="section-label">${esc(t('askContextLabel'))}</div>
+    ${modesHtml}
+    ${anchorHtml}
+    ${warningsHtml}
+    ${editorHtml}
+
+    <details>
+      <summary>${esc(t('previewExact', { n: built.chars || 0 }))}</summary>
+      <div id="task-preview" class="contentbox" style="margin-top:6px">${esc(built.text || '')}</div>
+    </details>
+
+    <div class="row">
+      <button type="button" class="smallbtn" data-act="copyTask" ${built.ok ? '' : 'disabled'}>${esc(t('copyDraft'))}</button>
+      ${!isNew ? `<button type="button" class="smallbtn" data-act="rereadTab">${esc(t('readCurrentTab'))}</button>` : ''}
+    </div>
+
+    ${dispatchExtras}
+
+    <div class="form-footer">
+      <button type="button" id="task-open-btn" class="primary" data-act="executeTask" ${canGo ? '' : 'disabled'}>${esc(openBtnLabel)}</button>
+      <small>${esc(t('prefillNotice'))}</small>
+    </div>
+
+    ${activeRuns.length ? `<div class="box stack"><h3>${esc(t('activeRuns'))}</h3>${activeRuns.map(renderTaskStatusRow).join('')}</div>` : ''}
+  </div>`;
 }
 
-function renderVersion(info) {
-  const el = document.getElementById('ver');
-  if (el) el.innerHTML = versionLine(info);
-}
+// ---------------------------------------------------------------------------
+// 3. Playbooks & Custom Templates View
+// ---------------------------------------------------------------------------
 
-// 面板最底部的小字：作者 / 协议 / 源码链接 + 免责声明。跟版本行一样在每次 render() 时重画，
-// 这样切换中英文后文字会跟着变。链接文字来自 i18n，URL 写死在这里。
-function creditsLine() {
-  const link = (href, text) =>
-    `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
-  const line = t('builtBy', {
-    name: link('https://x.com/jjl13579', 'Junjie Liu'),
-    org: link('https://philosophie.ai', 'Philosophie AI'),
-    src: link('https://github.com/' + UPDATE_REPO, t('creditsSrc')),
+function renderBooksView() {
+  const lang = currentLang();
+  const pbStore = ui.store.tpPlaybooks || { pins: [], customs: [] };
+  const pins = Array.isArray(pbStore.pins) ? pbStore.pins : [];
+  const customs = Array.isArray(pbStore.customs) ? pbStore.customs : [];
+  const q = ui.bookFilter.trim().toLowerCase();
+  const all = [...TP_BUILTIN_PLAYBOOKS, ...customs.map((c) => tpPlaybookById(c.id, customs))];
+  const filtered = all.filter((item) => {
+    const lbl = tpPlaybookLabel(item, lang);
+    return !q || (lbl.name + ' ' + lbl.desc).toLowerCase().includes(q);
   });
-  return `${line}<br>${esc(t('disclaimer'))}`;
+
+  const groups = [
+    ['new', t('playbooksGroupNew')],
+    ['review', t('playbooksGroupReview')],
+    ['reflect', t('playbooksGroupReflect')],
+  ];
+
+  const groupHtml = groups.map(([gid, title]) => {
+    const items = filtered.filter((x) => x.group === gid);
+    if (!items.length) return '';
+    return `<div class="stack" style="gap:5px">
+      <h3>${esc(title)}</h3>
+      ${items.map((item) => {
+        const lbl = tpPlaybookLabel(item, lang);
+        const isPinned = pins.includes(item.id);
+        return `<div class="row" style="flex-wrap:nowrap">
+          <button type="button" class="action-item" style="flex:1" data-act="startTask" data-id="${esc(item.id)}">
+            <div><strong>${esc(lbl.name)}</strong><small>${esc(lbl.desc)}</small></div>
+          </button>
+          <button type="button" class="smallbtn" data-act="togglePin" data-id="${esc(item.id)}" aria-label="Pin">${isPinned ? '★' : '☆'}</button>
+          ${item.custom ? `<button type="button" class="smallbtn" data-act="editBook" data-id="${esc(item.id)}">✎</button>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`;
+  }).join('');
+
+  return `<div class="stack">
+    <div class="heading">
+      <h2>${esc(t('playbooksTitle'))}</h2>
+      <div class="row">
+        <button type="button" class="quiet smallbtn" data-act="newBook">${esc(t('playbooksNew'))}</button>
+        <button type="button" class="quiet smallbtn" data-act="openAsk">${esc(t('backBtn'))}</button>
+      </div>
+    </div>
+    <input id="book-search" placeholder="${esc(t('playbooksSearch'))}" value="${esc(ui.bookFilter)}">
+    <small>${esc(t('playbooksPinned', { n: pins.length }))}</small>
+    ${groupHtml || `<p class="muted">—</p>`}
+    <small>${esc(t('playbooksLocalNote'))}</small>
+  </div>`;
 }
 
-function renderCredits() {
-  const el = document.getElementById('credits');
-  if (el) el.innerHTML = creditsLine();
+function renderBookFormView() {
+  const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+  const existing = ui.editBookId ? customs.find((c) => c.id === ui.editBookId) : null;
+  return `<div class="stack">
+    <div class="heading">
+      <h2>${esc(existing ? t('customSave') : t('playbooksNew'))}</h2>
+      <button type="button" class="quiet smallbtn" data-act="openBooks">${esc(t('backBtn'))}</button>
+    </div>
+    <label class="stack" style="gap:4px">
+      <small>${esc(t('customName'))}</small>
+      <input id="custom-name" value="${esc(existing ? existing.name : '')}">
+    </label>
+    <label class="stack" style="gap:4px">
+      <small>${esc(t('customPrompt'))}</small>
+      <textarea id="custom-prompt" rows="7">${esc(existing ? existing.prompt : '')}</textarea>
+    </label>
+    <div class="row">
+      <button type="button" class="primary" data-act="saveBook" data-id="${esc(existing ? existing.id : '')}">${esc(t('customSave'))}</button>
+      ${existing ? `<button type="button" data-act="deleteBook" data-id="${esc(existing.id)}">${esc(t('customDelete'))}</button>` : ''}
+    </div>
+    <small>${esc(t('playbooksLocalNote'))}</small>
+  </div>`;
 }
 
-// 分享卡片：落地页链接（不是 GitHub），复制 + 预填 X 推文。不发新的网络请求。
-var SHARE_COPIED_MS = 1600;
-var shareCopiedTimer = null;
+// ---------------------------------------------------------------------------
+// 4. Insights & AI Usage Audit V1 View
+// ---------------------------------------------------------------------------
 
-function sharePageUrl() {
-  return UPDATE_PAGE;
+function renderInsightsView() {
+  const cfg = ui.store.tpActivityCfg || { paused: false, retentionDays: 30 };
+  const map = buildActivityHeatmap({
+    logs: ui.store.featureLogs || [],
+    cfg,
+    page: ui.heatPage,
+    provider: ui.heatProvider,
+  });
+
+  if (ui.heatDayIndex == null || ui.heatDayIndex >= map.days.length || map.days[ui.heatDayIndex].future) {
+    const lastNonFuture = map.days.slice().reverse().find((d) => !d.future);
+    ui.heatDayIndex = lastNonFuture ? lastNonFuture.index : 0;
+  }
+
+  const dowTicks = currentLang() === 'zh' ? ['一', '', '三', '', '五', '', '日'] : ['M', '', 'W', '', 'F', '', 'S'];
+  let cells = '';
+  for (let d = 0; d < 7; d++) {
+    cells += `<small class="tick">${dowTicks[d]}</small>`;
+    for (let w = 0; w < 13; w++) {
+      const idx = w * 7 + d;
+      const cell = map.days[idx];
+      const cls = cell.future ? 'heat-future' : !cell.covered ? 'heat-na' : `heat-${cell.level}`;
+      const sel = idx === ui.heatDayIndex ? ' sel' : '';
+      const tip = cell.future ? '' : !cell.covered ? `${cell.date} · ${t('legendNoCov')}` : `${cell.date} · ${cell.count}`;
+      cells += `<button type="button" class="${cls}${sel}" data-act="heatDay" data-id="${idx}" ${cell.future ? 'disabled' : ''} title="${esc(tip)}" aria-label="${esc(cell.date)}"></button>`;
+    }
+  }
+
+  const selDay = map.days[ui.heatDayIndex] || map.days[0];
+  let detailHtml = '';
+  if (!selDay.covered) {
+    detailHtml = `<p class="muted">${esc(t('dayNoCov'))}</p>`;
+  } else if (!selDay.events.length) {
+    detailHtml = `<p class="muted">${esc(t('dayZero'))}</p>`;
+  } else {
+    const filtered = ui.heatHour < 0 ? selDay.events : selDay.events.filter((e) => e.hour === ui.heatHour);
+    detailHtml = filtered.length
+      ? filtered.map((e) => {
+        const dt = new Date(e.timestamp);
+        const hm = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+        return `<div class="listline"><small>${hm}</small><span>${esc(e.task || e.event)}${e.stage ? ` · ${esc(e.stage)}` : ''}</span><b>${esc(e.providers.join(', '))}</b></div>`;
+      }).join('')
+      : `<p class="muted">${esc(t('dayZero'))}</p>`;
+  }
+
+  const hoursHtml = ui.heatMode === 'hour'
+    ? `<div class="hours">${Array.from({ length: 24 }, (_, h) => {
+      const n = selDay.covered ? selDay.events.filter((e) => e.hour === h).length : 0;
+      const cls = !selDay.covered ? 'heat-na' : `heat-${Math.min(4, n ? Math.ceil(n / 1) : 0)}`;
+      return `<button type="button" class="${cls}${ui.heatHour === h ? ' sel' : ''}" data-act="heatHour" data-id="${h}">${String(h).padStart(2, '0')}</button>`;
+    }).join('')}</div>`
+    : '';
+
+  const provOptions = ['all', ...map.providers].map((p) =>
+    `<option value="${esc(p)}" ${ui.heatProvider === p ? 'selected' : ''}>${esc(p === 'all' ? t('allProviders') : p)}</option>`
+  ).join('');
+
+  const retentionOpts = FEATURE_LOG_RETENTION_CHOICES.map((d) =>
+    `<option value="${d}" ${(cfg.retentionDays || 30) === d ? 'selected' : ''}>${d}d</option>`
+  ).join('');
+
+  return `<div class="stack">
+    <div class="heading">
+      <h2>${esc(t('navInsights'))}</h2>
+      <button type="button" class="quiet smallbtn" data-act="openAnalytics">${esc(t('analyticsLink'))}</button>
+    </div>
+
+    <div class="box stack">
+      <div class="row between">
+        <h3>${esc(t('insightsActivity'))}</h3>
+        <select id="heat-provider">${provOptions}</select>
+      </div>
+      <div class="row between">
+        <button type="button" class="smallbtn" data-act="heatPrev">‹</button>
+        <small>${esc(map.startDate)} — ${esc(map.endDate)}</small>
+        <button type="button" class="smallbtn" data-act="heatNext" ${ui.heatPage === 0 ? 'disabled' : ''}>›</button>
+      </div>
+      <div id="ins-grid" class="heatgrid">${cells}</div>
+      <div class="legend">
+        <i class="heat-na"></i>${esc(t('legendNoCov'))}
+        <i class="heat-0"></i>${esc(t('legendZero'))}
+        <i class="heat-1"></i><i class="heat-2"></i><i class="heat-3"></i><i class="heat-4"></i>${esc(t('legendMore'))}
+      </div>
+      <div class="row between">
+        <b>${esc(selDay.date)} · ${selDay.covered ? selDay.count : t('legendNoCov')}</b>
+        <button type="button" class="quiet smallbtn" data-act="heatMode">${esc(ui.heatMode === 'day' ? t('hourToggle') : t('dayToggle'))}</button>
+      </div>
+      ${hoursHtml}
+      <div>${detailHtml}</div>
+      <small>${esc(t('activityMeta'))}</small>
+      <div class="row" style="border-top:1px solid var(--line);padding-top:6px">
+        <button type="button" class="smallbtn" data-act="toggleActivityPause">${esc(cfg.paused ? t('activityResume') : t('activityPause'))}</button>
+        <select id="activity-retention" aria-label="${esc(t('activityRetention'))}">${retentionOpts}</select>
+        <button type="button" class="smallbtn" data-act="exportActivity">${esc(t('activityExport'))}</button>
+        <button type="button" class="quiet smallbtn" data-act="clearActivity">${esc(t('activityClear'))}</button>
+      </div>
+    </div>
+
+    <div class="box stack">
+      <h3>${esc(t('auditTitle'))}</h3>
+      <p class="muted">${esc(t('auditDesc'))}</p>
+      <button type="button" class="primary" data-act="openAudit">${esc(t('auditOpen'))}</button>
+    </div>
+
+    <div class="box stack">
+      <h3>${esc(t('contribTitle'))}</h3>
+      <p class="muted">${esc(t('contribDesc'))}</p>
+      <button type="button" data-act="startTask" data-id="mine">${esc(t('contribGo'))}</button>
+    </div>
+
+    <div class="box stack">
+      <h3>${esc(t('quotaAnalyticsTitle'))}</h3>
+      <p class="muted">${esc(t('quotaAnalyticsDesc'))}</p>
+      <button type="button" id="analytics-open" data-act="openAnalytics">${esc(t('quotaAnalyticsOpen'))}</button>
+    </div>
+  </div>`;
 }
 
-function shareTweetText() {
-  return t('shareTweet', { url: sharePageUrl() });
+async function prepareAuditDefaults() {
+  const today = formatLocalDateISO(new Date());
+  const d30 = new Date();
+  d30.setDate(d30.getDate() - 29);
+  if (!ui.audit.startDate) ui.audit.startDate = formatLocalDateISO(d30);
+  if (!ui.audit.endDate) ui.audit.endDate = today;
+  if (!ui.audit.targets.length) {
+    const active = await queryActiveAiTab();
+    const site = active && active.thread && active.thread.sourceSite;
+    const chatIds = agentsForKind('chat').map((a) => a.id);
+    if (site && chatIds.includes(site)) ui.audit.targets = [site];
+    else ui.audit.targets = [chatIds[0] || 'chatgpt'];
+  }
 }
 
-function shareIntentUrl() {
-  return 'https://x.com/intent/tweet?text=' + encodeURIComponent(shareTweetText());
+function renderAuditView() {
+  const lang = currentLang();
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+  const req = {
+    scope: ui.audit.scope,
+    startDate: ui.audit.startDate,
+    endDate: ui.audit.endDate,
+    timeZone: tz,
+    locale: lang,
+    focuses: ui.audit.focuses,
+    targets: ui.audit.targets,
+  };
+  const valid = validateAuditRequest(req);
+  const promptText = buildAuditPrompt(req, null);
+  const chatTargets = agentsForKind('chat');
+  const auditRuns = (ui.store.tpTasks || []).filter((r) => r && r.type === 'audit').slice(-8).reverse();
+
+  let inlineErr = '';
+  if (!valid.ok) {
+    const errKey = valid.reason === 'no_focus' ? 'auditNeedFocus'
+      : valid.reason === 'no_target' ? 'auditNeedTarget' : 'auditInvalidDates';
+    inlineErr = `<div class="error-box">${esc(t(errKey))}</div>`;
+  }
+
+  return `<div class="stack">
+    <div class="heading">
+      <h2>${esc(t('auditTitle'))}</h2>
+      <button type="button" class="quiet smallbtn" data-act="openInsights">${esc(t('backBtn'))}</button>
+    </div>
+
+    <label class="stack" style="gap:4px">
+      <small>${esc(t('auditScope'))}</small>
+      <select id="audit-scope">
+        <option value="current" ${ui.audit.scope === 'current' ? 'selected' : ''}>${esc(t('auditScopeCurrent'))}</option>
+        <option value="7" ${ui.audit.scope === '7' ? 'selected' : ''}>${esc(t('auditScope7'))}</option>
+        <option value="30" ${ui.audit.scope === '30' ? 'selected' : ''}>${esc(t('auditScope30'))}</option>
+        <option value="custom" ${ui.audit.scope === 'custom' ? 'selected' : ''}>${esc(t('auditScopeCustom'))}</option>
+      </select>
+    </label>
+
+    ${ui.audit.scope === 'custom' ? `<div class="row">
+      <label class="stack" style="flex:1;gap:3px"><small>${esc(t('auditStart'))}</small><input type="date" id="audit-start" value="${esc(ui.audit.startDate)}"></label>
+      <label class="stack" style="flex:1;gap:3px"><small>${esc(t('auditEnd'))}</small><input type="date" id="audit-end" value="${esc(ui.audit.endDate)}"></label>
+    </div>` : ''}
+
+    ${ui.audit.scope === 'current'
+      ? `<p class="muted">${esc(t('auditCurrentNote'))}</p>`
+      : `<div class="stack" style="gap:5px">
+          <div class="section-label">${esc(t('auditTargets'))}</div>
+          <div class="targets">${chatTargets.map((a) =>
+            `<button type="button" class="chip ${ui.audit.targets.includes(a.id) ? 'on' : ''}" data-act="auditTarget" data-id="${esc(a.id)}">${esc(a.name)}</button>`
+          ).join('')}</div>
+        </div>`}
+
+    <div class="stack" style="gap:5px">
+      <div class="section-label">${esc(t('auditFocuses'))}</div>
+      ${TP_AUDIT_FOCUSES.map((f) =>
+        `<label class="check"><input type="checkbox" data-audit-focus="${esc(f.id)}" ${ui.audit.focuses.includes(f.id) ? 'checked' : ''}><span>${esc(f[lang] || f.en)}</span></label>`
+      ).join('')}
+    </div>
+
+    ${inlineErr}
+
+    <details>
+      <summary>${esc(t('previewExact', { n: promptText.length }))}</summary>
+      <div class="contentbox" style="margin-top:6px">${esc(promptText)}</div>
+    </details>
+
+    <div class="notice">${esc(t('auditV1Note'))}</div>
+
+    <div class="row">
+      <button type="button" id="audit-go" class="primary" style="flex:1" data-act="runAudit" ${valid.ok && !ui.audit.busy ? '' : 'disabled'}>
+        ${esc(ui.audit.scope === 'current' ? t('auditPrepareCurrent') : t('auditPrepareMulti', { n: ui.audit.targets.length }))}
+      </button>
+      <button type="button" data-act="copyAudit">${esc(t('auditCopy'))}</button>
+    </div>
+
+    ${auditRuns.length ? `<div class="box stack"><h3>${esc(t('auditStatusTitle'))}</h3>${auditRuns.map((r) => `
+      <div class="listline">
+        <div><strong>${esc(r.targetName || r.targetSite)}</strong><small style="display:block">${esc(t({
+          prepared: 'statusPrepared', prefilled: 'statusPrefilled', draft_kept: 'statusDraftKept',
+          fill_failed: 'statusFillFailed', prompt_lost: 'statusFillFailed', closed: 'statusClosed',
+        }[r.state] || 'statusPrepared'))}</small></div>
+        <div class="row">
+          ${r.targetTabId != null && r.state !== 'closed' ? `<button type="button" class="smallbtn" data-act="focusTab" data-id="${r.targetTabId}">${esc(t('showTab'))}</button>` : ''}
+          <button type="button" class="smallbtn" data-act="retryAuditTarget" data-id="${esc(r.targetSite)}">${esc(t('retryTarget'))}</button>
+        </div>
+      </div>`).join('')}</div>` : ''}
+  </div>`;
 }
 
-function sharePreviewSrc() {
-  return currentLang() === 'zh' ? 'icons/share-preview-zh.webp' : 'icons/share-preview-en.webp';
+// ---------------------------------------------------------------------------
+// 5. Settings & Logs Views
+// ---------------------------------------------------------------------------
+
+function renderSettingsView() {
+  const en = ui.store.enabledAgents || {};
+  const interval = resolveAutoRefreshMinutes(ui.store);
+  const theme = ui.store.uiTheme || 'system';
+
+  return `<div id="settings" class="stack">
+    <div class="heading">
+      <h2>${esc(t('gearTitle'))}</h2>
+      <button type="button" class="quiet smallbtn" data-act="openQuotas">${esc(t('backBtn'))}</button>
+    </div>
+
+    <div class="box stack">
+      <h3>${esc(t('tracked'))}</h3>
+      <div class="row">
+        ${AGENTS.map((a) => `<label class="check"><input type="checkbox" data-enable-agent="${esc(a.id)}" ${en[a.id] !== false ? 'checked' : ''}><span>${esc(a.name)}</span></label>`).join('')}
+      </div>
+    </div>
+
+    <div class="box stack">
+      <label class="row between">
+        <span>${esc(t('autoCheck'))}</span>
+        <select id="set-interval">
+          ${AUTO_REFRESH_PRESETS.map((m) => `<option value="${m}" ${interval === m ? 'selected' : ''}>${esc(t(AUTO_REFRESH_LABEL[m]))}</option>`).join('')}
+        </select>
+      </label>
+      <small>${esc(t('autoCheckTip'))}</small>
+      <label class="row between">
+        <span>${esc(t('themeLabel'))}</span>
+        <select id="set-theme">
+          <option value="system" ${theme === 'system' ? 'selected' : ''}>${esc(t('themeSystem'))}</option>
+          <option value="light" ${theme === 'light' ? 'selected' : ''}>${esc(t('themeLight'))}</option>
+          <option value="dark" ${theme === 'dark' ? 'selected' : ''}>${esc(t('themeDark'))}</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="box stack">
+      <label class="check"><input type="checkbox" id="set-notify-low" ${ui.store.notifyLow !== false ? 'checked' : ''}><span>${esc(t('notifyLow'))}</span></label>
+      <label class="check"><input type="checkbox" id="set-move" ${ui.store.moveReminder !== false ? 'checked' : ''}><span>${esc(t('moveReminder'))}</span></label>
+      <label class="check"><input type="checkbox" id="set-hair" ${ui.store.showHair !== false ? 'checked' : ''}><span>${esc(t('showHair'))}</span></label>
+      <label class="check"><input type="checkbox" id="badge-toggle" ${ui.store.floatBadge !== false ? 'checked' : ''}><span>${esc(t('floatBadge'))}</span></label>
+      <label class="check"><input type="checkbox" id="set-updates" ${ui.store.checkUpdates !== false ? 'checked' : ''}><span>${esc(t('checkUpdates'))}</span></label>
+      <div class="row">
+        <button type="button" id="badge-reset" class="smallbtn" data-act="restoreBadge">${esc(t('restoreBadge'))}</button>
+        <button type="button" class="smallbtn" data-act="openAnalytics">${esc(t('analyticsLink'))}</button>
+      </div>
+    </div>
+  </div>`;
 }
 
-function shareOverlayOpen() {
-  const overlay = document.getElementById('share-overlay');
-  return !!(overlay && !overlay.hidden);
+function renderLogsView() {
+  const all = (ui.store.captureLogs || []).slice().sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
+  const filtered = ui.logFilter === 'all' ? all : all.filter((x) => (ui.logFilter === 'success' ? x.status === 'success' : x.status !== 'success'));
+
+  return `<div class="stack">
+    <div class="heading">
+      <h2>${esc(t('logs'))}</h2>
+      <button type="button" id="logs-close" class="quiet smallbtn" data-act="openQuotas">${esc(t('logsClose'))}</button>
+    </div>
+    <div class="row">
+      ${['all', 'success', 'failed'].map((f) =>
+        `<button type="button" class="chip smallbtn ${ui.logFilter === f ? 'on' : ''}" data-act="logFilter" data-id="${f}">${esc(t(f === 'all' ? 'logsAll' : f === 'success' ? 'logsSuccess' : 'logsFailure'))}</button>`
+      ).join('')}
+    </div>
+    <div class="row">
+      <button type="button" class="smallbtn" data-act="exportCaptureJson">${esc(t('logsJson'))}</button>
+      <button type="button" class="smallbtn" data-act="exportCaptureCsv">${esc(t('logsCsv'))}</button>
+      <button type="button" class="smallbtn" data-act="exportActivity">${esc(t('logsFeature'))}</button>
+      <button type="button" class="quiet smallbtn" data-act="clearCaptureLogs">${esc(t('logsClear'))}</button>
+    </div>
+    ${filtered.length ? filtered.slice(0, 60).map((item) => `
+      <div class="box stack" style="gap:4px">
+        <div class="row between">
+          <strong>${esc(item.agent_name || item.agent_id)}</strong>
+          <small>${esc(item.status)} · ${esc(new Date(item.timestamp).toLocaleTimeString())}</small>
+        </div>
+        ${item.reason ? `<small style="color:var(--bad)">${esc(item.reason)}</small>` : ''}
+        ${item.detail ? `<details><summary>${esc(t('logDiag'))}</summary><div class="contentbox">${esc(item.detail)}</div></details>` : ''}
+      </div>`).join('') : `<p class="muted">${esc(t('logsEmpty'))}</p>`}
+  </div>`;
 }
+
+// ---------------------------------------------------------------------------
+// 6. Share & Rest Overlays
+// ---------------------------------------------------------------------------
 
 function fillShareCard() {
+  const lang = currentLang();
+  const url = SHARE_URLS[lang] || SHARE_URLS.en;
+  const imgFile = lang === 'zh' ? 'icons/share-preview-zh.webp' : 'icons/share-preview-en.webp';
+  const imgSrc = (chrome.runtime && chrome.runtime.getURL) ? chrome.runtime.getURL(imgFile) : imgFile;
+  const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  set('share-title', t('shareTitle'));
+  set('share-close', t('shareClose'));
+  set('share-pitch', t('sharePitch'));
+  set('share-privacy', t('sharePrivacy'));
+  set('share-url', url);
+  set('share-copy', t('shareCopy'));
+  set('share-x', t('shareX'));
   const shot = document.getElementById('share-shot');
-  if (shot) {
-    shot.src = sharePreviewSrc();
-    shot.alt = t('shareShotAlt');
-  }
-  const title = document.getElementById('share-title');
-  if (title) title.textContent = t('shareTitle');
-  const pitch = document.getElementById('share-pitch');
-  if (pitch) pitch.textContent = t('sharePitch');
-  const privacy = document.getElementById('share-privacy');
-  if (privacy) privacy.textContent = t('sharePrivacy');
-  const urlEl = document.getElementById('share-url');
-  if (urlEl) urlEl.textContent = sharePageUrl();
-  const copyBtn = document.getElementById('share-copy');
-  if (copyBtn && shareCopiedTimer == null) copyBtn.textContent = t('shareCopy');
-  const xBtn = document.getElementById('share-x');
-  if (xBtn) xBtn.textContent = t('shareX');
-  const closeBtn = document.getElementById('share-close');
-  if (closeBtn) {
-    closeBtn.title = t('shareClose');
-    if (closeBtn.setAttribute) closeBtn.setAttribute('aria-label', t('shareClose'));
-  }
+  if (shot) { shot.src = imgSrc; shot.alt = t('shareShotAlt'); }
 }
 
-function openShare() {
+function openShareModal() {
   fillShareCard();
-  const overlay = document.getElementById('share-overlay');
-  if (overlay) overlay.hidden = false;
-}
-
-function closeShare() {
-  const overlay = document.getElementById('share-overlay');
-  if (overlay) overlay.hidden = true;
-  if (shareCopiedTimer != null && typeof clearTimeout === 'function') {
-    clearTimeout(shareCopiedTimer);
-    shareCopiedTimer = null;
-  }
-  const copyBtn = document.getElementById('share-copy');
-  if (copyBtn) copyBtn.textContent = t('shareCopy');
-}
-
-function fallbackCopy(text) {
-  if (typeof document === 'undefined' || !document.body) return false;
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.setAttribute('readonly', '');
-  ta.style.position = 'fixed';
-  ta.style.left = '-9999px';
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try { ok = !!(document.execCommand && document.execCommand('copy')); } catch (e) { ok = false; }
-  if (ta.parentNode) ta.parentNode.removeChild(ta);
-  return ok;
-}
-
-function markShareCopied() {
-  const copyBtn = document.getElementById('share-copy');
-  if (!copyBtn) return;
-  copyBtn.textContent = t('shareCopied');
-  if (shareCopiedTimer != null && typeof clearTimeout === 'function') clearTimeout(shareCopiedTimer);
-  if (typeof setTimeout === 'function') {
-    shareCopiedTimer = setTimeout(() => {
-      shareCopiedTimer = null;
-      if (copyBtn) copyBtn.textContent = t('shareCopy');
-    }, SHARE_COPIED_MS);
+  const ov = document.getElementById('share-overlay');
+  if (ov) {
+    ov.hidden = false;
+    const close = document.getElementById('share-close');
+    if (close) close.focus();
   }
 }
 
-function copyShareLink() {
-  const url = sharePageUrl();
-  const done = () => markShareCopied();
-  if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-    const p = navigator.clipboard.writeText(url);
-    if (p && typeof p.then === 'function') {
-      p.then(done).catch(() => { if (fallbackCopy(url)) done(); });
+function closeShareModal() {
+  const ov = document.getElementById('share-overlay');
+  if (ov && !ov.hidden) {
+    ov.hidden = true;
+    const trigger = document.getElementById('share');
+    if (trigger) trigger.focus();
+  }
+}
+
+function openRestOverlay() {
+  const ov = document.getElementById('rest-overlay');
+  if (!ov) return;
+  const lang = currentLang();
+  document.getElementById('rest-title').textContent = t('moveReminder');
+  document.getElementById('rest-sub').textContent = t('actHint');
+  document.getElementById('rest-done').textContent = t('actDone');
+  const pool = (typeof ACTS === 'object' && ACTS && ACTS.high) || [];
+  const picks = pool.slice().sort(() => Math.random() - 0.5).slice(0, 3);
+  const box = document.getElementById('rest-choices');
+  box.innerHTML = picks.map((id) => {
+    const row = typeof ACT_BY_ID === 'object' ? ACT_BY_ID[id] : null;
+    const text = row ? (row[lang] || row.en) : id;
+    return `<div class="box">${esc(text)}</div>`;
+  }).join('');
+  ov.hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Render & Event Wiring
+// ---------------------------------------------------------------------------
+
+function updateHeaderStatus() {
+  const upd = document.getElementById('upd');
+  const refBtn = document.getElementById('refresh');
+  const r = ui.store.refresh || {};
+  const running = !!(r.running && (!r.started || Date.now() - r.started < 150000));
+  if (refBtn) refBtn.disabled = running;
+  if (!upd) return;
+  if (running) {
+    upd.textContent = t('fetching');
+    return;
+  }
+  const times = Object.values(ui.store.agents || {}).map((a) => a && (a.quota_at || a.scraped_at)).filter(Number.isFinite);
+  const latest = times.length ? Math.max(...times) : null;
+  upd.textContent = latest ? formatUpdatedClock(latest) : t('firstTime');
+}
+
+function renderActiveView() {
+  updateHeaderStatus();
+  const navMap = {
+    quotas: 'nav-quotas',
+    settings: 'nav-quotas',
+    logs: 'nav-quotas',
+    ask: 'nav-ask',
+    books: 'nav-ask',
+    bookform: 'nav-ask',
+    insights: 'nav-insights',
+    audit: 'nav-insights',
+  };
+  document.querySelectorAll('.bottom button').forEach((b) => {
+    b.classList.toggle('on', b.id === navMap[ui.view]);
+  });
+
+  const stage = document.getElementById('stage');
+  if (!stage) return;
+  const scrollBefore = stage.scrollTop;
+  const html = ({
+    quotas: renderQuotasView,
+    ask: renderAskView,
+    books: renderBooksView,
+    bookform: renderBookFormView,
+    insights: renderInsightsView,
+    audit: renderAuditView,
+    settings: renderSettingsView,
+    logs: renderLogsView,
+  }[ui.view] || renderQuotasView)();
+  stage.innerHTML = html;
+  stage.scrollTop = scrollBefore;
+}
+
+async function executeActiveTask() {
+  if (!ui.task) return;
+  const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+  const rec = getTaskCandidates();
+  const built = buildTaskPayload(ui.task, currentLang(), customs);
+  if (!canExecuteTask(built, rec)) return;
+
+  const isNew = tpIsNewTask(ui.task.taskId, customs);
+  const allowAuto = isNew && ui.task.kind === 'chat' && ui.task.autoSend === true;
+  chrome.runtime.sendMessage({
+    type: 'tpTaskCreate',
+    spec: {
+      taskId: ui.task.taskId,
+      targets: ui.task.targets.slice(),
+      payload: built.text,
+      repo: ui.task.repo || '',
+      sourceTabId: ui.task.sourceTabId,
+      sourceWindowId: ui.task.sourceWindowId,
+      sourceSite: ui.task.sourceSite,
+      sourceConversationId: ui.task.sourceConversationId,
+      sourceBranchSig: ui.task.sourceBranchSig,
+      anchorIndex: ui.task.anchor,
+      contentHash: built.hash,
+      tile: !!ui.task.tile,
+      prefillOnly: !allowAuto,
+      autoSend: allowAuto,
+    },
+  }, (res) => {
+    if (chrome.runtime.lastError || !res || !res.ok) {
+      toast((res && res.reason) || 'Could not open target');
       return;
     }
-    done();
-    return;
-  }
-  if (fallbackCopy(url)) done();
-}
-
-function openShareX() {
-  const url = shareIntentUrl();
-  if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
-    chrome.tabs.create({ url });
-    return;
-  }
-  if (typeof window !== 'undefined' && window.open) window.open(url, '_blank', 'noopener,noreferrer');
-}
-
-let staleTimer = null;
-let freshnessTimer = null;
-let logFilter = 'all';
-let visibleLogs = [];
-
-function logTriggerLabel(trigger) {
-  if (trigger === 'automatic') return t('logAutomatic');
-  if (trigger === 'manual') return t('logManual');
-  return t('logPage');
-}
-
-function logMatches(entry) {
-  if (logFilter === 'success') return entry.status === 'success';
-  if (logFilter === 'failure') return entry.status === 'failed' || entry.status === 'missing';
-  return true;
-}
-
-function renderLogRows() {
-  const list = document.getElementById('logs-list');
-  if (!list) return;
-  const rows = visibleLogs.filter(logMatches)
-    .sort((a, b) => Number(b.timestamp) - Number(a.timestamp));
-  if (!rows.length) {
-    list.innerHTML = `<div class="logs-empty">${esc(t('logsEmpty'))}</div>`;
-    return;
-  }
-  list.innerHTML = rows.map((entry) => {
-    const limits = (entry.limits || []).map((limit) =>
-      `${esc(limit.label)}: ${limit.percent_left == null ? '—' : esc(limit.percent_left + '%')}${limit.resets_text ? ` · ${esc(limit.resets_text)}` : ''}`
-    ).join('<br>');
-    const detail = entry.status === 'success'
-      ? `${entry.percent_left == null ? '' : `${esc(entry.percent_left + '%')} · `}${limits}`
-      : esc(entry.reason || 'read_failed');
-    // 失败条目附带的诊断（接口状态、看到的请求、页面文字样本）折叠起来，复制给开发者即可定位
-    const diag = entry.status !== 'success' && entry.detail
-      ? `<details class="log-diag"><summary>${esc(t('logDiag'))}</summary><pre>${esc(entry.detail)}</pre></details>`
-      : '';
-    return `<article class="log-row">
-      <div class="log-top"><span><b>${esc(entry.agent_name || entry.agent_id)}</b> · ${esc(logTriggerLabel(entry.trigger))}</span><span class="log-status ${esc(entry.status)}">${esc(entry.status)}</span></div>
-      <div class="log-meta">${esc(new Date(entry.timestamp).toLocaleString())} · ${esc(entry.duration_ms || 0)}ms</div>
-      ${detail ? `<div class="log-detail">${detail}</div>` : ''}
-      ${diag}
-      <div class="log-meta">${esc(entry.source_url || '')} · v${esc(entry.extension_version || '')}</div>
-    </article>`;
-  }).join('');
-}
-
-function fillLogsView() {
-  const text = {
-    'logs-title': 'logs',
-    'logs-close': 'logsClose',
-    'logs-json': 'logsJson',
-    'logs-csv': 'logsCsv',
-    'logs-feature': 'logsFeature',
-    'logs-clear': 'logsClear',
-  };
-  Object.keys(text).forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = t(text[id]);
-  });
-  const labels = { all: 'logsAll', success: 'logsSuccess', failure: 'logsFailure' };
-  const filters = document.querySelectorAll ? document.querySelectorAll('[data-log-filter]') : [];
-  if (filters && filters.forEach) filters.forEach((button) => {
-    button.textContent = t(labels[button.dataset.logFilter]);
-    button.classList.toggle('active', button.dataset.logFilter === logFilter);
-  });
-  renderLogRows();
-}
-
-function openLogs() {
-  const view = document.getElementById('logs-view');
-  if (view) view.hidden = false;
-  chrome.storage.local.get(['captureLogs'], (res) => {
-    visibleLogs = pruneCaptureLogs(res.captureLogs || []);
-    fillLogsView();
+    toast(t('statusPrefilled'));
   });
 }
 
-function closeLogs() {
-  const view = document.getElementById('logs-view');
-  if (view) view.hidden = true;
-}
-
-function downloadLogs(kind) {
-  const data = kind === 'json' ? captureLogsJson(visibleLogs) : captureLogsCsv(visibleLogs);
-  const type = kind === 'json' ? 'application/json' : 'text/csv';
-  const blob = new Blob([data], { type: `${type};charset=utf-8` });
-  const href = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = `token-police-logs.${kind}`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(href);
-}
-
-let cachedFailureShot = null;
-
-function fillFailShotOverlay(shot) {
-  const title = document.getElementById('fail-shot-title');
-  if (title) title.textContent = t('failShotTitle');
-  const img = document.getElementById('fail-shot-img');
-  if (img) {
-    img.src = shot && shot.dataUrl ? shot.dataUrl : '';
-    img.alt = t('failShotAlt');
-  }
-  const meta = document.getElementById('fail-shot-meta');
-  if (meta) {
-    const name = shot && META[shot.agent_id] ? META[shot.agent_id].name : (shot && shot.agent_id) || '';
-    const when = shot && shot.captured_at ? ago(shot.captured_at) : '';
-    meta.textContent = [name, when].filter(Boolean).join(' · ');
-  }
-  const clearBtn = document.getElementById('fail-shot-clear');
-  if (clearBtn) clearBtn.textContent = t('failShotClear');
-  const doneBtn = document.getElementById('fail-shot-done');
-  if (doneBtn) doneBtn.textContent = t('failShotClose');
-  const closeBtn = document.getElementById('fail-shot-close');
-  if (closeBtn) closeBtn.setAttribute('aria-label', t('failShotClose'));
-}
-
-function openFailShot(shot) {
-  if (!shot || !shot.dataUrl) return;
-  cachedFailureShot = shot;
-  fillFailShotOverlay(shot);
-  const overlay = document.getElementById('fail-shot-overlay');
-  if (overlay) overlay.hidden = false;
-}
-
-function closeFailShot() {
-  const overlay = document.getElementById('fail-shot-overlay');
-  if (overlay) overlay.hidden = true;
-}
-
-function clearFailShot() {
-  closeFailShot();
-  cachedFailureShot = null;
-  chrome.runtime.sendMessage({ type: 'clearFailureShot' }, () => void chrome.runtime.lastError);
-  chrome.storage.local.remove('lastFailureShot');
-}
-
-function render() {
-  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
-    const map = res.agents || {};
-    const hist = res.history || [];
-    const en = res.enabledAgents || {};
-    const shown = ORDER.filter((id) => en[id] !== false);
-    const byId = {};
-    hist.forEach((e) => { (byId[e.id] = byId[e.id] || []).push(e); });
-    const rf = res.refresh || {};
-    cachedFailureShot = res.lastFailureShot || null;
-    // 兜底：MV3 service worker 可能中途被回收，refresh.running 会永远留在 true。
-    // 一轮刷新最长约 125 秒（重页面各 50 秒兜底时限），started 超过 2.5 分钟仍 running 就当它已经死了，别把按钮锁死。
-    const STALE_MS = 150000;
-    const running = !!(rf.running && rf.started && Date.now() - rf.started < STALE_MS);
-    if (running) {
-      // 面板开着不动也要能解锁：到过期时刻再重绘一次
-      clearTimeout(staleTimer);
-      staleTimer = setTimeout(render, STALE_MS - (Date.now() - rf.started) + 1000);
-    }
-    // 上一轮 Refresh 没抓到（'fail'）或页面里没这个区块（'missing'）、且之后也没有更新的数据 → 卡片上提示
-    const failed = (id) => {
-      const st = !running && rf.results && rf.results[id];
-      if (st !== 'fail' && st !== 'missing') return false;
-      return (map[id] && rf.started && map[id].scraped_at >= rf.started) ? false : st;
+async function runAuditAction(singleTargetOverride) {
+  if (ui.audit.busy) return;
+  ui.audit.busy = true;
+  renderActiveView();
+  try {
+    const lang = currentLang();
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+    const targets = singleTargetOverride ? [singleTargetOverride] : ui.audit.targets.slice();
+    const req = {
+      scope: ui.audit.scope,
+      startDate: ui.audit.startDate,
+      endDate: ui.audit.endDate,
+      timeZone: tz,
+      locale: lang,
+      focuses: ui.audit.focuses.slice(),
+      targets,
     };
-    document.getElementById('grid').innerHTML =
-      shown.map((id) => {
-        const attempt = (res.latestAttempts || {})[id];
-        const attemptFail = attempt && attempt.status !== 'success' && attempt.attempted_at > ((map[id] && map[id].scraped_at) || 0)
-          ? attempt.status
-          : false;
-        return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
-      }).join('');
-    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, checkUpdates: res.checkUpdates });
-    const pct = avgPct(map, shown);
-    const boost = clampHairBoost(pct, res.hairBoostPct);
-    if (pct != null && (res.hairBoostPct || 0) !== boost) {
-      chrome.storage.local.set({ hairBoostPct: boost });
-    }
-    const showMascot = res.showHair !== false && pct != null;
-    const pick = res.activityPick || null;
-    let lastMoved = res.lastMovedAt || res.activityDoneAt || 0;
-    if (!lastMoved) {
-      lastMoved = Date.now();
-      chrome.storage.local.set({ lastMovedAt: lastMoved });
-    }
-    const interval = sitIntervalMs(hist, shown, Date.now());
-    const hairPct = displayHairPct(pct, boost, lastMoved, interval);
-    renderHair(hairPct, res.showHair);
-    if (showMascot) scheduleHairTick(lastMoved, interval);
-    else if (hairTickTimer != null && typeof clearTimeout === 'function') {
-      clearTimeout(hairTickTimer);
-      hairTickTimer = null;
-    }
-    const clockDue = sitDue(lastMoved, pick, Date.now(), interval);
-    const due = restoreDue(hairPct, clockDue, pick);
-    const offer = due ? currentOffer(hairPct, pick, false, res.activityOffer) : null;
-    setVeil(showMascot && due);
-    renderBuddy(showMascot, hairPct, pick, due, res.buddyPos, offer);
-    renderVersion(res.checkUpdates === false ? null : res.updateCheck);
-    renderCredits();
-    const any = shown.some((id) => map[id]);
-    const btn = document.getElementById('refresh');
-    // 顶部：最后一次Refresh时间（取所有产品里最新的一次）
-    let latest = 0;
-    shown.forEach((id) => { if (map[id] && map[id].scraped_at > latest) latest = map[id].scraped_at; });
-    document.getElementById('upd').textContent = latest
-      ? t('updated', { time: new Date(latest).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
-      : '';
-    if (running) {
-      if (btn) { btn.textContent = t('fetching'); btn.disabled = true; }
-      document.getElementById('hint').textContent = t('fetchingHint');
-    } else {
-      if (btn) { btn.textContent = t('refresh'); btn.disabled = false; }
-      document.getElementById('hint').textContent = any ? '' : t('firstTime');
-    }
-    if (freshnessTimer != null) clearTimeout(freshnessTimer);
-    freshnessTimer = setTimeout(render, 60000);
-    quotaMap = map;
-    renderDispatch();
-    renderCrosscheck();
-  });
-}
+    const valid = validateAuditRequest(req);
+    if (!valid.ok) return;
+    // V2 optional context seam — always null in V1
+    const ctx = await getAuditContext(req);
+    const promptText = buildAuditPrompt(req, ctx);
 
-// Refresh only scrapes. The dashboard already lives in the side panel —
-// do not open the toolbar popup or extra windows (that stacks flashing UIs).
-function startRefresh() {
-  const btn = document.getElementById('refresh');
-  if (btn) {
-    if (btn.disabled) return;
-    btn.textContent = t('fetching');
-    btn.disabled = true;
+    if (ui.audit.scope === 'current' && !singleTargetOverride) {
+      const active = await queryActiveAiTab();
+      if (active && active.tab && active.tab.id != null) {
+        await new Promise((resolve) => {
+          chrome.tabs.sendMessage(active.tab.id, { type: 'tpInPlaceFill', text: promptText }, { frameId: 0 }, async (res) => {
+            if (!chrome.runtime.lastError && res && res.ok) {
+              toast(t('statusPrefilled'));
+            } else {
+              await copyText(promptText);
+              toast(res && res.reason === 'draft_kept' ? t('statusDraftKept') : t('copiedDraft'));
+            }
+            resolve();
+          });
+        });
+      } else {
+        await copyText(promptText);
+      }
+      return;
+    }
+
+    await new Promise((resolve) => {
+      chrome.runtime.sendMessage({
+        type: 'tpTaskCreate',
+        spec: {
+          taskId: 'audit',
+          targets,
+          payload: promptText,
+          prefillOnly: true,
+          autoSend: false,
+        },
+      }, (res) => {
+        if (!chrome.runtime.lastError && res && res.ok) toast(t('statusPrefilled'));
+        resolve();
+      });
+    });
+  } finally {
+    ui.audit.busy = false;
+    renderActiveView();
   }
-  chrome.storage.local.set({ refresh: { running: true, started: Date.now() } });
-  chrome.runtime.sendMessage({ type: 'refreshAll' });
 }
 
-document.getElementById('refresh').addEventListener('click', startRefresh);
-const gearBtn = document.getElementById('gear');
-if (gearBtn) {
-  gearBtn.addEventListener('click', () => {
-    const box = document.getElementById('settings');
-    if (box) box.hidden = !box.hidden;
+function wireStaticListeners() {
+  document.querySelectorAll('[data-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => setLang(btn.dataset.lang));
   });
-}
-const settingsBox = document.getElementById('settings');
-if (settingsBox) {
-  settingsBox.addEventListener('change', (e) => {
-    const el = e.target;
-    if (!el || !el.dataset) return;
-    const checked = !!el.checked;
-    const id = el.dataset.agent;
-    if (id) {
-      chrome.storage.local.get(['enabledAgents'], (res) => {
-        const en = res.enabledAgents || {};
-        en[id] = checked;
-        chrome.storage.local.set({ enabledAgents: en }); // onChanged 会触发重绘
+  document.getElementById('share')?.addEventListener('click', openShareModal);
+  document.getElementById('share-close')?.addEventListener('click', closeShareModal);
+  document.getElementById('share-overlay')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeShareModal();
+  });
+  document.getElementById('share-copy')?.addEventListener('click', async () => {
+    const url = SHARE_URLS[currentLang()] || SHARE_URLS.en;
+    await copyText(url);
+    const b = document.getElementById('share-copy');
+    if (b) b.textContent = t('shareCopied');
+  });
+  document.getElementById('share-x')?.addEventListener('click', () => {
+    const url = SHARE_URLS[currentLang()] || SHARE_URLS.en;
+    const text = encodeURIComponent(t('shareTweet', { url }));
+    chrome.tabs?.create({ url: `https://x.com/intent/tweet?text=${text}` });
+  });
+  document.getElementById('rest-done')?.addEventListener('click', () => {
+    document.getElementById('rest-overlay').hidden = true;
+    chrome.storage.local.set({ sitAt: Date.now() });
+  });
+  document.getElementById('gear')?.addEventListener('click', () => {
+    ui.view = ui.view === 'settings' ? 'quotas' : 'settings';
+    renderActiveView();
+  });
+  document.getElementById('logs')?.addEventListener('click', () => {
+    ui.view = ui.view === 'logs' ? 'quotas' : 'logs';
+    renderActiveView();
+  });
+  document.getElementById('refresh')?.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'refreshAll' }, () => void chrome.runtime.lastError);
+  });
+  document.getElementById('nav-quotas')?.addEventListener('click', () => { ui.view = 'quotas'; renderActiveView(); });
+  document.getElementById('nav-ask')?.addEventListener('click', () => { ui.view = 'ask'; renderActiveView(); });
+  document.getElementById('nav-insights')?.addEventListener('click', () => { ui.view = 'insights'; renderActiveView(); });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeShareModal();
+      const rest = document.getElementById('rest-overlay');
+      if (rest && !rest.hidden) rest.hidden = true;
+    }
+  });
+
+  // Delegated stage clicks
+  document.getElementById('stage')?.addEventListener('click', async (e) => {
+    const openEl = e.target.closest('[data-open]');
+    if (openEl) {
+      const a = agentById(openEl.dataset.open);
+      if (a && chrome.tabs?.create) chrome.tabs.create({ url: a.page });
+      return;
+    }
+    const btn = e.target.closest('[data-act]');
+    if (!btn || btn.disabled) return;
+    const act = btn.dataset.act;
+    const id = btn.dataset.id;
+
+    if (act === 'openAnalytics') { openAnalytics(); return; }
+    if (act === 'openQuotas') { ui.view = 'quotas'; renderActiveView(); return; }
+    if (act === 'openAsk') { ui.view = 'ask'; renderActiveView(); return; }
+    if (act === 'openBooks') { ui.view = 'books'; renderActiveView(); return; }
+    if (act === 'openInsights') { ui.view = 'insights'; renderActiveView(); return; }
+    if (act === 'openAudit') { await prepareAuditDefaults(); ui.view = 'audit'; renderActiveView(); return; }
+    if (act === 'openRest') { openRestOverlay(); return; }
+    if (act === 'retryOne') { chrome.runtime.sendMessage({ type: 'refreshAll', agentIds: [id] }); return; }
+    if (act === 'startTask') { await initTask(id); return; }
+    if (act === 'clearTask') { ui.task = null; renderActiveView(); return; }
+    if (act === 'taskKind' && ui.task) {
+      ui.task.kind = id;
+      const rec = getTaskCandidates();
+      ui.task.targets = rec.pick ? [rec.pick] : [];
+      ui.task.recommend = rec.pick;
+      renderActiveView();
+      return;
+    }
+    if (act === 'pickTaskTarget' && ui.task) {
+      const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+      if (tpIsNewTask(ui.task.taskId, customs)) {
+        ui.task.targets = ui.task.targets.includes(id)
+          ? ui.task.targets.filter((x) => x !== id)
+          : [...ui.task.targets, id];
+      } else {
+        ui.task.targets = [id];
+      }
+      ui.task.userChangedTarget = true;
+      renderActiveView();
+      return;
+    }
+    if (act === 'taskMode' && ui.task) {
+      ui.task.mode = id;
+      renderActiveView();
+      return;
+    }
+    if (act === 'rereadTab' && ui.task) {
+      await initTask(ui.task.taskId, { targetId: ui.task.targets[0] || null, kind: ui.task.kind });
+      return;
+    }
+    if (act === 'copyTask' && ui.task) {
+      const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+      const built = buildTaskPayload(ui.task, currentLang(), customs);
+      if (built.ok) await copyText(built.text);
+      return;
+    }
+    if (act === 'downloadMd' && ui.task) {
+      const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+      const built = buildTaskPayload(ui.task, currentLang(), customs);
+      if (built.markdown) downloadFile('conversation.md', built.markdown, 'text/markdown;charset=utf-8');
+      return;
+    }
+    if (act === 'executeTask') { await executeActiveTask(); return; }
+    if (act === 'focusTab') { chrome.runtime.sendMessage({ type: 'dispatchFocus', tabId: Number(id) }); return; }
+    if (act === 'cancelTask') { chrome.runtime.sendMessage({ type: 'tpTaskCancel', taskId: id }); return; }
+    if (act === 'togglePin') {
+      const cur = ui.store.tpPlaybooks || { pins: [], customs: [] };
+      let pins = Array.isArray(cur.pins) ? cur.pins.slice() : [];
+      if (pins.includes(id)) pins = pins.filter((x) => x !== id);
+      else if (pins.length < TP_MAX_PINS) pins.push(id);
+      else { toast(t('playbooksPinned', { n: TP_MAX_PINS })); return; }
+      chrome.storage.local.set({ tpPlaybooks: Object.assign({}, cur, { pins }) });
+      return;
+    }
+    if (act === 'newBook') { ui.editBookId = null; ui.view = 'bookform'; renderActiveView(); return; }
+    if (act === 'editBook') { ui.editBookId = id; ui.view = 'bookform'; renderActiveView(); return; }
+    if (act === 'saveBook') {
+      const name = (document.getElementById('custom-name')?.value || '').trim();
+      const prompt = (document.getElementById('custom-prompt')?.value || '').trim();
+      if (!name || !prompt) return;
+      const cur = ui.store.tpPlaybooks || { pins: [], customs: [] };
+      const customs = Array.isArray(cur.customs) ? cur.customs.slice() : [];
+      if (id) {
+        const idx = customs.findIndex((c) => c.id === id);
+        if (idx >= 0) customs[idx] = Object.assign({}, customs[idx], { name, prompt, desc: prompt.slice(0, 60), updatedAt: Date.now() });
+      } else {
+        customs.push({ id: `custom-${Date.now()}`, name, prompt, desc: prompt.slice(0, 60), group: 'new', kind: 'chat', updatedAt: Date.now() });
+      }
+      chrome.storage.local.set({ tpPlaybooks: Object.assign({}, cur, { customs }) }, () => {
+        ui.view = 'books';
+        renderActiveView();
       });
       return;
     }
-    const pref = el.dataset.pref;
-    if (pref === 'autoRefreshInterval') {
-      const mins = resolveAutoRefreshMinutes({ autoRefreshInterval: Number(el.value) });
-      chrome.storage.local.set({ autoRefreshInterval: mins, autoRefresh: mins !== 0 });
+    if (act === 'deleteBook') {
+      const cur = ui.store.tpPlaybooks || { pins: [], customs: [] };
+      const customs = (cur.customs || []).filter((c) => c.id !== id);
+      const pins = (cur.pins || []).filter((p) => p !== id);
+      chrome.storage.local.set({ tpPlaybooks: { pins, customs } }, () => {
+        ui.view = 'books';
+        renderActiveView();
+      });
       return;
     }
-    if (pref === 'notifyLow' || pref === 'showHair' || pref === 'moveReminder' || pref === 'floatBadge' || pref === 'checkUpdates') {
-      chrome.storage.local.set({ [pref]: checked });
-    }
-  });
-}
-const gridEl = document.getElementById('grid');
-if (gridEl && gridEl.addEventListener) {
-  // 卡片里的 "打开页面 ↗"：在普通标签页打开该产品的额度页（顺便也就完成了一次抓取）
-  // "查看截图"：打开最近一次失败截图
-  gridEl.addEventListener('click', (e) => {
-    let shotBtn = e.target;
-    while (shotBtn && shotBtn !== e.currentTarget && !(shotBtn.dataset && shotBtn.dataset.failShot)) {
-      shotBtn = shotBtn.parentNode;
-    }
-    if (shotBtn && shotBtn.dataset && shotBtn.dataset.failShot) {
-      e.preventDefault();
-      openFailShot(cachedFailureShot);
+    if (act === 'heatPrev') { ui.heatPage = Math.min(4, ui.heatPage + 1); ui.heatDayIndex = null; ui.heatHour = -1; renderActiveView(); return; }
+    if (act === 'heatNext') { ui.heatPage = Math.max(0, ui.heatPage - 1); ui.heatDayIndex = null; ui.heatHour = -1; renderActiveView(); return; }
+    if (act === 'heatDay') { ui.heatDayIndex = Number(id); ui.heatHour = -1; renderActiveView(); return; }
+    if (act === 'heatMode') { ui.heatMode = ui.heatMode === 'day' ? 'hour' : 'day'; ui.heatHour = -1; renderActiveView(); return; }
+    if (act === 'heatHour') { ui.heatHour = ui.heatHour === Number(id) ? -1 : Number(id); renderActiveView(); return; }
+    if (act === 'toggleActivityPause') {
+      const prev = ui.store.tpActivityCfg || { paused: false, retentionDays: 30, startedAt: Date.now(), pauses: [] };
+      const pauses = Array.isArray(prev.pauses) ? prev.pauses.slice() : [];
+      const now = Date.now();
+      if (!prev.paused) pauses.push({ from: now, to: null });
+      else if (pauses.length && pauses[pauses.length - 1].to == null) pauses[pauses.length - 1] = Object.assign({}, pauses[pauses.length - 1], { to: now });
+      chrome.storage.local.set({ tpActivityCfg: Object.assign({}, prev, { paused: !prev.paused, pauses, startedAt: prev.startedAt || now }) });
       return;
     }
-    let n = e.target;
-    while (n && n !== e.currentTarget && !(n.dataset && n.dataset.open)) n = n.parentNode;
-    const id = n && n.dataset && n.dataset.open;
-    if (!id || !META[id]) return;
-    e.preventDefault();
-    chrome.tabs.create({ url: META[id].page });
-  });
-}
-const actsEl = document.getElementById('acts');
-if (actsEl && actsEl.addEventListener) {
-  actsEl.addEventListener('click', (e) => {
-    let n = e.target;
-    while (n && n !== e.currentTarget && !(n.dataset && n.dataset.act)) n = n.parentNode;
-    const act = n && n.dataset && n.dataset.act;
-    if (!act) return;
-    if (act === 'done') {
-      completeActivity();
-    } else {
-      chrome.storage.local.set({ activityPick: act, activityDoneAt: 0 });
-    }
-  });
-}
-const langsEl = document.getElementById('langs');
-if (langsEl) {
-  langsEl.addEventListener('click', (e) => {
-    let n = e.target;
-    while (n && n !== e.currentTarget && !(n.dataset && n.dataset.lang)) n = n.parentNode;
-    const lang = n && n.dataset && n.dataset.lang;
-    if (!lang) return;
-    setLang(lang, render);
-  });
-}
-const shareBtn = document.getElementById('share');
-if (shareBtn && shareBtn.addEventListener) {
-  shareBtn.addEventListener('click', openShare);
-}
-const logsBtn = document.getElementById('logs');
-if (logsBtn && logsBtn.addEventListener) logsBtn.addEventListener('click', openLogs);
-const logsClose = document.getElementById('logs-close');
-if (logsClose && logsClose.addEventListener) logsClose.addEventListener('click', closeLogs);
-const logsView = document.getElementById('logs-view');
-if (logsView && logsView.addEventListener) {
-  logsView.addEventListener('click', (e) => {
-    const filter = e.target && e.target.dataset && e.target.dataset.logFilter;
-    if (!filter) return;
-    logFilter = filter;
-    fillLogsView();
-  });
-}
-function downloadFeatureLogs() {
-  chrome.storage.local.get(['featureLogs'], (res) => {
-    const data = featureLogsJson(pruneFeatureLogs((res && res.featureLogs) || []));
-    const blob = new Blob([data], { type: 'application/json;charset=utf-8' });
-    const href = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = href;
-    a.download = 'token-police-feature-log.json';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(href);
-  });
-}
-const logsFeature = document.getElementById('logs-feature');
-if (logsFeature && logsFeature.addEventListener) logsFeature.addEventListener('click', downloadFeatureLogs);
-const logsJson = document.getElementById('logs-json');
-if (logsJson && logsJson.addEventListener) logsJson.addEventListener('click', () => downloadLogs('json'));
-const logsCsv = document.getElementById('logs-csv');
-if (logsCsv && logsCsv.addEventListener) logsCsv.addEventListener('click', () => downloadLogs('csv'));
-const logsClear = document.getElementById('logs-clear');
-if (logsClear && logsClear.addEventListener) {
-  logsClear.addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'clearCaptureLogs' }, () => {
-      visibleLogs = [];
-      renderLogRows();
-    });
-  });
-}
-const shareOverlay = document.getElementById('share-overlay');
-if (shareOverlay && shareOverlay.addEventListener) {
-  shareOverlay.addEventListener('click', (e) => {
-    if (e.target === shareOverlay) closeShare();
-  });
-}
-const shareClose = document.getElementById('share-close');
-if (shareClose && shareClose.addEventListener) {
-  shareClose.addEventListener('click', closeShare);
-}
-const shareCopy = document.getElementById('share-copy');
-if (shareCopy && shareCopy.addEventListener) {
-  shareCopy.addEventListener('click', copyShareLink);
-}
-const shareX = document.getElementById('share-x');
-if (shareX && shareX.addEventListener) {
-  shareX.addEventListener('click', openShareX);
-}
-const failShotOverlay = document.getElementById('fail-shot-overlay');
-if (failShotOverlay && failShotOverlay.addEventListener) {
-  failShotOverlay.addEventListener('click', (e) => {
-    if (e.target === failShotOverlay) closeFailShot();
-  });
-}
-const failShotClose = document.getElementById('fail-shot-close');
-if (failShotClose && failShotClose.addEventListener) {
-  failShotClose.addEventListener('click', closeFailShot);
-}
-const failShotDone = document.getElementById('fail-shot-done');
-if (failShotDone && failShotDone.addEventListener) {
-  failShotDone.addEventListener('click', closeFailShot);
-}
-const failShotClearBtn = document.getElementById('fail-shot-clear');
-if (failShotClearBtn && failShotClearBtn.addEventListener) {
-  failShotClearBtn.addEventListener('click', clearFailShot);
-}
-function failShotOverlayOpen() {
-  const overlay = document.getElementById('fail-shot-overlay');
-  return !!(overlay && !overlay.hidden);
-}
-if (typeof document !== 'undefined' && document.addEventListener) {
-  document.addEventListener('keydown', (e) => {
-    if (!e || e.key !== 'Escape') return;
-    const logs = document.getElementById('logs-view');
-    if (logs && !logs.hidden) closeLogs();
-    else if (failShotOverlayOpen()) closeFailShot();
-    else if (shareOverlayOpen()) closeShare();
-    else if (dispatchBoardOpen()) closeDispatchBoard();
-    else if (dispatchFloatOpen()) setDispatchOpen(false);
-    else if (crosscheckFloatOpen()) setCrosscheckOpen(false);
-  });
-}
-
-let quotaMap = {};
-let dispatchKind = 'chat';
-let dispatchSelected = [];
-let dispatchPrompt = '';
-let dispatchRepo = '';
-let dispatchRepos = [];
-let dispatchJobs = [];
-let dispatchAutoSend = false;
-let dispatchTile = false;
-let dispatchShake = false;
-let crosscheckPromptChat = '';
-let crosscheckPromptCode = '';
-let crosscheckReviewer = '';
-let crosscheckPickMode = 'recommend';
-let crosscheckConfirm = false;
-let crosscheckAutoSend = false;
-let crosscheckSession = null;
-var crosscheckSourceMeta = null;
-let crosscheckSourceWindowId = null;
-var crosscheckStatusKind = '';
-let crosscheckCapturing = false;
-
-function crosscheckFloatOpen() {
-  const el = document.getElementById('crosscheck-float');
-  return !!(el && !el.hidden);
-}
-
-function setCrosscheckOpen(on) {
-  const el = document.getElementById('crosscheck-float');
-  if (!el) return;
-  if (on) setDispatchOpen(false);
-  el.hidden = !on;
-  const btn = document.getElementById('crosscheck-toggle');
-  if (btn) btn.title = on ? t('crosscheckFold') : t('crosscheckOpen');
-  if (on) {
-    crosscheckConfirm = false;
-    captureCrosscheckSource();
-  }
-  renderCrosscheck();
-}
-
-function persistCrosscheck() {
-  if (!chrome.storage || !chrome.storage.local) return;
-  const payload = { crosscheckReviewer, crosscheckAutoSend, crosscheckPickMode };
-  if (crosscheckPromptChat.trim()) payload.crosscheckPromptChat = crosscheckPromptChat;
-  else if (chrome.storage.local.remove) chrome.storage.local.remove('crosscheckPromptChat');
-  if (crosscheckPromptCode.trim()) payload.crosscheckPromptCode = crosscheckPromptCode;
-  else if (chrome.storage.local.remove) chrome.storage.local.remove('crosscheckPromptCode');
-  if (chrome.storage.local.remove) chrome.storage.local.remove('crosscheckPrompt');
-  chrome.storage.local.set(payload);
-}
-
-function crosscheckKind() {
-  const s = crosscheckSession || crosscheckSourceMeta;
-  return (typeof crosscheckKindOf === 'function')
-    ? crosscheckKindOf(s)
-    : ((s && s.sourceKind === 'code') ? 'code' : 'chat');
-}
-
-function crosscheckSkipId() {
-  const s = crosscheckSession || crosscheckSourceMeta;
-  return (s && s.sourceAgent) || null;
-}
-
-function crosscheckPromptStoredFor(kind) {
-  return kind === 'code' ? crosscheckPromptCode : crosscheckPromptChat;
-}
-
-function setCrosscheckPromptStored(kind, value) {
-  if (kind === 'code') crosscheckPromptCode = value;
-  else crosscheckPromptChat = value;
-}
-
-function resetCrosscheckPrompt() {
-  setCrosscheckPromptStored(crosscheckKind(), '');
-  persistCrosscheck();
-  renderCrosscheck();
-}
-
-function downloadConversationMd(name, text) {
-  try {
-    const blob = new Blob([text], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name || 'conversation.md';
-    a.rel = 'noopener';
-    if (document.body) document.body.appendChild(a);
-    a.click();
-    if (a.parentNode) a.parentNode.removeChild(a);
-    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 2000);
-  } catch (e) {}
-}
-
-function findCrosscheckTab(cb) {
-  if (!chrome.windows || !chrome.windows.getLastFocused) { cb(null); return; }
-  chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }, (win) => {
-    if (chrome.runtime.lastError || !win || !Array.isArray(win.tabs)) { cb(null); return; }
-    const tab = win.tabs.filter((x) => x && x.active)[0] || null;
-    cb(tab);
-  });
-}
-
-function locFromTabUrl(url) {
-  try {
-    const u = new URL(url);
-    return { hostname: u.hostname, pathname: u.pathname, href: u.href, hash: u.hash, host: u.host };
-  } catch (e) {
-    return { hostname: '', pathname: '', href: url || '', hash: '', host: '' };
-  }
-}
-
-function rememberCrosscheckTab(tab) {
-  crosscheckSourceWindowId = (tab && tab.windowId != null) ? tab.windowId : null;
-  if (tab && tab.url && typeof detectCrosscheckSource === 'function') {
-    crosscheckSourceMeta = detectCrosscheckSource(locFromTabUrl(tab.url));
-  } else {
-    crosscheckSourceMeta = null;
-  }
-}
-
-function captureCrosscheckSource() {
-  crosscheckCapturing = true;
-  crosscheckSession = null;
-  crosscheckStatusKind = 'capturing';
-  renderCrosscheck();
-  findCrosscheckTab((tab) => {
-    rememberCrosscheckTab(tab);
-    if (!tab || tab.id == null) {
-      crosscheckCapturing = false;
-      crosscheckStatusKind = 'need';
-      renderCrosscheck();
+    if (act === 'clearActivity') { chrome.runtime.sendMessage({ type: 'clearFeatureLogs' }); return; }
+    if (act === 'exportActivity') { downloadFile('token-police-activity.json', featureLogsJson(ui.store.featureLogs), 'application/json'); return; }
+    if (act === 'auditTarget') {
+      ui.audit.targets = ui.audit.targets.includes(id)
+        ? ui.audit.targets.filter((x) => x !== id)
+        : [...ui.audit.targets, id];
+      renderActiveView();
       return;
     }
-    if (!chrome.runtime || !chrome.runtime.sendMessage) {
-      crosscheckCapturing = false;
-      crosscheckStatusKind = 'error';
-      renderCrosscheck();
+    if (act === 'copyAudit') {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+      await copyText(buildAuditPrompt({ ...ui.audit, timeZone: tz, locale: currentLang() }, null));
       return;
     }
-    chrome.runtime.sendMessage({ type: 'captureConversation', tabId: tab.id }, (res) => {
-      crosscheckCapturing = false;
-      if (chrome.runtime.lastError || !res) {
-        crosscheckSession = null;
-        crosscheckStatusKind = 'error';
-        renderCrosscheck();
-        return;
-      }
-      if (res.sourceAgent || res.sourceKind) {
-        crosscheckSourceMeta = {
-          sourceAgent: res.sourceAgent || (crosscheckSourceMeta && crosscheckSourceMeta.sourceAgent),
-          sourceKind: res.sourceKind || (crosscheckSourceMeta && crosscheckSourceMeta.sourceKind),
-          supported: !!res.ok,
-          sessionUrl: res.sessionUrl || (crosscheckSourceMeta && crosscheckSourceMeta.sessionUrl) || '',
-        };
-      }
-      if (res.ok && res.conversation && res.conversation.length) {
-        crosscheckSession = res;
-        crosscheckStatusKind = 'ready';
-        const kind = crosscheckKind();
-        const skip = crosscheckSkipId();
-        const stored = dispatchById(crosscheckReviewer);
-        if (!stored || agentKind(stored) !== kind || stored.id === skip) {
-          const rec = (typeof pickCrosscheckReviewer === 'function')
-            ? pickCrosscheckReviewer(quotaMap, { kind, skipId: skip })
-            : null;
-          const first = (typeof firstCrosscheckReviewer === 'function')
-            ? firstCrosscheckReviewer(kind, skip)
-            : null;
-          crosscheckReviewer = (rec && rec.id) || (first && first.id) || '';
-        }
-      } else if (res.reason === 'unsupported') {
-        crosscheckSession = null;
-        crosscheckStatusKind = 'unsupported';
-      } else if (res.reason === 'empty') {
-        crosscheckSession = null;
-        crosscheckStatusKind = 'empty';
-      } else {
-        crosscheckSession = null;
-        crosscheckStatusKind = 'error';
-      }
-      renderCrosscheck();
-    });
+    if (act === 'runAudit') { await runAuditAction(null); return; }
+    if (act === 'retryAuditTarget') { await runAuditAction(id); return; }
+    if (act === 'restoreBadge') { chrome.storage.local.set({ floatBadge: true, floatPos: { right: 20, bottom: 88 } }); toast(t('restoreBadge')); return; }
+    if (act === 'logFilter') { ui.logFilter = id; renderActiveView(); return; }
+    if (act === 'exportCaptureJson') { downloadFile('token-police-logs.json', captureLogsJson(ui.store.captureLogs), 'application/json'); return; }
+    if (act === 'exportCaptureCsv') { downloadFile('token-police-logs.csv', captureLogsCsv(ui.store.captureLogs), 'text/csv;charset=utf-8'); return; }
+    if (act === 'clearCaptureLogs') { chrome.runtime.sendMessage({ type: 'clearCaptureLogs' }); return; }
+  });
+
+  // Delegated stage inputs & changes
+  document.getElementById('stage')?.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.id === 'task-draft' && ui.task) {
+      ui.task.edits[`${ui.task.mode}:${ui.task.anchor}`] = el.value;
+      const customs = (ui.store.tpPlaybooks && ui.store.tpPlaybooks.customs) || [];
+      const built = buildTaskPayload(ui.task, currentLang(), customs);
+      const prev = document.getElementById('task-preview');
+      if (prev) prev.textContent = built.text || '';
+      const go = document.getElementById('task-open-btn');
+      if (go) go.disabled = !canExecuteTask(built, getTaskCandidates());
+    } else if (el.id === 'code-repo' && ui.task) { ui.task.repo = el.value; }
+    else if (el.id === 'code-pr' && ui.task) { ui.task.pullRequest = el.value; }
+    else if (el.id === 'code-req' && ui.task) { ui.task.codeRequest = el.value; }
+    else if (el.id === 'code-diff' && ui.task) { ui.task.codeSnippet = el.value; }
+    else if (el.id === 'book-search') {
+      ui.bookFilter = el.value;
+      const pos = el.selectionStart;
+      renderActiveView();
+      const s = document.getElementById('book-search');
+      if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+    }
+  });
+
+  document.getElementById('stage')?.addEventListener('change', async (e) => {
+    const el = e.target;
+    if (el.id === 'task-type-select' && ui.task) {
+      await initTask(el.value, { targetId: ui.task.userChangedTarget ? ui.task.targets[0] : null });
+    } else if (el.id === 'task-anchor' && ui.task) {
+      ui.task.anchor = Number(el.value);
+      renderActiveView();
+    } else if (el.id === 'task-ack-partial' && ui.task) {
+      ui.task.ackPartial = el.checked;
+      renderActiveView();
+    } else if (el.id === 'task-tile' && ui.task) {
+      ui.task.tile = el.checked;
+    } else if (el.id === 'task-autosend' && ui.task) {
+      ui.task.autoSend = el.checked;
+    } else if (el.id === 'heat-provider') {
+      ui.heatProvider = el.value;
+      renderActiveView();
+    } else if (el.id === 'activity-retention') {
+      const prev = ui.store.tpActivityCfg || { paused: false, startedAt: Date.now(), pauses: [] };
+      chrome.storage.local.set({ tpActivityCfg: Object.assign({}, prev, { retentionDays: Number(el.value) }) });
+    } else if (el.id === 'audit-scope') {
+      ui.audit.scope = el.value;
+      renderActiveView();
+    } else if (el.id === 'audit-start') {
+      ui.audit.startDate = el.value;
+      renderActiveView();
+    } else if (el.id === 'audit-end') {
+      ui.audit.endDate = el.value;
+      renderActiveView();
+    } else if (el.dataset.auditFocus) {
+      const fid = el.dataset.auditFocus;
+      ui.audit.focuses = el.checked
+        ? [...new Set([...ui.audit.focuses, fid])]
+        : ui.audit.focuses.filter((x) => x !== fid);
+      renderActiveView();
+    } else if (el.dataset.enableAgent) {
+      const next = Object.assign({}, ui.store.enabledAgents, { [el.dataset.enableAgent]: el.checked });
+      chrome.storage.local.set({ enabledAgents: next });
+    } else if (el.id === 'set-interval') {
+      const v = Number(el.value);
+      chrome.storage.local.set({ autoRefreshInterval: v, autoRefresh: v > 0 });
+    } else if (el.id === 'set-theme') {
+      chrome.storage.local.set({ uiTheme: el.value });
+      if (typeof applyTheme === 'function') applyTheme(el.value);
+    } else if (el.id === 'set-notify-low') { chrome.storage.local.set({ notifyLow: el.checked }); }
+    else if (el.id === 'set-move') { chrome.storage.local.set({ moveReminder: el.checked }); }
+    else if (el.id === 'set-hair') { chrome.storage.local.set({ showHair: el.checked }); }
+    else if (el.id === 'badge-toggle') { chrome.storage.local.set({ floatBadge: el.checked }); }
+    else if (el.id === 'set-updates') { chrome.storage.local.set({ checkUpdates: el.checked }); }
   });
 }
 
-function crosscheckSourceLabel() {
-  const meta = crosscheckSession || crosscheckSourceMeta;
-  if (typeof crosscheckSourceName === 'function') return crosscheckSourceName(meta);
-  const id = meta && meta.sourceAgent;
-  const a = typeof dispatchById === 'function' ? dispatchById(id) : null;
-  return (a && a.name) || '';
-}
-
-function crosscheckNamed(key, genericKey) {
-  const name = crosscheckSourceLabel();
-  if (name) return t(key, { name });
-  return t(genericKey);
-}
-
-// Status copy is derived from kind + current uiLang on every paint. Do not
-// snapshot t() at capture time — switching EN/FR/中文 would leave the old
-// language in the overlay (the "EN panel, Chinese error line" bug).
-function crosscheckStatusText() {
-  switch (crosscheckStatusKind) {
-    case 'capturing': return crosscheckNamed('crosscheckCapturing', 'crosscheckCapturingGeneric');
-    case 'need': return t('crosscheckNeedSource');
-    case 'error': return crosscheckNamed('crosscheckError', 'crosscheckErrorGeneric');
-    case 'unsupported': return crosscheckNamed('crosscheckUnsupported', 'crosscheckUnsupportedGeneric');
-    case 'empty': return crosscheckNamed('crosscheckEmpty', 'crosscheckEmptyGeneric');
-    case 'ready': {
-      const summary = (crosscheckSession && typeof sessionSummary === 'function')
-        ? sessionSummary(crosscheckSession)
-        : '';
-      const name = crosscheckSourceLabel() || '—';
-      return t('crosscheckReady', { name, summary });
-    }
-    default: return t('crosscheckNeedSource');
-  }
-}
-
-function crosscheckPickOpts() {
-  return { kind: crosscheckKind(), skipId: crosscheckSkipId() };
-}
-
-function activeCrosscheckAgent() {
-  const opts = crosscheckPickOpts();
-  if (crosscheckPickMode === 'recommend') {
-    const rec = (typeof pickCrosscheckReviewer === 'function')
-      ? pickCrosscheckReviewer(quotaMap, opts)
-      : null;
-    if (rec) return rec;
-    return (typeof firstCrosscheckReviewer === 'function')
-      ? firstCrosscheckReviewer(opts.kind, opts.skipId)
-      : null;
-  }
-  const stored = dispatchById(crosscheckReviewer);
-  if (stored && canDispatch(stored) && agentKind(stored) === opts.kind && stored.id !== opts.skipId) {
-    return stored;
-  }
-  return (typeof firstCrosscheckReviewer === 'function')
-    ? firstCrosscheckReviewer(opts.kind, opts.skipId)
-    : null;
-}
-
-function setCrosscheckPickMode(mode) {
-  if (mode !== 'recommend' && mode !== 'manual') return;
-  if (mode === 'manual' && crosscheckPickMode === 'recommend') {
-    const rec = (typeof pickCrosscheckReviewer === 'function')
-      ? pickCrosscheckReviewer(quotaMap, crosscheckPickOpts())
-      : null;
-    if (rec) crosscheckReviewer = rec.id;
-    else {
-      const first = (typeof firstCrosscheckReviewer === 'function')
-        ? firstCrosscheckReviewer(crosscheckKind(), crosscheckSkipId())
-        : null;
-      if (first) crosscheckReviewer = first.id;
-    }
-  }
-  crosscheckPickMode = mode;
-  persistCrosscheck();
-  renderCrosscheck();
-}
-
-function renderCrosscheck() {
-  const box = document.getElementById('crosscheck-float');
-  if (!box) return;
-  const fold = document.getElementById('crosscheck-fold');
-  if (fold) fold.textContent = t('crosscheck');
-  const close = document.getElementById('crosscheck-close');
-  if (close) {
-    close.title = t('floatClose');
-    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
-  }
-  const status = document.getElementById('crosscheck-status');
-  if (status) status.textContent = crosscheckStatusText();
-  const privacy = document.getElementById('crosscheck-privacy');
-  if (privacy) privacy.textContent = crosscheckNamed('crosscheckPrivacy', 'crosscheckPrivacyGeneric');
-  const confirm = document.getElementById('crosscheck-confirm');
-  if (confirm) confirm.checked = !!crosscheckConfirm;
-  const confirmLabel = document.getElementById('crosscheck-confirm-label');
-  if (confirmLabel) confirmLabel.textContent = t('crosscheckConfirm');
-  const promptLabel = document.getElementById('crosscheck-prompt-label');
-  if (promptLabel) promptLabel.textContent = t('crosscheckPromptLabel');
-  const kind = crosscheckKind();
-  const skip = crosscheckSkipId();
-  const area = document.getElementById('crosscheck-prompt');
-  if (area && document.activeElement !== area) {
-    const stored = crosscheckPromptStoredFor(kind);
-    const shown = (typeof resolveCrosscheckPrompt === 'function')
-      ? resolveCrosscheckPrompt(stored, kind)
-      : stored;
-    if (area.value !== shown) area.value = shown;
-  }
-  const reset = document.getElementById('crosscheck-reset');
-  if (reset) reset.textContent = t('crosscheckReset');
-  const recommend = (typeof pickCrosscheckReviewer === 'function')
-    ? pickCrosscheckReviewer(quotaMap, { kind, skipId: skip })
-    : null;
-  const agent = activeCrosscheckAgent();
-  const pickLabel = document.getElementById('crosscheck-pick-label');
-  if (pickLabel) {
-    pickLabel.textContent = t(kind === 'code' ? 'crosscheckPickLabelCode' : 'crosscheckPickLabelChat');
-  }
-  const pickSeg = document.getElementById('crosscheck-pick');
-  if (pickSeg) {
-    const btns = pickSeg.querySelectorAll('[data-pick]');
-    for (let i = 0; i < btns.length; i++) {
-      const b = btns[i];
-      const on = b.dataset.pick === crosscheckPickMode;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      b.textContent = b.dataset.pick === 'recommend'
-        ? t('crosscheckPickRecommend')
-        : t('crosscheckPickManual');
-    }
-  }
-  const picked = document.getElementById('crosscheck-picked');
-  const pickedDot = document.getElementById('crosscheck-picked-dot');
-  const pickedName = document.getElementById('crosscheck-picked-name');
-  const pickedWhy = document.getElementById('crosscheck-picked-why');
-  const pickEmpty = document.getElementById('crosscheck-pick-empty');
-  const recommendOn = crosscheckPickMode === 'recommend';
-  if (picked) {
-    const showCard = recommendOn && !!recommend;
-    picked.hidden = !showCard;
-    if (showCard) {
-      if (pickedDot) pickedDot.style.background = recommend.color;
-      if (pickedName) {
-        const left = leftoverOf(recommend, quotaMap);
-        pickedName.textContent = t('crosscheckRecommendPicked', {
-          name: recommend.name,
-          n: left == null ? '—' : Math.round(left),
-        });
-      }
-      if (pickedWhy) pickedWhy.textContent = t('crosscheckRecommendWhy');
-    }
-  }
-  if (pickEmpty) {
-    pickEmpty.hidden = !(recommendOn && !recommend);
-    if (recommendOn && !recommend) pickEmpty.textContent = t('crosscheckRecommendEmpty');
-  }
-  const warn = document.getElementById('crosscheck-warn');
-  if (warn) {
-    const srcKind = crosscheckSession && crosscheckSession.sourceKind;
-    let msg = '';
-    if (agent && srcKind === 'chat' && agentKind(agent) === 'code') msg = t('crosscheckCodeWarn');
-    if (agent && srcKind === 'code' && agentKind(agent) === 'chat') msg = t('crosscheckChatWarn');
-    warn.textContent = msg;
-    warn.hidden = !msg;
-  }
-  const chips = document.getElementById('crosscheck-chips');
-  if (chips) {
-    chips.hidden = recommendOn;
-    const pool = (typeof crosscheckReviewerPool === 'function')
-      ? crosscheckReviewerPool(kind, skip)
-      : DISPATCH_TARGETS.filter((a) => canDispatch(a) && agentKind(a) === kind && a.id !== skip);
-    chips.innerHTML = pool.map((a) => {
-      const on = a.id === crosscheckReviewer;
-      const left = leftoverOf(a, quotaMap);
-      const pct = left == null ? '' : ` · ${Math.round(left)}%`;
-      return `<button type="button" class="chip${on ? ' on' : ''}" data-agent="${a.id}">
-        <span class="ord">${on ? '✓' : ''}</span>${esc(a.name)}${pct}
-      </button>`;
-    }).join('');
-  }
-  const sendAllowed = !!(agent && canAutoSend(agent));
-  const sendTog = document.getElementById('crosscheck-send');
-  if (sendTog) {
-    sendTog.disabled = !sendAllowed;
-    sendTog.checked = sendAllowed && crosscheckAutoSend;
-    const wrap = sendTog.closest ? sendTog.closest('.sendtog') : null;
-    if (wrap) wrap.classList.toggle('dim', !sendAllowed);
-  }
-  const sendLabel = document.getElementById('crosscheck-send-label');
-  if (sendLabel) sendLabel.textContent = sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
-  const go = document.getElementById('crosscheck-go');
-  const sessionReady = !!(crosscheckSession && crosscheckSession.ok);
-  if (go) {
-    if (!agent) go.textContent = t('crosscheckGoNeed');
-    else go.textContent = t((sendAllowed && crosscheckAutoSend) ? 'crosscheckGoSend' : 'crosscheckGo', { name: agent.name });
-    // A green Send that can't fire looks broken. Keep it inert until there is
-    // a real transcript and the privacy box is checked.
-    go.disabled = !(sessionReady && crosscheckConfirm && agent && canDispatch(agent));
-  }
-  const note = document.getElementById('crosscheck-note');
-  if (note) {
-    const payload = (crosscheckSession && crosscheckSession.ok && typeof reviewPayload === 'function')
-      ? reviewPayload(crosscheckSession, crosscheckPromptStoredFor(kind))
-      : null;
-    note.textContent = (payload && payload.useFile) ? t('crosscheckLong') : t('crosscheckHint');
-  }
-}
-
-function runCrosscheck() {
-  const note = document.getElementById('crosscheck-note');
-  if (!crosscheckSession || !crosscheckSession.ok) {
-    // Keep the specific reason (empty / unsupported / still reading). "Open a
-    // supported conversation" is only right when we never found a source tab.
-    if (note) note.textContent = crosscheckStatusText();
+async function consumePanelIntent(intentObj) {
+  if (!intentObj || !intentObj.intent) return;
+  const { intent, extra } = intentObj;
+  if (intent === 'books') { ui.view = 'books'; renderActiveView(); return; }
+  if (intent === 'insights') { ui.view = 'insights'; renderActiveView(); return; }
+  if (intent === 'audit') { await prepareAuditDefaults(); ui.view = 'audit'; renderActiveView(); return; }
+  if (intent === 'ask' || intent === 'crosscheck' || intent === 'dispatch') {
+    const taskId = (extra && extra.taskId) || (intent === 'dispatch' ? 'ask' : 'second');
+    await initTask(taskId, extra || {});
     return;
   }
-  if (!crosscheckConfirm) {
-    if (note) note.textContent = t('crosscheckNeedConfirm');
-    return;
-  }
-  const agent = activeCrosscheckAgent();
-  if (!agent || !canDispatch(agent)) {
-    if (note) {
-      note.textContent = (crosscheckPickMode === 'recommend' && typeof pickCrosscheckReviewer === 'function' && !pickCrosscheckReviewer(quotaMap, crosscheckPickOpts()))
-        ? t('crosscheckRecommendEmpty')
-        : t('crosscheckNeedReviewer');
+  ui.view = 'quotas';
+  renderActiveView();
+}
+
+function bootPanel() {
+  wireStaticListeners();
+  const keys = Object.keys(ui.store);
+  chrome.storage.local.get(keys, (res) => {
+    Object.assign(ui.store, res || {});
+    if (!ui.store.sitAt) {
+      ui.store.sitAt = Date.now();
+      chrome.storage.local.set({ sitAt: ui.store.sitAt });
     }
-    return;
-  }
-  const payload = reviewPayload(crosscheckSession, crosscheckPromptStoredFor(crosscheckKind()));
-  if (payload.useFile) downloadConversationMd(payload.attachName, payload.attachText);
-  const job = makeReviewJob(agent, payload, crosscheckSession, crosscheckAutoSend);
-  if (typeof logFeature === 'function') {
-    logFeature('crosscheck_send', {
-      reviewer: agent.id,
-      source: crosscheckSession.sourceAgent || '',
-      sourceKind: crosscheckSession.sourceKind || '',
-      pickMode: crosscheckPickMode,
-      autoSend: !!job.send,
-      messages: (crosscheckSession.conversation || []).length,
-      chars: payload.chars,
-      useFile: !!payload.useFile,
-      leftover: leftoverOf(agent, quotaMap),
+    if (typeof applyTheme === 'function') applyTheme(ui.store.uiTheme || 'system');
+    applyStoredLang(ui.store.uiLang || 'en');
+    renderActiveView();
+
+    if (chrome.runtime && chrome.runtime.sendMessage) {
+      chrome.runtime.sendMessage({ type: 'takePanelIntent' }, (it) => {
+        if (!chrome.runtime.lastError && it) consumePanelIntent(it);
+      });
+    }
+  });
+
+  if (chrome.storage && chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area !== 'local' || !ch) return;
+      Object.keys(ch).forEach((k) => { ui.store[k] = ch[k].newValue; });
+      if (ch.uiTheme && typeof applyTheme === 'function') applyTheme(ch.uiTheme.newValue || 'system');
+      if (ch.uiLang) applyStoredLang(ch.uiLang.newValue || 'en');
+      // Refreshing quota NEVER overwrites ui.task.targets!
+      renderActiveView();
     });
   }
-  chrome.runtime.sendMessage({ type: 'reviewOpen', job, windowId: crosscheckSourceWindowId }, (opened) => {
-    if (chrome.runtime.lastError) {
-      if (note) note.textContent = t('crosscheckError');
-      return;
-    }
-    const one = (opened && opened[0]) || job;
-    if (note) note.textContent = t(job.send ? 'crosscheckOpenedSent' : 'crosscheckOpened', { name: agent.name });
-    if (one && one.tabId != null) {
-      chrome.runtime.sendMessage({ type: 'dispatchFocus', tabId: one.tabId, url: one.url });
-    }
-  });
-}
 
-const crosscheckToggle = document.getElementById('crosscheck-toggle');
-if (crosscheckToggle && crosscheckToggle.addEventListener) {
-  crosscheckToggle.addEventListener('click', () => setCrosscheckOpen(!crosscheckFloatOpen()));
-}
-const crosscheckFold = document.getElementById('crosscheck-fold');
-if (crosscheckFold && crosscheckFold.addEventListener) {
-  crosscheckFold.addEventListener('click', () => setCrosscheckOpen(false));
-}
-const crosscheckClose = document.getElementById('crosscheck-close');
-if (crosscheckClose && crosscheckClose.addEventListener) {
-  crosscheckClose.addEventListener('click', () => setCrosscheckOpen(false));
-}
-const crosscheckConfirmEl = document.getElementById('crosscheck-confirm');
-if (crosscheckConfirmEl && crosscheckConfirmEl.addEventListener) {
-  crosscheckConfirmEl.addEventListener('change', () => {
-    crosscheckConfirm = !!crosscheckConfirmEl.checked;
-    // Send's enabled state is computed in renderCrosscheck; without a repaint
-    // the button stays grey after the box is ticked.
-    renderCrosscheck();
-  });
-}
-const crosscheckPromptEl = document.getElementById('crosscheck-prompt');
-if (crosscheckPromptEl && crosscheckPromptEl.addEventListener) {
-  crosscheckPromptEl.addEventListener('input', () => {
-    setCrosscheckPromptStored(crosscheckKind(), crosscheckPromptEl.value);
-    persistCrosscheck();
-  });
-}
-const crosscheckReset = document.getElementById('crosscheck-reset');
-if (crosscheckReset && crosscheckReset.addEventListener) {
-  crosscheckReset.addEventListener('click', resetCrosscheckPrompt);
-}
-const crosscheckPickEl = document.getElementById('crosscheck-pick');
-if (crosscheckPickEl && crosscheckPickEl.addEventListener) {
-  crosscheckPickEl.addEventListener('click', (e) => {
-    const mode = e.target && e.target.dataset && e.target.dataset.pick;
-    if (!mode) return;
-    setCrosscheckPickMode(mode);
-  });
-}
-const crosscheckChips = document.getElementById('crosscheck-chips');
-if (crosscheckChips && crosscheckChips.addEventListener) {
-  crosscheckChips.addEventListener('click', (e) => {
-    let n = e.target;
-    while (n && n !== e.currentTarget && !(n.dataset && n.dataset.agent)) n = n.parentNode;
-    const id = n && n.dataset && n.dataset.agent;
-    const picked = id && dispatchById(id);
-    if (!picked || agentKind(picked) !== crosscheckKind() || picked.id === crosscheckSkipId()) return;
-    crosscheckReviewer = id;
-    persistCrosscheck();
-    renderCrosscheck();
-  });
-}
-const crosscheckSendEl = document.getElementById('crosscheck-send');
-if (crosscheckSendEl && crosscheckSendEl.addEventListener) {
-  crosscheckSendEl.addEventListener('change', () => {
-    const agent = activeCrosscheckAgent();
-    if (!agent || !canAutoSend(agent)) {
-      crosscheckSendEl.checked = false;
-      return;
-    }
-    crosscheckAutoSend = !!crosscheckSendEl.checked;
-    persistCrosscheck();
-    renderCrosscheck();
-  });
-}
-const crosscheckGo = document.getElementById('crosscheck-go');
-if (crosscheckGo && crosscheckGo.addEventListener) {
-  crosscheckGo.addEventListener('click', runCrosscheck);
-}
-
-// The screen's usable area, read from the side panel (which sees the whole
-// display, not just its own narrow strip). Handed to the background so it can
-// place tiled windows without the extension needing a "system.display"
-// permission. availLeft/availTop are non-standard but present in Chrome; they
-// keep tiling on the correct monitor in a multi-display setup.
-function screenArea() {
-  try {
-    const s = window.screen || {};
-    return {
-      left: typeof s.availLeft === 'number' ? s.availLeft : 0,
-      top: typeof s.availTop === 'number' ? s.availTop : 0,
-      width: s.availWidth || s.width || 1440,
-      height: s.availHeight || s.height || 900,
-    };
-  } catch (e) {
-    return { left: 0, top: 0, width: 1440, height: 900 };
-  }
-}
-
-function dispatchFloatOpen() {
-  const el = document.getElementById('dispatch-float');
-  return !!(el && !el.hidden);
-}
-
-function dispatchBoardOpen() {
-  const el = document.getElementById('dispatch-board');
-  return !!(el && !el.hidden);
-}
-
-function setDispatchOpen(on) {
-  const el = document.getElementById('dispatch-float');
-  if (!el) return;
-  if (on) setCrosscheckOpen(false);
-  el.hidden = !on;
-  const btn = document.getElementById('dispatch-toggle');
-  if (btn) btn.title = on ? t('dispatchFold') : t('dispatchOpen');
-  if (on) renderDispatch();
-}
-
-function closeDispatchBoard() {
-  const el = document.getElementById('dispatch-board');
-  if (el) el.hidden = true;
-}
-
-// Close every tab this board opened in one click. The background service worker
-// owns tab access, so it does the actual removal; we hand it the ids and only
-// clear the board once it confirms — otherwise a failed close would leave the
-// tabs open while the board says they're gone.
-function closeDispatchTabs() {
-  const ids = dispatchJobs.map((j) => j && j.tabId).filter((x) => x != null);
-  if (!ids.length || !chrome.runtime || !chrome.runtime.sendMessage) {
-    dispatchJobs = [];
-    persistDispatch();
-    closeDispatchBoard();
-    return;
-  }
-  chrome.runtime.sendMessage({ type: 'dispatchCloseTabs', tabIds: ids }, (res) => {
-    if (chrome.runtime.lastError || !res || !res.ok) return; // keep the board; tabs may still be open
-    dispatchJobs = [];
-    persistDispatch();
-    closeDispatchBoard();
-  });
-}
-
-function openDispatchBoard() {
-  pruneDispatchJobs(() => {
-    const el = document.getElementById('dispatch-board');
-    if (el) el.hidden = false;
-    renderDispatchBoard();
-  });
-}
-
-// Drop jobs whose tab the user has closed, so the accumulated board and the
-// "Tabs · N" count only ever show tabs that are still open. Async (asks the
-// background, which owns tab access); calls back once dispatchJobs is settled.
-function pruneDispatchJobs(cb) {
-  const ids = dispatchJobs.map((j) => j && j.tabId).filter((x) => x != null);
-  if (!ids.length || !chrome.runtime || !chrome.runtime.sendMessage) { if (cb) cb(); return; }
-  chrome.runtime.sendMessage({ type: 'dispatchLiveTabs', tabIds: ids }, (live) => {
-    void chrome.runtime.lastError;
-    if (Array.isArray(live)) {
-      const set = new Set(live.map(Number));
-      const kept = dispatchJobs.filter((j) => j && j.tabId != null && set.has(Number(j.tabId)));
-      if (kept.length !== dispatchJobs.length) { dispatchJobs = kept; persistDispatch(); }
-    }
-    if (cb) cb();
-  });
-}
-
-function persistDispatch() {
-  if (!chrome.storage || !chrome.storage.local || !chrome.storage.local.set) return;
-  chrome.storage.local.set({
-    dispatchKind,
-    dispatchPrompt,
-    dispatchRepo,
-    dispatchSelected,
-    dispatchRepos,
-    dispatchJobs,
-    dispatchAutoSend,
-    dispatchTile,
-  });
-}
-
-function hostOf(url) {
-  try { return new URL(url).host; } catch (e) { return url || ''; }
-}
-
-function renderDispatch() {
-  const box = document.getElementById('dispatch-float');
-  if (!box) return;
-  const kindBtns = box.querySelectorAll('#dispatch-kind [data-kind]');
-  kindBtns.forEach((b) => {
-    b.classList.toggle('on', b.dataset.kind === dispatchKind);
-    b.textContent = b.dataset.kind === 'chat' ? t('dispatchChat') : t('dispatchCode');
-  });
-  const fold = document.getElementById('dispatch-fold');
-  if (fold) fold.textContent = t('dispatch');
-  const close = document.getElementById('dispatch-close');
-  if (close) {
-    close.title = t('floatClose');
-    if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
-  }
-  // Re-entry to the tab board: once a batch is open, this is the only way back
-  // to it — clicking a tile jumps to that tab and closes the popup, so on the
-  // next open the board is hidden and would otherwise be unreachable.
-  const tabsBtn = document.getElementById('dispatch-tabs');
-  if (tabsBtn) {
-    tabsBtn.hidden = dispatchJobs.length <= 1;
-    tabsBtn.textContent = t('dispatchTabs', { n: dispatchJobs.length });
-  }
-  const area = document.getElementById('dispatch-prompt');
-  if (area && area.value !== dispatchPrompt) area.value = dispatchPrompt;
-  if (area) area.placeholder = t('dispatchPlaceholder');
-  if (dispatchShake && area) {
-    area.style.outline = '1px solid var(--bad)';
-    setTimeout(() => { area.style.outline = ''; dispatchShake = false; }, 220);
-  }
-  const repoRow = document.getElementById('dispatch-repo-row');
-  if (repoRow) repoRow.hidden = dispatchKind !== 'code';
-  const repoIn = document.getElementById('dispatch-repo');
-  if (repoIn && repoIn.value !== dispatchRepo) repoIn.value = dispatchRepo;
-  const recents = document.getElementById('dispatch-recents');
-  if (recents) {
-    recents.innerHTML = dispatchRepos.slice(0, 2).map((r) =>
-      `<button type="button" data-repo="${esc(r)}" class="${r === dispatchRepo ? 'on' : ''}">${esc((r.split('/')[1] || r))}</button>`
-    ).join('');
-  }
-  const par = document.getElementById('dispatch-parallel');
-  if (par) par.textContent = t('dispatchParallel');
-  const readyBtn = document.getElementById('dispatch-ready');
-  const ready = pickReadyDispatch(dispatchKind, quotaMap);
-  if (readyBtn) readyBtn.textContent = `${t('dispatchSelectReady')}${ready.length ? ` · ${ready.length}` : ''}`;
-  const chips = document.getElementById('dispatch-chips');
-  const kindSelected = selectedForKind(dispatchSelected, dispatchKind);
-  if (chips) {
-    chips.innerHTML = agentsForKind(dispatchKind).map((a) => {
-      const blocked = !canDispatch(a);
-      const idx = blocked ? -1 : kindSelected.indexOf(a.id);
-      const left = leftoverOf(a, quotaMap);
-      return `<button type="button" class="chip${idx >= 0 ? ' on' : ''}${blocked ? ' dim' : ''}" data-agent="${a.id}" ${blocked ? 'disabled' : ''} title="${blocked ? esc(t('dispatchSoon')) : ''}">
-        <span class="ord">${idx >= 0 ? idx + 1 : ''}</span>
-        <span class="dot" style="background:${a.color}"></span>
-        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</span>
-        <span style="color:var(--muted);font-variant-numeric:tabular-nums">${left == null ? '—' : left}</span>
-      </button>`;
-    }).join('');
-  }
-  const autoBtn = document.getElementById('dispatch-auto');
-  const picked = pickAutoDispatch(dispatchKind, quotaMap);
-  if (autoBtn) autoBtn.textContent = picked ? `${t('dispatchAuto')} · ${picked.name}` : t('dispatchAuto');
-  const go = document.getElementById('dispatch-go');
-  if (go) go.textContent = kindSelected.length
-    ? t('dispatchMulti', { n: kindSelected.length })
-    : t('dispatch');
-  // Auto-send is chat-only for now (coding composers have flaky submit paths),
-  // so on the Code tab the toggle is greyed out and forced off — prefill only.
-  const sendAllowed = dispatchKind !== 'code';
-  const sendTog = document.getElementById('dispatch-send');
-  if (sendTog) {
-    sendTog.disabled = !sendAllowed;
-    sendTog.checked = sendAllowed && dispatchAutoSend;
-    const wrap = sendTog.closest ? sendTog.closest('.sendtog') : null;
-    if (wrap) wrap.classList.toggle('dim', !sendAllowed);
-  }
-  const sendLabel = document.getElementById('dispatch-send-label');
-  if (sendLabel) sendLabel.textContent = sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
-  // Tile-windows works for both Chat and Code targets, so it's always live.
-  const tileTog = document.getElementById('dispatch-tile');
-  if (tileTog) tileTog.checked = dispatchTile;
-  const tileLabel = document.getElementById('dispatch-tile-label');
-  if (tileLabel) {
-    tileLabel.textContent = t('dispatchTile');
-    tileLabel.title = t('dispatchTileHint');
-  }
-  const note = document.getElementById('dispatch-note');
-  if (note) note.textContent = t('dispatchHint');
-  renderDispatchBoard();
-}
-
-function renderDispatchBoard() {
-  const board = document.getElementById('dispatch-board');
-  if (!board) return;
-  const title = document.getElementById('dispatch-board-title');
-  // Title must reflect what actually happened: jobs on 'script'-fill surfaces
-  // carry send:true when auto-send is on, so if any tab was auto-sent, say so
-  // instead of the flat "prefill only, not sent".
-  if (title) title.textContent = dispatchJobs.length
-    ? t(dispatchJobs.some((job) => job && job.send) ? 'dispatchOpenedNSent' : 'dispatchOpenedN', { n: dispatchJobs.length })
-    : t('dispatch');
-  const hint = document.getElementById('dispatch-board-hint');
-  if (hint) hint.textContent = t('dispatchBoardHint');
-  const foot = document.getElementById('dispatch-board-foot');
-  if (foot) foot.textContent = t('dispatchNoLive');
-  const close = document.getElementById('dispatch-board-close');
-  if (close) close.textContent = t('dispatchBoard');
-  const closeTabs = document.getElementById('dispatch-board-close-tabs');
-  if (closeTabs) {
-    closeTabs.textContent = t('dispatchCloseTabs');
-    // Nothing to close once every tab is gone — hide the button so the header
-    // doesn't offer a no-op.
-    closeTabs.hidden = !dispatchJobs.some((j) => j && j.tabId != null);
-  }
-  const tiles = document.getElementById('dispatch-tiles');
-  if (!tiles) return;
-  tiles.innerHTML = dispatchJobs.map((job, i) => `
-    <button type="button" class="tile" data-tab="${job.tabId == null ? '' : job.tabId}" data-url="${esc(job.url)}">
-      <div class="nm"><span class="dot" style="background:${job.color}"></span>${i + 1}. ${esc(job.name)}</div>
-      <div class="host">${esc(hostOf(job.url))}${job.repo ? ` · ${esc(job.repo)}` : ''}</div>
-      <div class="pr">${esc(job.prompt)}</div>
-    </button>`).join('');
-}
-
-function shakeDispatch() {
-  dispatchShake = true;
-  setDispatchOpen(true);
-  renderDispatch();
-}
-
-function fireDispatch(agents, auto) {
-  const prompt = (dispatchPrompt || '').trim();
-  if (!prompt) { shakeDispatch(); return; }
-  if (!agents.length) { shakeDispatch(); return; }
-  if (dispatchKind === 'code' && dispatchRepo) {
-    dispatchRepos = [dispatchRepo].concat(dispatchRepos.filter((r) => r !== dispatchRepo)).slice(0, 6);
-  }
-  const jobs = agents.map((a) => makeDispatchJob(a, prompt, dispatchRepo, auto, dispatchAutoSend));
-  if (typeof logFeature === 'function') {
-    logFeature('dispatch_send', {
-      kind: dispatchKind,
-      targets: agents.map((a) => a.id),
-      count: agents.length,
-      autoSend: jobs.some((j) => j.send),
-      promptChars: prompt.length,
-      action: auto ? 'auto' : 'manual',
+  if (chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'panelIntent') consumePanelIntent(msg);
     });
   }
-  persistDispatch();
-  chrome.runtime.sendMessage({ type: 'dispatchOpen', jobs, tile: dispatchTile, screen: screenArea() }, (opened) => {
-    void chrome.runtime.lastError;
-    const fresh = Array.isArray(opened) ? opened : jobs;
-    // Accumulate across dispatches: keep the tabs still open from earlier
-    // batches and prepend this batch, deduped by tabId.
-    dispatchJobs = mergeDispatchJobs(dispatchJobs, fresh);
-    persistDispatch();
-    setDispatchOpen(false);
-    // A single live destination doesn't need the whole tab board — just jump to
-    // it. Prune closed tabs first so the count reflects what's actually open.
-    pruneDispatchJobs(() => {
-      if (dispatchJobs.length <= 1) {
-        const only = dispatchJobs[0] || fresh[0];
-        // Only jump to a tab we actually have an id for. If dispatchOpen failed
-        // and we fell back to the pre-open jobs (no tabId), focusing by URL would
-        // open a *second* identical tab, so just show the board instead.
-        if (only && only.tabId != null) {
-          chrome.runtime.sendMessage(
-            { type: 'dispatchFocus', tabId: only.tabId, url: only.url },
-            () => void chrome.runtime.lastError,
-          );
-        } else if (dispatchJobs.length) {
-          openDispatchBoard();
-        }
-      } else {
-        openDispatchBoard();
-      }
-    });
-  });
 }
 
-function selectedAgents() {
-  return selectedForKind(dispatchSelected, dispatchKind)
-    .map((id) => dispatchById(id))
-    .filter(Boolean);
-}
-
-const dispatchToggle = document.getElementById('dispatch-toggle');
-if (dispatchToggle && dispatchToggle.addEventListener) {
-  dispatchToggle.addEventListener('click', () => setDispatchOpen(!dispatchFloatOpen()));
-}
-const dispatchFold = document.getElementById('dispatch-fold');
-if (dispatchFold && dispatchFold.addEventListener) {
-  dispatchFold.addEventListener('click', () => setDispatchOpen(false));
-}
-const dispatchClose = document.getElementById('dispatch-close');
-if (dispatchClose && dispatchClose.addEventListener) {
-  dispatchClose.addEventListener('click', () => setDispatchOpen(false));
-}
-const dispatchTabsBtn = document.getElementById('dispatch-tabs');
-if (dispatchTabsBtn && dispatchTabsBtn.addEventListener) {
-  dispatchTabsBtn.addEventListener('click', () => { setDispatchOpen(false); openDispatchBoard(); });
-}
-const dispatchKindEl = document.getElementById('dispatch-kind');
-if (dispatchKindEl && dispatchKindEl.addEventListener) {
-  dispatchKindEl.addEventListener('click', (e) => {
-    const k = e.target && e.target.dataset && e.target.dataset.kind;
-    if (!k) return;
-    dispatchKind = k;
-    persistDispatch();
-    renderDispatch();
-  });
-}
-const dispatchPromptEl = document.getElementById('dispatch-prompt');
-if (dispatchPromptEl && dispatchPromptEl.addEventListener) {
-  dispatchPromptEl.addEventListener('input', () => {
-    dispatchPrompt = dispatchPromptEl.value;
-    persistDispatch();
-  });
-  dispatchPromptEl.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault();
-      if (selectedAgents().length) fireDispatch(selectedAgents(), false);
-      else {
-        const one = pickAutoDispatch(dispatchKind, quotaMap);
-        if (one) fireDispatch([one], true);
-        else shakeDispatch();
-      }
-    }
-  });
-}
-const dispatchSendEl = document.getElementById('dispatch-send');
-if (dispatchSendEl && dispatchSendEl.addEventListener) {
-  dispatchSendEl.addEventListener('change', () => {
-    dispatchAutoSend = !!dispatchSendEl.checked;
-    persistDispatch();
-  });
-}
-const dispatchTileEl = document.getElementById('dispatch-tile');
-if (dispatchTileEl && dispatchTileEl.addEventListener) {
-  dispatchTileEl.addEventListener('change', () => {
-    dispatchTile = !!dispatchTileEl.checked;
-    persistDispatch();
-  });
-}
-const dispatchRepoEl = document.getElementById('dispatch-repo');
-if (dispatchRepoEl && dispatchRepoEl.addEventListener) {
-  dispatchRepoEl.addEventListener('input', () => {
-    dispatchRepo = dispatchRepoEl.value.trim();
-    persistDispatch();
-  });
-}
-const dispatchRecents = document.getElementById('dispatch-recents');
-if (dispatchRecents && dispatchRecents.addEventListener) {
-  dispatchRecents.addEventListener('click', (e) => {
-    const repo = e.target && e.target.dataset && e.target.dataset.repo;
-    if (!repo) return;
-    dispatchRepo = repo;
-    persistDispatch();
-    renderDispatch();
-  });
-}
-const dispatchChips = document.getElementById('dispatch-chips');
-if (dispatchChips && dispatchChips.addEventListener) {
-  dispatchChips.addEventListener('click', (e) => {
-    let n = e.target;
-    while (n && n !== e.currentTarget && !(n.dataset && n.dataset.agent)) n = n.parentNode;
-    const id = n && n.dataset && n.dataset.agent;
-    if (!id) return;
-    const agent = dispatchById(id);
-    if (!canDispatch(agent)) return;
-    dispatchSelected = dispatchSelected.includes(id)
-      ? dispatchSelected.filter((x) => x !== id)
-      : dispatchSelected.concat(id);
-    persistDispatch();
-    renderDispatch();
-  });
-}
-const dispatchReady = document.getElementById('dispatch-ready');
-if (dispatchReady && dispatchReady.addEventListener) {
-  dispatchReady.addEventListener('click', () => {
-    const keep = dispatchSelected.filter((id) => {
-      const a = dispatchById(id);
-      return a && agentKind(a) !== dispatchKind;
-    });
-    dispatchSelected = keep.concat(pickReadyDispatch(dispatchKind, quotaMap).map((a) => a.id));
-    persistDispatch();
-    renderDispatch();
-  });
-}
-const dispatchAutoBtn = document.getElementById('dispatch-auto');
-if (dispatchAutoBtn && dispatchAutoBtn.addEventListener) {
-  dispatchAutoBtn.addEventListener('click', () => {
-    const one = pickAutoDispatch(dispatchKind, quotaMap);
-    if (!one) { shakeDispatch(); return; }
-    fireDispatch([one], true);
-  });
-}
-const dispatchGo = document.getElementById('dispatch-go');
-if (dispatchGo && dispatchGo.addEventListener) {
-  dispatchGo.addEventListener('click', () => {
-    const list = selectedAgents();
-    if (!list.length) { shakeDispatch(); return; }
-    fireDispatch(list, false);
-  });
-}
-const dispatchBoardClose = document.getElementById('dispatch-board-close');
-if (dispatchBoardClose && dispatchBoardClose.addEventListener) {
-  dispatchBoardClose.addEventListener('click', closeDispatchBoard);
-}
-const dispatchBoardCloseTabs = document.getElementById('dispatch-board-close-tabs');
-if (dispatchBoardCloseTabs && dispatchBoardCloseTabs.addEventListener) {
-  dispatchBoardCloseTabs.addEventListener('click', closeDispatchTabs);
-}
-const dispatchTiles = document.getElementById('dispatch-tiles');
-if (dispatchTiles && dispatchTiles.addEventListener) {
-  dispatchTiles.addEventListener('click', (e) => {
-    let n = e.target;
-    while (n && n !== e.currentTarget && !(n.dataset && n.dataset.url != null)) n = n.parentNode;
-    if (!n || !n.dataset) return;
-    const tabId = n.dataset.tab ? Number(n.dataset.tab) : null;
-    chrome.runtime.sendMessage({ type: 'dispatchFocus', tabId, url: n.dataset.url }, (res) => {
-      void chrome.runtime.lastError;
-      if (res && res.ok === false) {
-        const foot = document.getElementById('dispatch-board-foot');
-        if (foot) foot.textContent = t('dispatchGone');
-      }
-    });
-  });
-}
-
-if (chrome.storage && chrome.storage.local && chrome.storage.local.get) {
-  chrome.storage.local.get(['dispatchKind', 'dispatchPrompt', 'dispatchRepo', 'dispatchSelected', 'dispatchRepos', 'dispatchJobs', 'dispatchAutoSend', 'dispatchTile'], (res) => {
-    if (res.dispatchKind === 'chat' || res.dispatchKind === 'code') dispatchKind = res.dispatchKind;
-    if (typeof res.dispatchPrompt === 'string') dispatchPrompt = res.dispatchPrompt;
-    if (typeof res.dispatchRepo === 'string') dispatchRepo = res.dispatchRepo;
-    if (Array.isArray(res.dispatchSelected)) dispatchSelected = res.dispatchSelected;
-    if (Array.isArray(res.dispatchRepos)) dispatchRepos = res.dispatchRepos;
-    if (Array.isArray(res.dispatchJobs)) dispatchJobs = res.dispatchJobs;
-    if (typeof res.dispatchAutoSend === 'boolean') dispatchAutoSend = res.dispatchAutoSend;
-    if (typeof res.dispatchTile === 'boolean') dispatchTile = res.dispatchTile;
-    // Some of those tabs may have been closed since; drop them before the
-    // "Tabs · N" re-entry button reports a stale count.
-    pruneDispatchJobs(() => renderDispatch());
-  });
-  chrome.storage.local.get(['crosscheckPrompt', 'crosscheckPromptChat', 'crosscheckPromptCode', 'crosscheckReviewer', 'crosscheckAutoSend', 'crosscheckPickMode'], (res) => {
-    if (typeof res.crosscheckPromptChat === 'string') crosscheckPromptChat = res.crosscheckPromptChat;
-    if (typeof res.crosscheckPromptCode === 'string') crosscheckPromptCode = res.crosscheckPromptCode;
-    if (typeof res.crosscheckPrompt === 'string' && res.crosscheckPrompt.trim()
-        && !(typeof isStockCrosscheckPrompt === 'function' && isStockCrosscheckPrompt(res.crosscheckPrompt))) {
-      if (!crosscheckPromptCode.trim()) crosscheckPromptCode = res.crosscheckPrompt;
-    }
-    if (typeof res.crosscheckReviewer === 'string') crosscheckReviewer = res.crosscheckReviewer;
-    if (typeof res.crosscheckAutoSend === 'boolean') crosscheckAutoSend = res.crosscheckAutoSend;
-    if (res.crosscheckPickMode === 'manual' || res.crosscheckPickMode === 'recommend') {
-      crosscheckPickMode = res.crosscheckPickMode;
-    }
-    renderCrosscheck();
-  });
-}
-
-// The page badge (float.js) or Alt+Shift+R opened this panel and wants
-// Cross-check or Dispatch unfolded. Collect it on load, and listen in case the
-// panel was already open. ids dedupe the two paths.
-let lastPanelIntentId = null;
-function applyPanelIntent(it) {
-  if (!it || !it.intent || it.id === lastPanelIntentId) return;
-  lastPanelIntentId = it.id;
-  if (it.intent === 'crosscheck') setCrosscheckOpen(true);
-  else if (it.intent === 'dispatch') setDispatchOpen(true);
-}
-if (chrome.runtime && chrome.runtime.sendMessage) {
-  try {
-    chrome.runtime.sendMessage({ type: 'takePanelIntent' }, (it) => {
-      void chrome.runtime.lastError;
-      applyPanelIntent(it);
-    });
-  } catch (e) {}
-}
-if (chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (!msg || msg.type !== 'panelIntent') return;
-    // Only the panel in the window the badge was clicked in should react.
-    if (msg.windowId == null || !chrome.windows || !chrome.windows.getCurrent) { applyPanelIntent(msg); return; }
-    chrome.windows.getCurrent((w) => {
-      void chrome.runtime.lastError;
-      if (!w || w.id === msg.windowId) applyPanelIntent(msg);
-    });
-  });
-}
-
-chrome.storage.onChanged.addListener((changes) => {
-  if (changes && changes.uiLang) applyStoredLang(changes.uiLang.newValue);
-  if (changes && changes.captureLogs) {
-    visibleLogs = pruneCaptureLogs(changes.captureLogs.newValue || []);
-    renderLogRows();
-  }
-  render();
-});
-loadLang(render);
+if (typeof document !== 'undefined' && document.readyState !== 'loading') bootPanel();
+else if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', bootPanel);

@@ -1,533 +1,641 @@
-// Floating badge on the AI sites themselves (top frame only).
-//
-// The toolbar popup / side panel is out of sight while you are working in a
-// chat, so features living there get forgotten. This puts a small draggable
-// shield on the page: a ring for this site's remaining quota, a menu with
-// every tracked quota plus Cross-check / Dispatch, and the 2-hour move nudge.
-//
-// It renders inside a closed shadow root so the host site's CSS can't restyle
-// it and ours can't leak into the site. Cross-check and Dispatch still run in
-// the side panel (same flow as before); the badge only opens it there.
-//
-// Everything is wrapped in an IIFE: content scripts share one global scope,
-// and content.js already owns many top-level names.
+// Token Police Floating Badge (Recovery R1 Rebuild)
+// Runs in closed Shadow DOM on supported AI hosts (all_frames: false).
+// Uses the exact same quota-core.js & router-core.js contracts as the side panel.
 
-(function () {
-  const QUOTAS = [
-    { id: 'claude-code', name: 'Claude' },
-    { id: 'codex', name: 'Codex' },
-    { id: 'grok-build', name: 'Grok' },
-    { id: 'gemini', name: 'Gemini' },
-    { id: 'cursor', name: 'Cursor' },
-    { id: 'grok-bot', name: 'Grok Bot' },
-  ];
+const FLOAT_HOST_ID = 'token-police-float';
+const FLOAT_DEFAULT_POS = { right: 20, bottom: 88 };
 
-  const STR = {
-    en: {
-      title: 'Token Police', close: 'Close', open: 'Open Token Police',
-      most: 'most', none: 'No quota data yet. Open the full panel once to refresh.',
-      cc: 'Cross-check this conversation', ccSub: 'Pick a reviewer in the side panel{key}',
-      dp: 'Ask several AIs the same thing', dpSub: 'Dispatch',
-      panel: 'Open full panel', hide: 'Hide badge', hideTip: 'Turn it back on in the panel’s settings',
-      noPanel: 'Chrome didn’t open the side panel. Click the Token Police icon in the toolbar.',
-      moveHead: 'Time to move', moveBody: '{name} used {n}% of its quota in 2 hours.',
-      done: 'Done', later: 'In 15 min', left: '{n}% left',
-    },
-    fr: {
-      title: 'Token Police', close: 'Fermer', open: 'Ouvrir Token Police',
-      most: 'max', none: 'Pas encore de quota. Ouvre le panneau complet une fois pour actualiser.',
-      cc: 'Contre-expertiser cette conversation', ccSub: 'Choisis un relecteur dans le panneau{key}',
-      dp: 'Poser la même question à plusieurs IA', dpSub: 'Dispatch',
-      panel: 'Ouvrir le panneau', hide: 'Masquer le badge', hideTip: 'Réactive-le dans les réglages du panneau',
-      noPanel: 'Chrome n’a pas ouvert le panneau. Clique sur l’icône Token Police de la barre d’outils.',
-      moveHead: 'Bouge un peu', moveBody: '{name} a utilisé {n} % de son quota en 2 heures.',
-      done: 'Fait', later: 'Dans 15 min', left: '{n} % restant',
-    },
-    zh: {
-      title: 'Token Police', close: '关闭', open: '打开 Token Police',
-      most: '最多', none: '还没有额度数据，打开完整面板刷新一次。',
-      cc: '交叉评审这段对话', ccSub: '在侧边栏里选评审 AI{key}',
-      dp: '同一个问题，同时问几个 AI', dpSub: 'Dispatch',
-      panel: '打开完整面板', hide: '隐藏徽标', hideTip: '可以在面板设置里重新打开',
-      noPanel: 'Chrome 没有打开侧边栏，请点浏览器工具栏上的 Token Police 图标。',
-      moveHead: '起来动一动', moveBody: '{name} 2 小时内用掉了 {n}% 额度。',
-      done: '做完了', later: '15 分钟后', left: '剩 {n}%',
-    },
+// Map current page URL -> which quota card (if any) belongs to THIS page.
+// Q08: ChatGPT chat MUST NOT borrow Codex quota (returns null -> shows "—").
+function floatHostAgent(loc) {
+  const h = String((loc && loc.hostname) || '').toLowerCase();
+  const p = String((loc && loc.pathname) || '');
+  if (h.includes('claude.ai')) return 'claude-code';
+  if (h.includes('chatgpt.com')) return /^\/codex(\/|$)/.test(p) ? 'codex' : null;
+  if (h.includes('grok.com')) return 'grok-build';
+  if (h.includes('cursor.com')) return 'cursor';
+  if (h.includes('gemini.google.com')) return 'gemini';
+  return null;
+}
+
+function floatHostEndpoint(loc) {
+  const h = String((loc && loc.hostname) || '').toLowerCase();
+  const p = String((loc && loc.pathname) || '');
+  if (h.includes('claude.ai')) return /^\/code(\/|$)/.test(p) ? 'claude-code' : 'claude-chat';
+  if (h.includes('chatgpt.com')) return /^\/codex(\/|$)/.test(p) ? 'codex' : 'chatgpt';
+  if (h.includes('grok.com')) return 'grok-build';
+  if (h.includes('cursor.com')) return 'cursor';
+  if (h.includes('gemini.google.com')) return 'gemini';
+  return null;
+}
+
+function ringColor(pct, state) {
+  if (typeof quotaToneColor === 'function') return quotaToneColor(pct, state);
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) return '#8e98a8';
+  if (state && state !== 'live' && state !== 'partial') return '#8e98a8';
+  if (pct < 15) return '#f07a7a';
+  if (pct < 40) return '#e7b85a';
+  return '#6ee0b8';
+}
+
+function ringLabel(pct) {
+  if (typeof formatQuotaPct === 'function') return formatQuotaPct(pct);
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) return '—';
+  return `${pct}%`;
+}
+
+// Compute the 6 compact quota rows for the expanded badge menu using the unified contract.
+// Q05/Q06/Q07: failed/cached/partial rows still show honestly, but ONLY live eligible rows compete for `best`.
+function quotaRows(agentsMap, latestAttempts, analyticsCtl, now) {
+  const res = {
+    agents: agentsMap || {},
+    latestAttempts: latestAttempts || {},
+    analyticsCtl: analyticsCtl || null,
+  };
+  const cards = typeof evaluateAllQuotas === 'function' ? evaluateAllQuotas(res, now) : [];
+  return cards.map((c) => ({
+    id: c.id,
+    name: c.name,
+    color: c.color,
+    pct: c.rawPct,
+    displayPct: c.displayPct,
+    state: c.state,
+    live: c.live,
+    cached: c.lastKnown,
+    failed: c.failed,
+    partial: c.partial,
+    incomplete: c.incomplete,
+    stale: c.stale,
+    eligibleForAuto: c.eligibleForAuto,
+    best: c.best,
+    toneColor: c.toneColor,
+  }));
+}
+
+function clampPos(pos, vw, vh) {
+  const w = Math.max(240, Number(vw) || 1024);
+  const h = Math.max(240, Number(vh) || 768);
+  const right = Math.max(8, Math.min(w - 64, Number(pos && pos.right != null ? pos.right : FLOAT_DEFAULT_POS.right)));
+  const bottom = Math.max(8, Math.min(h - 64, Number(pos && pos.bottom != null ? pos.bottom : FLOAT_DEFAULT_POS.bottom)));
+  return { right: Math.round(right), bottom: Math.round(bottom) };
+}
+
+const FLOAT_STRINGS = {
+  en: {
+    quotas: 'Remaining quotas',
+    suggested: 'Suggested right now',
+    pinned: 'Pinned',
+    playbooks: 'Playbooks',
+    insights: 'Insights',
+    analytics: 'Analytics',
+    panel: 'Full panel',
+    hide: 'Hide',
+    close: 'Close',
+    cached: 'cached',
+    partial: 'partial',
+    most: 'most',
+    lowTitle: '{name} is low ({pct})',
+    lowBody: 'Continue this work in another AI without calling the current one.',
+    continueBtn: 'Continue elsewhere',
+    notNow: 'Not now',
+    askTarget: 'Target AI',
+    preview: 'Preview prompt',
+    openTarget: 'Open {name} →',
+    editPanel: 'Edit in side panel',
+    prefillNote: 'Prefill only — you press Send. Target site can read the draft once filled.',
+    reloadHint: 'Extension updated. Save your draft and reload this tab.',
+    reloadBtn: 'Reload tab',
+    moveDone: 'Done',
+    moveLater: 'In 15 min',
+    badgeLabel: 'Token Police floating badge',
+  },
+  zh: {
+    quotas: '剩余额度',
+    suggested: '此刻建议',
+    pinned: '已固定',
+    playbooks: 'Playbooks',
+    insights: 'Insights',
+    analytics: '用量分析',
+    panel: '完整面板',
+    hide: '隐藏',
+    close: '关闭',
+    cached: '旧读',
+    partial: '部分',
+    most: '较多',
+    lowTitle: '{name} 额度紧张（{pct}）',
+    lowBody: '可直接带着当前完整对话换个 AI 续做，不调用原 AI。',
+    continueBtn: '换个 AI 续做',
+    notNow: '暂不需要',
+    askTarget: '目标 AI',
+    preview: '预览将填入的内容',
+    openTarget: '打开 {name} →',
+    editPanel: '在侧栏完整编辑',
+    prefillNote: '仅预填，不自动发送。目标站点在填入后可能读取草稿。',
+    reloadHint: '扩展已更新。请先保存草稿，再刷新此标签页。',
+    reloadBtn: '刷新标签页',
+    moveDone: '已完成',
+    moveLater: '15 分钟后',
+    badgeLabel: 'Token Police 悬浮徽标',
+  },
+  fr: {
+    quotas: 'Quotas restants',
+    suggested: 'Suggéré maintenant',
+    pinned: 'Épinglés',
+    playbooks: 'Playbooks',
+    insights: 'Insights',
+    analytics: 'Analytique',
+    panel: 'Panneau complet',
+    hide: 'Masquer',
+    close: 'Fermer',
+    cached: 'cache',
+    partial: 'partiel',
+    most: 'max',
+    lowTitle: '{name} presque épuisé ({pct})',
+    lowBody: 'Poursuivez ce travail dans une autre IA sans solliciter celle-ci.',
+    continueBtn: 'Continuer ailleurs',
+    notNow: 'Pas maintenant',
+    askTarget: 'IA cible',
+    preview: 'Aperçu du message',
+    openTarget: 'Ouvrir {name} →',
+    editPanel: 'Modifier dans le panneau',
+    prefillNote: 'Pré-remplissage seul — vous cliquez Envoyer. Le site cible peut lire le brouillon.',
+    reloadHint: 'Extension mise à jour. Enregistrez votre brouillon puis rechargez cet onglet.',
+    reloadBtn: 'Recharger',
+    moveDone: 'Fait',
+    moveLater: 'Dans 15 min',
+    badgeLabel: 'Badge flottant Token Police',
+  },
+};
+
+function ft(lang, key, vars) {
+  const pack = FLOAT_STRINGS[lang] || FLOAT_STRINGS.en;
+  let s = pack[key] || FLOAT_STRINGS.en[key] || key;
+  if (vars) Object.keys(vars).forEach((k) => { s = s.replace(`{${k}}`, String(vars[k])); });
+  return s;
+}
+
+(function mountFloatBadge() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window !== window.top) return;
+  if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+
+  let host = null;
+  let shadow = null;
+  let menuOpen = false;
+  let quickTask = null; // { taskId, targetId, mode, snapshot, payload, candidates }
+  let lowNudgeDismissed = false;
+  let state = {
+    enabled: true,
+    lang: 'en',
+    theme: 'system',
+    pos: Object.assign({}, FLOAT_DEFAULT_POS),
+    agents: {},
+    latestAttempts: {},
+    analyticsCtl: null,
+    playbooks: { pins: [], customs: [] },
+    moveNudge: null,
+    moveSnoozeUntil: 0,
   };
 
-  const NUDGE_TTL_MS = 45 * 60000;
-  const SNOOZE_MS = 15 * 60000;
-  const SIZE = 52;
-
-  function langOf(stored) {
-    return stored === 'zh' || stored === 'fr' ? stored : 'en';
+  function contextDead() {
+    try { return !chrome.runtime || !chrome.runtime.id; } catch (e) { return true; }
   }
 
-  function fmt(s, vars) {
-    return String(s).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ''));
+  function effectiveDark() {
+    if (state.theme === 'dark') return true;
+    if (state.theme === 'light') return false;
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
 
-  // Which quota card belongs to the site this tab is on. ChatGPT chat has no
-  // quota card; only its Codex surface does.
-  function siteQuotaId(host, path) {
-    const h = String(host || '').toLowerCase();
-    if (h === 'claude.ai' || h.endsWith('.claude.ai')) return 'claude-code';
-    if (h === 'grok.com' || h.endsWith('.grok.com')) return 'grok-build';
-    if (h === 'gemini.google.com') return 'gemini';
-    if (h === 'cursor.com' || h.endsWith('.cursor.com')) return 'cursor';
-    if ((h === 'chatgpt.com' || h.endsWith('.chatgpt.com')) && /^\/codex(\/|$)/.test(String(path || ''))) return 'codex';
-    return null;
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function pctOf(row) {
-    const p = row && row.limits && row.limits[0] && row.limits[0].percent_left;
-    return typeof p === 'number' && isFinite(p) ? Math.max(0, Math.min(100, Math.round(p))) : null;
+  function readLocalPageSignals() {
+    const endpoint = floatHostEndpoint(location);
+    const msgs = typeof extractMessagesFor === 'function' && endpoint
+      ? (extractMessagesFor({ sourceAgent: endpoint }, document) || [])
+      : [];
+    let selectedText = '';
+    try { selectedText = String((window.getSelection && window.getSelection().toString()) || '').trim(); } catch (e) {}
+    const lastRole = msgs.length ? msgs[msgs.length - 1].role : null;
+    const isCodeSurface = endpoint === 'claude-code' || endpoint === 'codex' || endpoint === 'cursor';
+    return { endpoint, messages: msgs, messageCount: msgs.length, lastRole, selectedText, isCodeSurface };
   }
 
-  // Rows for the menu: tracked agents that have a number, in registry order,
-  // with the highest remaining one flagged.
-  function quotaRows(agents, enabled) {
-    const rows = [];
-    for (let i = 0; i < QUOTAS.length; i++) {
-      const q = QUOTAS[i];
-      if (enabled && enabled[q.id] === false) continue;
-      const pct = pctOf(agents && agents[q.id]);
-      if (pct == null) continue;
-      rows.push({ id: q.id, name: q.name, pct, best: false });
+  function ensureHost() {
+    if (!state.enabled) {
+      if (host) { host.remove(); host = null; shadow = null; }
+      return false;
     }
-    if (rows.length > 1) {
-      let best = rows[0];
-      for (let i = 1; i < rows.length; i++) if (rows[i].pct > best.pct) best = rows[i];
-      best.best = true;
+    if (!host) {
+      host = document.createElement('div');
+      host.id = FLOAT_HOST_ID;
+      host.setAttribute('data-tp-ui', '1');
+      shadow = host.attachShadow({ mode: 'closed' });
+      (document.body || document.documentElement).appendChild(host);
     }
-    return rows;
-  }
-
-  function ringColor(pct) {
-    if (pct == null) return '#5B6270';
-    if (pct < 20) return '#EF4444';
-    if (pct < 40) return '#F59E0B';
-    return '#F97316';
-  }
-
-  // Stored position is the gap to the right / bottom edge, so the badge stays
-  // in its corner when the window is resized.
-  function clampPos(pos, vw, vh) {
-    const def = { right: 24, bottom: 120 };
-    const p = pos && typeof pos === 'object' ? pos : def;
-    const r = Number.isFinite(p.right) ? p.right : def.right;
-    const b = Number.isFinite(p.bottom) ? p.bottom : def.bottom;
-    const maxR = Math.max(8, (vw || 1280) - SIZE - 8);
-    const maxB = Math.max(8, (vh || 800) - SIZE - 8);
-    return { right: Math.min(Math.max(8, r), maxR), bottom: Math.min(Math.max(8, b), maxB) };
-  }
-
-  // Where the menu / nudge card opens relative to the badge: toward the middle
-  // of the screen, so it never runs off an edge.
-  function cardPlacement(pos, vw, vh) {
-    const left = (vw || 1280) - pos.right - SIZE;
-    const top = (vh || 800) - pos.bottom - SIZE;
-    return {
-      alignRight: left + SIZE / 2 > (vw || 1280) / 2,
-      above: top + SIZE / 2 > (vh || 800) / 2,
-    };
-  }
-
-  // Chrome reports shortcuts as "Alt+Shift+K"; show Mac users the symbols.
-  function shortcutText(raw, mac) {
-    const k = String(raw || '').trim();
-    if (!k) return '';
-    if (!mac) return k;
-    return k.replace(/Alt\+/g, '\u2325').replace(/Shift\+/g, '\u21e7').replace(/(Command|MacCtrl)\+/g, '\u2318').replace(/Ctrl\+/g, '\u2303');
-  }
-
-  function nudgeVisible(n, now) {
-    if (!n || !n.at || n.done) return false;
-    if (now - n.at > NUDGE_TTL_MS) return false;
-    if (n.snoozeUntil && now < n.snoozeUntil) return false;
     return true;
   }
 
-  const api = { siteQuotaId, quotaRows, clampPos, cardPlacement, nudgeVisible, pctOf, ringColor, langOf, shortcutText };
-  try { globalThis.TPFloat = api; } catch (e) {}
-
-  // ---- page side -----------------------------------------------------------
-
-  function shouldRun() {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-    try { if (window.top !== window) return false; } catch (e) { return false; }
-    const href = String(location.href || '');
-    if (/cawrefresh/.test(href)) return false; // background scrape tabs
-    return !!(typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local);
+  function openPanel(intent, extra) {
+    if (contextDead()) { render(); return; }
+    chrome.runtime.sendMessage({ type: 'floatOpenPanel', intent, extra }, () => void chrome.runtime.lastError);
+    menuOpen = false;
+    quickTask = null;
+    render();
   }
 
-  if (!shouldRun()) return;
-
-  const CSS = `
-    :host{all:initial}
-    @media print{.wrap{display:none!important}}
-    *{box-sizing:border-box;font-family:Inter,"PingFang SC","Noto Sans SC",system-ui,-apple-system,sans-serif}
-    .wrap{position:fixed;z-index:2147483000;width:${SIZE}px;height:${SIZE}px}
-    .badge{position:absolute;inset:0;border:none;padding:0;background:none;cursor:grab;touch-action:none}
-    .badge:active{cursor:grabbing}
-    .ring{position:absolute;inset:0}
-    .core{position:absolute;inset:5px;border-radius:50%;background:#16181D;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(20,24,32,.35);transition:transform .15s}
-    .badge:hover .core{transform:scale(1.06)}
-    .badge:focus-visible{outline:2px solid #F97316;outline-offset:3px;border-radius:50%}
-    .pct{position:absolute;right:-8px;top:-8px;height:20px;min-width:20px;padding:0 6px;border-radius:10px;background:#C2410C;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;pointer-events:none}
-    .dot{position:absolute;left:-2px;top:-2px;width:12px;height:12px;border-radius:50%;background:#EF4444;border:2px solid #fff;pointer-events:none}
-    .card{position:absolute;width:320px;background:#fff;color:#16181D;border:1px solid #E1E4E9;border-radius:16px;box-shadow:0 18px 50px rgba(20,24,32,.22);padding:14px;display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.45}
-    .card.dark{background:#16181D;color:#fff;border-color:#16181D}
-    .hd{display:flex;align-items:center;justify-content:space-between;gap:8px}
-    .hd b{font-size:14px}
-    .x{width:28px;height:28px;border:none;border-radius:8px;background:#F1F2F5;color:#3D4350;font-size:18px;line-height:1;cursor:pointer;flex:none}
-    .dark .x{background:rgba(255,255,255,.1);color:#fff}
-    .rows{display:flex;flex-direction:column;gap:7px}
-    .row{display:flex;align-items:center;gap:10px}
-    .row .n{width:64px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .row .bar{flex:1;height:6px;border-radius:3px;background:#EDEFF2;position:relative;overflow:hidden}
-    .row .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#9AA1AC}
-    .row.best .bar i{background:#F97316}
-    .row .v{width:74px;text-align:right;font-variant-numeric:tabular-nums}
-    .row .v em{font-style:normal;font-size:11px;font-weight:700;color:#C2410C;margin-left:4px}
-    .muted{color:#5B6270}
-    .dark .muted{color:#C9CDD4}
-    .sep{height:1px;background:#EDEFF2}
-    .act{display:flex;flex-direction:column;gap:2px;text-align:left;border-radius:12px;padding:11px 13px;cursor:pointer;font:inherit;border:1px solid #E1E4E9;background:#fff;color:#16181D}
-    .act b{font-size:14px}
-    .act span{font-size:12px;color:#5B6270}
-    .act.primary{background:#16181D;border-color:#16181D;color:#fff}
-    .act.primary span{color:#C9CDD4}
-    .act:hover{filter:brightness(.97)}
-    .ft{display:flex;justify-content:space-between;gap:8px}
-    .ln{border:none;background:none;padding:4px 0;font:inherit;font-size:12px;color:#5B6270;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
-    .msg{font-size:12px;color:#B42318}
-    .big{font-size:15px;font-weight:600}
-    .btns{display:flex;gap:8px}
-    .go{flex:1;height:38px;border:none;border-radius:10px;background:#C2410C;color:#fff;font:inherit;font-weight:700;cursor:pointer}
-    .lt{height:38px;padding:0 12px;border:1px solid rgba(255,255,255,.25);border-radius:10px;background:transparent;color:#fff;font:inherit;cursor:pointer}
-  `;
-
-  const state = {
-    lang: 'en', agents: {}, enabled: {}, pos: null, nudge: null,
-    menu: false, panelMsg: '', hidden: false, built: false, shortcut: '',
-  };
-  const isMac = /Mac|iPhone|iPad/.test((navigator && (navigator.platform || navigator.userAgent)) || '');
-  const t = (k, v) => fmt((STR[state.lang] || STR.en)[k] || STR.en[k] || k, v);
-  const keyHint = () => (state.shortcut ? ' \u00b7 ' + shortcutText(state.shortcut, isMac) : '');
-
-  // After the extension is reloaded or updated, this copy of the script is
-  // orphaned: chrome.runtime.id goes away and every call throws. Remove the
-  // badge instead of leaving a dead one on the page.
-  function alive() {
-    try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
+  function openAnalyticsTab() {
+    if (contextDead()) { render(); return; }
+    chrome.runtime.sendMessage({ type: 'tpOpenAnalytics' }, () => void chrome.runtime.lastError);
+    menuOpen = false;
+    quickTask = null;
+    render();
   }
 
-  let host, root, wrap;
+  function startQuickOrPanel(taskId, modeOverride) {
+    if (taskId === 'audit') return openPanel('audit');
+    if (taskId === 'mine' || taskId === 'where') {
+      const pack = typeof tpLangPack === 'function' ? tpLangPack(state.lang) : null;
+      const text = pack && pack[taskId] && pack[taskId].prompt;
+      if (text && typeof handleInPlaceFill === 'function') {
+        handleInPlaceFill(text).then((res) => {
+          if (!res || !res.ok) openPanel('ask', { taskId });
+        });
+        menuOpen = false;
+        quickTask = null;
+        render();
+        return;
+      }
+      return openPanel('ask', { taskId });
+    }
 
-  function log(event, extra) {
-    try { chrome.runtime.sendMessage(Object.assign({ type: 'featureLog', event }, extra || {}), () => void chrome.runtime.lastError); } catch (e) {}
+    const lightIds = ['facts', 'challenge', 'logic', 'conclusion', 'bug', 'code'];
+    const signals = readLocalPageSignals();
+    if (!lightIds.includes(taskId) || !signals.messages.length) {
+      return openPanel('ask', { taskId, mode: modeOverride || null });
+    }
+
+    const cards = typeof evaluateAllQuotas === 'function'
+      ? evaluateAllQuotas({ agents: state.agents, latestAttempts: state.latestAttempts, analyticsCtl: state.analyticsCtl })
+      : [];
+    const rec = typeof recommendTargets === 'function'
+      ? recommendTargets({ sourceId: signals.endpoint, taskId, quotaCards: cards, customs: state.playbooks.customs })
+      : { candidates: [], sameKind: [], pick: '' };
+    const mode = modeOverride || (signals.selectedText ? 'selection' : (taskId === 'code' ? 'code' : 'pair'));
+    const taskState = {
+      taskId,
+      sourceSite: signals.endpoint,
+      messages: signals.messages.map((m, i) => ({ id: `m${i + 1}`, role: m.role, text: m.text || '', files: m.attachments || [], links: m.links || [] })),
+      anchor: signals.messages.length,
+      mode,
+      selection: signals.selectedText,
+      edits: {},
+    };
+    const built = typeof buildTaskPayload === 'function' ? buildTaskPayload(taskState, state.lang, state.playbooks.customs) : { ok: false, text: '' };
+    quickTask = {
+      taskId,
+      mode,
+      targetId: rec.pick || (rec.sameKind[0] && rec.sameKind[0].id) || '',
+      recommend: rec.pick,
+      candidates: rec.sameKind.length ? rec.sameKind : rec.candidates,
+      taskState,
+      payload: built,
+    };
+    menuOpen = true;
+    render();
   }
 
-  // DOM builder. Google sites (Gemini) enforce Trusted Types, which rejects
-  // innerHTML strings, so every node is created explicitly.
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  function h(tag, attrs, kids) {
-    const svg = tag.indexOf('svg:') === 0;
-    const el = svg ? document.createElementNS(SVGNS, tag.slice(4)) : document.createElement(tag);
-    const a = attrs || {};
-    Object.keys(a).forEach((k) => {
-      const v = a[k];
-      if (v == null || v === false) return;
-      if (k === 'text') el.textContent = String(v);
-      else el.setAttribute(k, v === true ? '' : String(v));
-    });
-    (kids || []).forEach((c) => {
-      if (c == null || c === false) return;
-      el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-    });
-    return el;
-  }
-
-  function shield() {
-    return h('svg:svg', { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', stroke: '#fff', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, [
-      h('svg:path', { d: 'M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z' }),
-      h('svg:path', { d: 'M9 12.5l2 2 4-4' }),
-    ]);
-  }
-
-  let resizeBound = false;
-  function build() {
-    if (state.built) return;
-    const stale = document.getElementById('token-police-float');
-    if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
-    host = document.createElement('div');
-    host.id = 'token-police-float';
-    root = host.attachShadow({ mode: 'closed' });
-    const style = document.createElement('style');
-    style.textContent = CSS;
-    root.appendChild(style);
-    wrap = document.createElement('div');
-    wrap.className = 'wrap';
-    root.appendChild(wrap);
-    (document.body || document.documentElement).appendChild(host);
-    wrap.addEventListener('click', onClick);
-    wrap.addEventListener('pointerdown', onPointerDown);
-    if (!resizeBound) { window.addEventListener('resize', () => place()); resizeBound = true; }
-    state.built = true;
-  }
-
-  function teardown() {
-    if (host && host.parentNode) host.parentNode.removeChild(host);
-    state.built = false;
-    state.menu = false;
-  }
-
-  function place() {
-    if (!wrap) return null;
-    const p = clampPos(state.pos, window.innerWidth, window.innerHeight);
-    wrap.style.right = p.right + 'px';
-    wrap.style.bottom = p.bottom + 'px';
-    return p;
-  }
-
-  function cardStyle(p) {
-    const at = cardPlacement(p, window.innerWidth, window.innerHeight);
-    const hz = at.alignRight ? 'right:0' : 'left:0';
-    const v = at.above ? `bottom:${SIZE + 12}px` : `top:${SIZE + 12}px`;
-    return `${hz};${v}`;
+  function executeQuickTask() {
+    if (!quickTask || !quickTask.targetId || !quickTask.payload || !quickTask.payload.ok) return;
+    if (contextDead()) { render(); return; }
+    chrome.runtime.sendMessage({
+      type: 'tpPageStartTask',
+      spec: {
+        taskId: quickTask.taskId,
+        targets: [quickTask.targetId],
+        payload: quickTask.payload.text,
+        sourceSite: quickTask.taskState.sourceSite,
+        anchorIndex: quickTask.taskState.anchor,
+        contentHash: quickTask.payload.hash,
+        prefillOnly: true,
+        autoSend: false,
+      },
+    }, () => void chrome.runtime.lastError);
+    menuOpen = false;
+    quickTask = null;
+    render();
   }
 
   function render() {
-    if (state.hidden) { teardown(); return; }
-    build();
-    const p = place();
-    const now = Date.now();
-    const siteId = siteQuotaId(location.hostname, location.pathname);
-    const sitePct = siteId ? pctOf(state.agents[siteId]) : null;
-    const pending = nudgeVisible(state.nudge, now);
-    const C = 2 * Math.PI * 23;
-    const ring = h('svg:svg', { class: 'ring', width: SIZE, height: SIZE, viewBox: '0 0 52 52', 'aria-hidden': 'true' }, [
-      h('svg:circle', { cx: 26, cy: 26, r: 23, fill: 'none', stroke: '#2A2F38', 'stroke-width': 4 }),
-      sitePct == null ? null : h('svg:circle', {
-        cx: 26, cy: 26, r: 23, fill: 'none', stroke: ringColor(sitePct), 'stroke-width': 4, 'stroke-linecap': 'round',
-        'stroke-dasharray': `${((C * sitePct) / 100).toFixed(1)} ${C.toFixed(1)}`, transform: 'rotate(-90 26 26)',
-      }),
-    ]);
-    const badge = h('button', { class: 'badge', 'data-a': 'toggle', 'aria-label': t('open'), 'aria-expanded': state.menu ? 'true' : 'false', title: t('title') }, [
-      ring,
-      h('span', { class: 'core' }, [shield()]),
-      sitePct == null ? null : h('span', { class: 'pct', text: sitePct + '%' }),
-      pending && state.menu ? h('span', { class: 'dot' }) : null,
-    ]);
-    const kids = [badge];
-    if (state.menu) kids.push(menuCard(p));
-    else if (pending) kids.push(nudgeCard(p));
-    wrap.replaceChildren(...kids);
-  }
+    if (!ensureHost()) return;
+    const dark = effectiveDark();
+    const pos = clampPos(state.pos, window.innerWidth, window.innerHeight);
+    const dead = contextDead();
+    const lang = state.lang || 'en';
+    const rows = quotaRows(state.agents, state.latestAttempts, state.analyticsCtl);
+    const hostAgentId = floatHostAgent(location);
+    const myRow = hostAgentId ? rows.find((r) => r.id === hostAgentId) : null;
+    const myPct = myRow ? myRow.pct : null;
+    const myState = myRow ? myRow.state : 'unknown';
+    const myColor = ringColor(myPct, myState);
+    const myLabel = myRow ? myRow.displayPct : '—';
+    const ringFill = myPct != null && (myState === 'live' || myState === 'partial') ? myPct : 0;
 
-  function menuCard(p) {
-    const rows = quotaRows(state.agents, state.enabled);
-    const list = rows.length
-      ? h('div', { class: 'rows' }, rows.map((r) => h('div', { class: 'row' + (r.best ? ' best' : '') }, [
-        h('span', { class: 'n', text: r.name }),
-        h('span', { class: 'bar' }, [h('i', { style: `width:${r.pct}%` })]),
-        h('span', { class: 'v' }, [r.pct + '%', r.best ? h('em', { text: t('most') }) : null]),
-      ])))
-      : h('div', { class: 'muted', text: t('none') });
-    return h('div', { class: 'card', role: 'dialog', 'aria-label': t('title'), style: cardStyle(p) }, [
-      h('div', { class: 'hd' }, [h('b', { text: t('title') }), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
-      list,
-      h('div', { class: 'sep' }),
-      h('button', { class: 'act primary', 'data-a': 'crosscheck' }, [h('b', { text: t('cc') }), h('span', { text: t('ccSub', { key: keyHint() }) })]),
-      h('button', { class: 'act', 'data-a': 'dispatch' }, [h('b', { text: t('dp') }), h('span', { text: t('dpSub') })]),
-      state.panelMsg ? h('div', { class: 'msg', role: 'status', text: state.panelMsg }) : null,
-      h('div', { class: 'ft' }, [
-        h('button', { class: 'ln', 'data-a': 'panel', text: t('panel') }),
-        h('button', { class: 'ln', 'data-a': 'hide', title: t('hideTip'), text: t('hide') }),
-      ]),
-    ]);
-  }
+    const signals = readLocalPageSignals();
+    const lowQuota = !!(myRow && (myRow.state === 'live' || myRow.state === 'partial') && myRow.pct != null && myRow.pct < 15);
+    const showLowNudge = lowQuota && signals.messageCount > 0 && !menuOpen && !lowNudgeDismissed && !dead;
+    const showMoveNudge = !!(state.moveNudge && !menuOpen && Date.now() > state.moveSnoozeUntil && !showLowNudge && !dead);
 
-  function nudgeCard(p) {
-    const n = state.nudge;
-    const act = n.act ? (n.act[state.lang] || n.act.en || '') : '';
-    return h('div', { class: 'card dark', role: 'status', style: cardStyle(p) }, [
-      h('div', { class: 'hd' }, [h('b', { text: t('moveHead') }), h('button', { class: 'x', 'data-a': 'later', 'aria-label': t('later'), text: '\u00d7' })]),
-      h('div', { class: 'muted', text: t('moveBody', { name: n.name || '', n: Math.round(n.burn || 0) }) }),
-      act ? h('div', { class: 'big', text: act }) : null,
-      h('div', { class: 'btns' }, [h('button', { class: 'go', 'data-a': 'done', text: t('done') }), h('button', { class: 'lt', 'data-a': 'later', text: t('later') })]),
-    ]);
-  }
+    const suggestions = typeof getContextualSuggestions === 'function'
+      ? getContextualSuggestions({
+        hasMatchingReply: false,
+        selectedText: signals.selectedText,
+        lowQuota,
+        isCodeSurface: signals.isCodeSurface,
+        messageCount: signals.messageCount,
+        lastRole: signals.lastRole,
+      })
+      : [];
 
-  // ---- interaction -----------------------------------------------------------
+    const pins = Array.isArray(state.playbooks && state.playbooks.pins) ? state.playbooks.pins.slice(0, 3) : [];
+    const customs = Array.isArray(state.playbooks && state.playbooks.customs) ? state.playbooks.customs : [];
 
-  let drag = null;
-  let suppressClick = false;
-
-  function onPointerDown(e) {
-    const b = e.target && e.target.closest ? e.target.closest('.badge') : null;
-    if (!b || e.button !== 0) return;
-    const p = clampPos(state.pos, window.innerWidth, window.innerHeight);
-    drag = { x: e.clientX, y: e.clientY, right: p.right, bottom: p.bottom, moved: false };
-    const move = (ev) => {
-      if (!drag) return;
-      const dx = ev.clientX - drag.x;
-      const dy = ev.clientY - drag.y;
-      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
-      drag.moved = true;
-      state.pos = clampPos({ right: drag.right - dx, bottom: drag.bottom - dy }, window.innerWidth, window.innerHeight);
-      place();
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move, true);
-      window.removeEventListener('pointerup', up, true);
-      if (drag && drag.moved) {
-        // Swallow only the click this same release may produce; browsers don't
-        // always fire one after a drag, so clear the flag right after.
-        suppressClick = true;
-        setTimeout(() => { suppressClick = false; }, 0);
-        try { chrome.storage.local.set({ floatPos: state.pos }); } catch (err) {}
-        render();
+    let menuHtml = '';
+    if (menuOpen) {
+      if (dead) {
+        menuHtml = `<div class="menu" role="dialog" aria-label="${escapeHtml(ft(lang, 'badgeLabel'))}">
+          <p class="note">${escapeHtml(ft(lang, 'reloadHint'))}</p>
+          <button type="button" class="primary" data-act="reload">${escapeHtml(ft(lang, 'reloadBtn'))}</button>
+        </div>`;
+      } else if (quickTask) {
+        const pb = typeof tpPlaybookById === 'function' ? tpPlaybookById(quickTask.taskId, customs) : null;
+        const lbl = typeof tpPlaybookLabel === 'function' ? tpPlaybookLabel(pb, lang) : { name: quickTask.taskId };
+        const chosenMeta = typeof dispatchById === 'function' ? dispatchById(quickTask.targetId) : null;
+        const chipsHtml = quickTask.candidates.map((c) => {
+          const active = c.id === quickTask.targetId;
+          const flag = c.failed ? ` · ${ft(lang, 'cached')}` : c.partial ? ` · ${ft(lang, 'partial')}` : '';
+          return `<button type="button" class="chip ${active ? 'on' : ''}" data-act="pickTarget" data-id="${escapeHtml(c.id)}" ${c.blockedZero ? 'disabled' : ''}>
+            <span>${escapeHtml(c.name)}</span>
+            <small>${escapeHtml(c.displayPct + flag)}</small>
+          </button>`;
+        }).join('');
+        menuHtml = `<div class="menu" role="dialog" aria-label="${escapeHtml(lbl.name)}">
+          <div class="mhead"><strong>${escapeHtml(lbl.name)}</strong><button type="button" class="iconbtn" data-act="close" aria-label="${escapeHtml(ft(lang, 'close'))}">×</button></div>
+          <div class="sec">${escapeHtml(ft(lang, 'askTarget'))}</div>
+          <div class="chips">${chipsHtml}</div>
+          <details class="prev">
+            <summary>${escapeHtml(ft(lang, 'preview'))} (${quickTask.payload.chars || 0})</summary>
+            <pre>${escapeHtml(quickTask.payload.text || '')}</pre>
+          </details>
+          <button type="button" class="primary full" data-act="runQuick" ${quickTask.targetId && quickTask.payload.ok ? '' : 'disabled'}>${escapeHtml(ft(lang, 'openTarget', { name: (chosenMeta && chosenMeta.name) || quickTask.targetId }))}</button>
+          <div class="row between">
+            <button type="button" class="quiet" data-act="editPanel">${escapeHtml(ft(lang, 'editPanel'))}</button>
+            <button type="button" class="quiet" data-act="backMenu">←</button>
+          </div>
+          <small class="muted">${escapeHtml(ft(lang, 'prefillNote'))}</small>
+        </div>`;
+      } else {
+        const miniHtml = rows.map((r) => {
+          const tag = r.best ? ` ★` : r.failed ? ` ${ft(lang, 'cached')}` : r.partial ? ` ?` : '';
+          return `<div class="mini"><span class="mname">${escapeHtml(r.name)}</span><b style="color:${r.toneColor}">${escapeHtml(r.displayPct)}${escapeHtml(tag)}</b></div>`;
+        }).join('');
+        const sugHtml = suggestions.slice(0, 3).map((s) => {
+          const pb = typeof tpPlaybookById === 'function' ? tpPlaybookById(s.id, customs) : null;
+          const lbl = typeof tpPlaybookLabel === 'function' ? tpPlaybookLabel(pb, lang) : { name: s.id, desc: '' };
+          return `<button type="button" class="act" data-act="task" data-id="${escapeHtml(s.id)}" data-mode="${escapeHtml(s.mode || '')}">
+            <div><strong>${escapeHtml(lbl.name)}</strong><small>${escapeHtml(lbl.desc)}</small></div><span>›</span>
+          </button>`;
+        }).join('');
+        const pinsHtml = pins.length
+          ? `<div class="sec">${escapeHtml(ft(lang, 'pinned'))}</div><div class="chips">${pins.map((pid) => {
+            const pb = typeof tpPlaybookById === 'function' ? tpPlaybookById(pid, customs) : null;
+            const lbl = typeof tpPlaybookLabel === 'function' ? tpPlaybookLabel(pb, lang) : { name: pid };
+            return `<button type="button" class="chip" data-act="task" data-id="${escapeHtml(pid)}">${escapeHtml(lbl.name)}</button>`;
+          }).join('')}</div>`
+          : '';
+        menuHtml = `<div class="menu" role="dialog" aria-label="${escapeHtml(ft(lang, 'badgeLabel'))}">
+          <div class="mhead"><strong>${escapeHtml(ft(lang, 'quotas'))}</strong><button type="button" class="iconbtn" data-act="close" aria-label="${escapeHtml(ft(lang, 'close'))}">×</button></div>
+          <div class="mgrid">${miniHtml}</div>
+          <div class="sec">${escapeHtml(ft(lang, 'suggested'))}</div>
+          <div class="alist">${sugHtml}</div>
+          ${pinsHtml}
+          <div class="foot">
+            <button type="button" class="sbtn" data-act="analytics">${escapeHtml(ft(lang, 'analytics'))}</button>
+            <button type="button" class="sbtn" data-act="books">${escapeHtml(ft(lang, 'playbooks'))}</button>
+            <button type="button" class="sbtn" data-act="insights">${escapeHtml(ft(lang, 'insights'))}</button>
+            <button type="button" class="sbtn" data-act="panel">${escapeHtml(ft(lang, 'panel'))}</button>
+            <button type="button" class="quiet" data-act="hide">${escapeHtml(ft(lang, 'hide'))}</button>
+          </div>
+        </div>`;
       }
-      drag = null;
-    };
-    window.addEventListener('pointermove', move, true);
-    window.addEventListener('pointerup', up, true);
+    }
+
+    const lowHtml = showLowNudge
+      ? `<div class="nudge"><strong>${escapeHtml(ft(lang, 'lowTitle', { name: myRow.name, pct: myRow.displayPct }))}</strong><p>${escapeHtml(ft(lang, 'lowBody'))}</p><div class="row"><button type="button" class="primary" data-act="task" data-id="continue">${escapeHtml(ft(lang, 'continueBtn'))}</button><button type="button" class="sbtn" data-act="dismissLow">${escapeHtml(ft(lang, 'notNow'))}</button></div></div>`
+      : '';
+
+    const moveActText = state.moveNudge && state.moveNudge.act ? (state.moveNudge.act[lang] || state.moveNudge.act.en || '') : '';
+    const moveHtml = showMoveNudge
+      ? `<div class="nudge move"><strong>${escapeHtml(state.moveNudge.name || 'Break')} · -${escapeHtml(String(state.moveNudge.burn || 10))}%</strong><p>${escapeHtml(moveActText)}</p><div class="row"><button type="button" class="primary" data-act="moveDone">${escapeHtml(ft(lang, 'moveDone'))}</button><button type="button" class="sbtn" data-act="moveLater">${escapeHtml(ft(lang, 'moveLater'))}</button></div></div>`
+      : '';
+
+    shadow.innerHTML = `
+      <style>
+        :host{all:initial;position:fixed;right:${pos.right}px;bottom:${pos.bottom}px;z-index:2147483645;font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;pointer-events:none}
+        *{box-sizing:border-box}
+        .dock{display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:calc(100vw - 24px)}
+        .dock>*{pointer-events:auto}
+        .fab{width:52px;height:52px;border-radius:15px;border:2px solid ${myColor};background:${dark ? '#182429' : '#ffffff'};box-shadow:0 6px 22px rgba(0,0,0,${dark ? '.42' : '.16'});display:grid;place-items:center;cursor:pointer;padding:0;touch-action:none}
+        .fab:focus-visible,button:focus-visible{outline:2px solid #168066;outline-offset:2px}
+        .ring{width:38px;height:38px;border-radius:50%;background:conic-gradient(${myColor} ${ringFill}%, ${dark ? '#314248' : '#e3eaec'} 0);display:grid;place-items:center;position:relative}
+        .ring:before{content:"";position:absolute;inset:4px;border-radius:50%;background:${dark ? '#182429' : '#ffffff'}}
+        .ring b{position:relative;font-size:9.5px;color:${myColor};letter-spacing:-.4px;white-space:nowrap}
+        .menu{width:308px;max-width:calc(100vw - 24px);max-height:min(510px,72vh);overflow:auto;background:${dark ? '#182429' : '#ffffff'};color:${dark ? '#eaf2f1' : '#18262a'};border:1px solid ${dark ? '#314248' : '#dbe4e7'};border-radius:14px;padding:11px;box-shadow:0 12px 34px rgba(0,0,0,${dark ? '.48' : '.18'});display:grid;gap:8px}
+        .mhead{display:flex;justify-content:space-between;align-items:center}
+        .mgrid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+        .mini{border:1px solid ${dark ? '#2d3e44' : '#e2eaec'};border-radius:7px;padding:5px 7px;display:flex;justify-content:space-between;gap:4px;font-size:11px;background:${dark ? '#131d21' : '#f8fafb'}}
+        .mname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .sec{font-size:10.5px;font-weight:650;color:${dark ? '#93a7ab' : '#61747a'};letter-spacing:.03em;margin-top:2px}
+        .alist{display:grid;gap:5px}
+        .act{display:flex;justify-content:space-between;align-items:center;gap:6px;text-align:left;padding:7px 8px;border-radius:8px;border:1px solid ${dark ? '#2d3e44' : '#dbe4e7'};background:${dark ? '#1f2d33' : '#ffffff'};color:inherit;cursor:pointer;font:inherit}
+        .act:hover{border-color:#168066}
+        .act strong{display:block;font-size:12px}
+        .act small{display:block;font-size:11px;color:${dark ? '#9ab0b4' : '#61747a'}}
+        .chips{display:flex;flex-wrap:wrap;gap:5px}
+        .chip{border:1px solid ${dark ? '#314248' : '#dbe4e7'};background:${dark ? '#1f2d33' : '#fff'};color:inherit;border-radius:8px;padding:5px 8px;cursor:pointer;font:inherit;text-align:left}
+        .chip.on{border-color:#168066;background:${dark ? '#1e3e35' : '#e7f5ee'};color:${dark ? '#83e2bf' : '#168066'};font-weight:600}
+        .chip small{display:block;font-size:10px;opacity:.85}
+        .chip:disabled{opacity:.42;cursor:not-allowed}
+        .foot{display:flex;flex-wrap:wrap;gap:5px;align-items:center;border-top:1px solid ${dark ? '#2d3e44' : '#e4ecef'};padding-top:7px}
+        .sbtn{border:1px solid ${dark ? '#314248' : '#dbe4e7'};background:${dark ? '#1f2d33' : '#fff'};color:inherit;border-radius:7px;padding:4px 7px;cursor:pointer;font-size:11px}
+        .primary{background:#168066;color:#fff;border:1px solid #168066;border-radius:8px;padding:7px 10px;font-weight:650;cursor:pointer;font:inherit}
+        .primary:disabled{opacity:.45;cursor:not-allowed}
+        .full{width:100%}
+        .quiet{border:0;background:none;color:${dark ? '#83e2bf' : '#168066'};cursor:pointer;font-size:11px;padding:4px}
+        .iconbtn{border:0;background:none;color:inherit;font-size:16px;cursor:pointer;padding:2px 6px}
+        .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+        .between{justify-content:space-between}
+        .muted{color:${dark ? '#93a7ab' : '#61747a'};font-size:11px}
+        .prev summary{cursor:pointer;color:${dark ? '#83e2bf' : '#168066'};font-size:11.5px}
+        .prev pre{margin:6px 0 0;max-height:110px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:${dark ? '#10191d' : '#f1f5f6'};padding:7px;border-radius:7px;font:11px/1.4 ui-monospace,monospace}
+        .nudge{width:276px;padding:10px;border-radius:11px;background:${dark ? '#3d311f' : '#fff6e1'};color:${dark ? '#f2c87d' : '#8f5a0c'};border:1px solid ${dark ? '#5b4829' : '#efd79b'};box-shadow:0 8px 24px rgba(0,0,0,.18);display:grid;gap:6px}
+        .nudge p{margin:0;font-size:11.5px}
+      </style>
+      <div class="dock">
+        ${lowHtml}${moveHtml}${menuHtml}
+        <button type="button" class="fab" id="fab" aria-label="${escapeHtml(ft(lang, 'badgeLabel'))}" aria-expanded="${menuOpen ? 'true' : 'false'}">
+          <span class="ring"><b>${escapeHtml(myLabel)}</b></span>
+        </button>
+      </div>`;
+
+    wireEvents();
   }
 
-  function openPanel(intent) {
-    log('float_action', { action: intent || 'panel' });
-    try {
-      chrome.runtime.sendMessage({ type: 'floatOpenPanel', intent: intent || null }, (res) => {
-        const failed = chrome.runtime.lastError || !res || !res.ok;
-        if (failed) {
-          state.panelMsg = t('noPanel');
-          state.menu = true;
-        } else {
-          state.panelMsg = '';
-          state.menu = false;
-        }
-        render();
+  function wireEvents() {
+    if (!shadow) return;
+    const fab = shadow.getElementById('fab');
+    if (fab) {
+      let start = null;
+      let moved = false;
+      fab.addEventListener('mousedown', (e) => {
+        // Prevent stealing focus from the AI site's text composer
+        e.preventDefault();
       });
-    } catch (e) {
-      state.panelMsg = t('noPanel');
-      render();
+      fab.addEventListener('pointerdown', (e) => {
+        start = { x: e.clientX, y: e.clientY, orig: Object.assign({}, state.pos) };
+        moved = false;
+        try { fab.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      fab.addEventListener('pointermove', (e) => {
+        if (!start) return;
+        const dx = e.clientX - start.x;
+        const dy = e.clientY - start.y;
+        if (Math.abs(dx) + Math.abs(dy) > 5) moved = true;
+        if (moved && host) {
+          const next = clampPos({ right: start.orig.right - dx, bottom: start.orig.bottom - dy }, window.innerWidth, window.innerHeight);
+          state.pos = next;
+          host.style.right = `${next.right}px`;
+          host.style.bottom = `${next.bottom}px`;
+        }
+      });
+      fab.addEventListener('pointerup', (e) => {
+        if (!start) return;
+        const wasMoved = moved;
+        start = null;
+        moved = false;
+        try { fab.releasePointerCapture(e.pointerId); } catch (_) {}
+        if (wasMoved) {
+          if (!contextDead()) chrome.storage.local.set({ floatPos: state.pos });
+        } else {
+          menuOpen = !menuOpen;
+          if (!menuOpen) quickTask = null;
+          render();
+        }
+      });
+      fab.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          menuOpen = !menuOpen;
+          if (!menuOpen) quickTask = null;
+          render();
+        }
+      });
     }
-  }
 
-  function onClick(e) {
-    const el = e.target && e.target.closest ? e.target.closest('[data-a]') : null;
-    if (!el) return;
-    if (!alive()) { teardown(); return; }
-    const a = el.getAttribute('data-a');
-    if (a === 'toggle') {
-      if (suppressClick) { suppressClick = false; return; }
-      state.menu = !state.menu;
-      state.panelMsg = '';
-      if (state.menu) log('float_menu_open');
-      render();
-      return;
-    }
-    if (a === 'close') { state.menu = false; render(); return; }
-    if (a === 'crosscheck' || a === 'dispatch' || a === 'panel') { openPanel(a === 'panel' ? null : a); return; }
-    if (a === 'hide') {
-      log('float_hide');
-      state.hidden = true;
-      try { chrome.storage.local.set({ floatBadge: false }); } catch (err) {}
-      render();
-      return;
-    }
-    if (a === 'done' || a === 'later') {
-      const now = Date.now();
-      const n = Object.assign({}, state.nudge);
-      if (a === 'done') n.done = true;
-      else n.snoozeUntil = now + SNOOZE_MS;
-      state.nudge = n;
-      const patch = { moveNudge: n };
-      if (a === 'done') patch.lastMovedAt = now; // same clock the panel's "done" resets
-      try { chrome.storage.local.set(patch); } catch (err) {}
-      log(a === 'done' ? 'move_nudge_done' : 'move_nudge_snooze', { agent: n.id || '' });
-      if (a === 'later') setTimeout(render, SNOOZE_MS + 1000);
-      render();
-    }
-  }
-
-  // Close the menu on a click anywhere else on the page, or on Escape.
-  document.addEventListener('pointerdown', (e) => {
-    if (!state.menu || !host) return;
-    const path = e.composedPath ? e.composedPath() : [];
-    if (path.indexOf(host) >= 0) return;
-    state.menu = false;
-    state.panelMsg = '';
-    render();
-  }, true);
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !state.menu) return;
-    state.menu = false;
-    state.panelMsg = '';
-    render();
-  }, true);
-
-  // ---- data ------------------------------------------------------------------
-
-  let shownNudgeAt = 0;
-  function maybeLogNudge() {
-    const n = state.nudge;
-    if (nudgeVisible(n, Date.now()) && n.at !== shownNudgeAt) {
-      shownNudgeAt = n.at;
-      log('move_nudge_shown', { agent: n.id || '' });
-    }
-  }
-
-  const KEYS = ['floatBadge', 'floatPos', 'agents', 'enabledAgents', 'uiLang', 'moveNudge', 'crosscheckShortcut'];
-  chrome.storage.local.get(KEYS, (res) => {
-    res = res || {};
-    state.hidden = res.floatBadge === false;
-    state.pos = res.floatPos || null;
-    state.agents = res.agents || {};
-    state.enabled = res.enabledAgents || {};
-    state.lang = langOf(res.uiLang);
-    state.nudge = res.moveNudge || null;
-    state.shortcut = typeof res.crosscheckShortcut === 'string' ? res.crosscheckShortcut : '';
-    render();
-    maybeLogNudge();
-  });
-
-  if (chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area && area !== 'local') return;
-      let dirty = false;
-      if (changes.floatBadge) { state.hidden = changes.floatBadge.newValue === false; dirty = true; }
-      if (changes.agents) { state.agents = changes.agents.newValue || {}; dirty = true; }
-      if (changes.enabledAgents) { state.enabled = changes.enabledAgents.newValue || {}; dirty = true; }
-      if (changes.uiLang) { state.lang = langOf(changes.uiLang.newValue); dirty = true; }
-      if (changes.moveNudge) { state.nudge = changes.moveNudge.newValue || null; dirty = true; }
-      if (changes.floatPos && !drag) { state.pos = changes.floatPos.newValue || null; dirty = true; }
-      if (changes.crosscheckShortcut) { state.shortcut = changes.crosscheckShortcut.newValue || ''; dirty = true; }
-      if (dirty) { render(); maybeLogNudge(); }
+    shadow.querySelectorAll('[data-act]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = btn.getAttribute('data-act');
+        const id = btn.getAttribute('data-id');
+        if (act === 'close') { menuOpen = false; quickTask = null; render(); }
+        else if (act === 'backMenu') { quickTask = null; render(); }
+        else if (act === 'reload') { location.reload(); }
+        else if (act === 'analytics') { openAnalyticsTab(); }
+        else if (act === 'books') { openPanel('books'); }
+        else if (act === 'insights') { openPanel('insights'); }
+        else if (act === 'panel') { openPanel('quota'); }
+        else if (act === 'hide') {
+          state.enabled = false;
+          menuOpen = false;
+          if (!contextDead()) chrome.storage.local.set({ floatBadge: false });
+          render();
+        } else if (act === 'dismissLow') {
+          lowNudgeDismissed = true;
+          render();
+        } else if (act === 'moveDone') {
+          state.moveNudge = null;
+          if (!contextDead()) chrome.storage.local.remove('moveNudge');
+          render();
+        } else if (act === 'moveLater') {
+          state.moveSnoozeUntil = Date.now() + 15 * 60000;
+          render();
+        } else if (act === 'task') {
+          startQuickOrPanel(id, btn.getAttribute('data-mode') || null);
+        } else if (act === 'pickTarget' && quickTask) {
+          quickTask.targetId = id;
+          render();
+        } else if (act === 'runQuick') {
+          executeQuickTask();
+        } else if (act === 'editPanel' && quickTask) {
+          openPanel('ask', { taskId: quickTask.taskId, targetId: quickTask.targetId, mode: quickTask.mode });
+        }
+      });
     });
   }
 
-  // Housekeeping every few seconds:
-  // - orphaned after an extension reload → take the badge off the page;
-  // - the site rebuilt <body> and dropped our host → put it back;
-  // - SPA navigation (chatgpt.com/c → /codex) changes which quota the ring shows;
-  // - nudges expire on their own, so repaint about once a minute.
-  let lastHref = location.href;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    if (!alive()) {
-      clearInterval(timer);
-      teardown();
-      return;
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menuOpen) {
+      menuOpen = false;
+      quickTask = null;
+      render();
     }
-    if (state.hidden) return;
-    ticks++;
-    const moved = location.href !== lastHref;
-    lastHref = location.href;
-    const lost = state.built && host && !host.isConnected;
-    if (lost) state.built = false;
-    if (moved || lost || (ticks % 20 === 0 && !state.menu)) render();
-  }, 3000);
+  });
+
+  window.addEventListener('resize', () => {
+    if (!host) return;
+    const clamped = clampPos(state.pos, window.innerWidth, window.innerHeight);
+    state.pos = clamped;
+    host.style.right = `${clamped.right}px`;
+    host.style.bottom = `${clamped.bottom}px`;
+  });
+
+  function loadStorage() {
+    if (contextDead()) return;
+    chrome.storage.local.get([
+      'floatBadge', 'floatPos', 'uiLang', 'uiTheme', 'agents',
+      'latestAttempts', 'analyticsCtl', 'tpPlaybooks', 'moveNudge',
+    ], (res) => {
+      if (chrome.runtime.lastError || !res) return;
+      state.enabled = res.floatBadge !== false;
+      if (res.floatPos) state.pos = res.floatPos;
+      if (res.uiLang) state.lang = res.uiLang;
+      if (res.uiTheme) state.theme = res.uiTheme;
+      state.agents = res.agents || {};
+      state.latestAttempts = res.latestAttempts || {};
+      state.analyticsCtl = res.analyticsCtl || null;
+      state.playbooks = res.tpPlaybooks || { pins: [], customs: [] };
+      state.moveNudge = res.moveNudge || null;
+      render();
+    });
+  }
+
+  if (chrome.storage && chrome.storage.onChanged && chrome.storage.onChanged.addListener) {
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area !== 'local' || !ch) return;
+      if (ch.floatBadge) state.enabled = ch.floatBadge.newValue !== false;
+      if (ch.floatPos && ch.floatPos.newValue) state.pos = ch.floatPos.newValue;
+      if (ch.uiLang) state.lang = ch.uiLang.newValue || 'en';
+      if (ch.uiTheme) state.theme = ch.uiTheme.newValue || 'system';
+      if (ch.agents) state.agents = ch.agents.newValue || {};
+      if (ch.latestAttempts) state.latestAttempts = ch.latestAttempts.newValue || {};
+      if (ch.analyticsCtl) state.analyticsCtl = ch.analyticsCtl.newValue || null;
+      if (ch.tpPlaybooks) state.playbooks = ch.tpPlaybooks.newValue || { pins: [], customs: [] };
+      if (ch.moveNudge) state.moveNudge = ch.moveNudge.newValue || null;
+      render();
+    });
+  }
+
+  loadStorage();
 })();

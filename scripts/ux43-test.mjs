@@ -359,6 +359,49 @@ await test('R custom audit dates: both real days, start ≤ end ≤ today; anyth
   assert(text.includes('from 2026-12-28 to 2027-01-02, both days included') && text.includes('wait for my confirmation') && text.endsWith(get(ui, 'INS_AUDIT.en.rules')));
   assert.deepEqual(plain(period('7', now)), { from: '2026-12-27', to: '2027-01-02' }, 'rolling periods are unchanged');
 });
+await test('R the audit builder under the plan’s name: no usage context in this version, and none can be slipped in', async () => {
+  const build = get(ui, 'buildAuditPrompt'), ctxOf = get(ui, 'getAuditContext');
+  const req = { scope: '7', startDate: '2026-12-17', endDate: '2026-12-23', timeZone: 'Asia/Singapore', locale: 'en', focuses: ['use', 'next'], targets: ['chatgpt'] };
+  assert.equal(await ctxOf(req), null);
+  const text = build(req);
+  assert(text.includes('2026-12-17') && text.includes('Asia/Singapore') && text.includes('wait for my confirmation'));
+  assert.equal(build(req, null), text);
+  assert.equal(build(req, { quota: { chatgpt: 'LEAK-42% left' }, raw: 'LEAK-HISTORY' }), text, 'a context that is passed anyway changes nothing');
+  assert(!build(req, { note: 'LEAK-1' }).includes('LEAK'));
+  assert(!JSON.stringify(req.targets).includes('LEAK') && !text.includes('chatgpt'), 'the prompt does not name where it is going');
+  assert.equal(build({ ...req, focuses: [] }), '');
+  assert(build({ scope: 'chat', locale: 'zh', focuses: ['use'] }).startsWith(get(ui, 'INS_AUDIT.zh.chat')));
+  // Whose history: the AI in front, once, and only if nothing was chosen.
+  const who = get(ui, 'insPreferWho');
+  const chats = [{ id: 'chatgpt' }, { id: 'gemini' }];
+  assert.deepEqual(plain(who([], false, { id: 'chatgpt' }, chats)), ['chatgpt']);
+  assert.deepEqual(plain(who([], false, { id: 'cursor' }, chats)), [], 'a coding agent is never chosen');
+  assert.deepEqual(plain(who([], false, { id: null }, chats)), []);
+  assert.deepEqual(plain(who(['gemini'], false, { id: 'chatgpt' }, chats)), ['gemini'], 'a choice already made stays');
+  assert.deepEqual(plain(who([], true, { id: 'chatgpt' }, chats)), [], 'and one the user cleared is not put back');
+});
+await test('R rolling audit periods across a clock change, a month end and a year end', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const script = `
+    const vm = require('vm'), fs = require('fs');
+    const ctx = vm.createContext({ console, Date, Intl, URL, setTimeout, clearTimeout, chrome: { storage: { local: { get() {}, set() {} }, onChanged: { addListener() {} } }, runtime: { sendMessage() {} } },
+      document: { getElementById: () => null, addEventListener() {}, body: { classList: { toggle() {} } } }, window: { addEventListener() {}, innerHeight: 800 }, navigator: {} });
+    for (const f of ${JSON.stringify(['agents.js', 'i18n.js', 'conversation-adapters.js', 'review.js', 'roundtrip-workflow.js', 'roundtrip-runtime.js', 'roundtrip-adapters.js', 'feature-logs.js', 'ask-panel.js', 'insights-panel.js'])}) vm.runInContext(fs.readFileSync(${JSON.stringify(root)} + '/' + f, 'utf8'), ctx, { filename: f });
+    const p = (s, y, m, d, h) => vm.runInContext('insPeriod', ctx)(s, new Date(y, m, d, h || 12).getTime());
+    console.log(JSON.stringify([p('7', 2026, 2, 10), p('7', 2026, 10, 3), p('30', 2026, 2, 20), p('7', 2027, 0, 2), p('30', 2026, 2, 1), p('7', 2026, 2, 8, 1), p('7', 2026, 10, 1, 23)]));`;
+  for (const zone of ['America/New_York', 'Europe/Paris', 'Asia/Singapore']) {
+    const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { env: { ...process.env, TZ: zone }, encoding: 'utf8' }));
+    assert.deepEqual(out, [
+      { from: '2026-03-04', to: '2026-03-10' },   // spans the US spring change (8 March)
+      { from: '2026-10-28', to: '2026-11-03' },   // spans the US autumn change (1 November) and Europe's (25 October) nearby
+      { from: '2026-02-19', to: '2026-03-20' },   // 30 days over February and both spring changes
+      { from: '2026-12-27', to: '2027-01-02' },   // year end
+      { from: '2026-01-31', to: '2026-03-01' },   // 30 days from 1 March
+      { from: '2026-03-02', to: '2026-03-08' },   // 1 a.m. on the day the clock jumps
+      { from: '2026-10-26', to: '2026-11-01' },   // 11 p.m. on the day it falls back
+    ], zone);
+  }
+});
 await test('R each chat an audit opened says how it went: what the page reported, never a guess', () => {
   const state = get(ui, 'insJobState'), settle = get(ui, 'INS_SETTLE_MS');
   const row = { id: 'chatgpt', tabId: 7, state: 'opening', at: 1000 };

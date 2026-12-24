@@ -194,7 +194,7 @@ function insCustomRange(from, to, now) {
 }
 
 const insUi = { open: false, mode: 'days', page: 0, platform: '', day: '', hour: -1, logs: [], off: false, note: '', noteBad: false,
-  audit: { scope: '30', focus: INS_FOCUS.slice(), who: [], from: '', to: '', busy: false, at: 0, n: 0, jobs: [], timer: null } };
+  audit: { scope: '30', focus: INS_FOCUS.slice(), who: [], from: '', to: '', busy: false, at: 0, n: 0, jobs: [], timer: null, show: false, touched: false } };
 
 const insNode = (tag, props, ...kids) => askNode(tag, props, ...kids);
 const insName = (id) => { const a = dispatchById(id); return a ? a.name : id; };
@@ -293,7 +293,26 @@ function insAuditText() {
 }
 
 function insCopy(text) {
-  try { navigator.clipboard.writeText(text).then(() => insSay(insT('copied')), () => insSay(insT('copyFail'), true)); } catch (e) { insSay(insT('copyFail'), true); }
+  // When the clipboard refuses, the exact prompt is opened so it can be selected by hand.
+  const failed = () => { insUi.audit.show = true; insSay(insT('copyFail'), true); };
+  try { navigator.clipboard.writeText(text).then(() => insSay(insT('copied')), failed); } catch (e) { failed(); }
+}
+
+// The plan's seam for a later version: where optional usage context would
+// come from. This version has none, and the builder never adds any.
+async function getAuditContext(request) { return null; }
+// The pure builder under the plan's name. `context` is accepted and ignored.
+function buildAuditPrompt(request, context = null) {
+  const r = request || {};
+  return insAuditPrompt({ lang: r.locale, scope: r.scope, focus: r.focuses, from: r.startDate, to: r.endDate, tz: r.timeZone });
+}
+
+// Whose history: the AI of the page in front, when it is one that can be
+// asked and the user has not chosen yet. Never more than that one, never by quota.
+function insPreferWho(who, touched, ctx, chats) {
+  if (touched || (who && who.length)) return who || [];
+  const id = ctx && ctx.id;
+  return id && (chats || []).some((c) => c.id === id) ? [id] : [];
 }
 
 // History audits open a new chat per chosen AI with the request filled in.
@@ -420,11 +439,11 @@ function insAudit() {
     a.scope === 'custom' ? insNode('div', { class: 'ins-dates', id: 'ins-dates' }, date('ins-from', 'from', insT('from')), date('ins-to', 'to', insT('to'))) : null,
     dates && !dates.ok ? insNode('p', { class: 'ask-note bad', id: 'ins-need-dates', text: insT('needDates') }) : null,
     hist ? insNode('p', { class: 'ask-grp', text: insT('who') }) : null,
-    hist ? insNode('div', { class: 'ins-chips', id: 'ins-who' }, chats.map((c) => chip(a.who.includes(c.id), c.name, () => { a.who = toggle(a.who, c.id); renderInsights(); }, 'ins-who-' + c.id))) : null,
+    hist ? insNode('div', { class: 'ins-chips', id: 'ins-who' }, chats.map((c) => chip(a.who.includes(c.id), c.name, () => { a.who = toggle(a.who, c.id); a.touched = true; renderInsights(); }, 'ins-who-' + c.id))) : null,
     insNode('p', { class: 'ask-grp', text: insT('focus') }),
     insNode('div', { class: 'ins-chips', id: 'ins-focus' }, INS_FOCUS.map((f) => chip(a.focus.includes(f), insT('f_' + f), () => { a.focus = toggle(a.focus, f); renderInsights(); }, 'ins-focus-' + f))),
     !a.focus.length ? insNode('p', { class: 'ask-note bad', id: 'ins-need-focus', text: insT('needFocus') }) : null,
-    insNode('details', { class: 'ins-fold', id: 'ins-prompt-box' }, insNode('summary', { text: insT('preview') }), insNode('pre', { id: 'ins-prompt', tabindex: '0', text })),
+    insNode('details', { class: 'ins-fold', id: 'ins-prompt-box', open: a.show, on: { toggle: (e) => { a.show = e.target.open; } } }, insNode('summary', { text: insT('preview') }), insNode('pre', { id: 'ins-prompt', tabindex: '0', text })),
     insNode('div', { class: 'ask-actions' },
       hist ? insNode('button', { type: 'button', class: 'btn ask-go', id: 'ins-prepare', disabled: !text || !n || a.busy, text: n === 1 ? insT('prep1', { name: insName(a.who[0]) }) : n ? insT('prepN', { n }) : insT('needWho'), on: { click: insPrepare } }) : null,
       insNode('button', { type: 'button', class: 'btn' + (hist ? '' : ' ask-go'), id: 'ins-copy', disabled: !text, text: insT('copy'), on: { click: () => insCopy(text) } })),
@@ -483,6 +502,11 @@ function setInsightsOpen(on, section) {
   document.body.classList.toggle('tp-sheet-open', !!on || askUi.open);
   if (typeof tpNavSync === 'function') tpNavSync();
   if (!on) { renderInsights(); return; }
+  if (typeof askReadContext === 'function') askReadContext(() => {
+    const a = insUi.audit;
+    const next = insPreferWho(a.who, a.touched, askUi.ctx, agentsForKind('chat').filter(canDispatch));
+    if (next.join() !== a.who.join()) { a.who = next; renderInsights(); }
+  });
   insLoad(() => {
     renderInsights();
     if (section === 'audit') { const el = document.getElementById('ins-audit-title'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }

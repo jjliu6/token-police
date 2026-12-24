@@ -21,6 +21,8 @@
       title: 'Token Police', close: 'Close', open: 'Open Token Police',
       most: 'most', none: 'No quota data yet. Open the full panel once to refresh.',
       stale: 'Quota data is out of date. Open the full panel to refresh.',
+      partial: 'incomplete', cached: 'last reading',
+      codexOnly: 'ChatGPT chat has no separate quota. The OpenAI row is Codex.',
       cc: 'Cross-check this conversation', ccSub: 'Pick a reviewer in the side panel{key}',
       dp: 'Ask several AIs the same thing', dpSub: 'Dispatch',
       panel: 'Open full panel', hide: 'Hide badge', hideTip: 'Turn it back on in the panel’s settings',
@@ -46,6 +48,8 @@
       title: 'Token Police', close: 'Fermer', open: 'Ouvrir Token Police',
       most: 'max', none: 'Pas encore de quota. Ouvre le panneau complet une fois pour actualiser.',
       stale: 'Quota trop ancien. Ouvre le panneau complet pour actualiser.',
+      partial: 'incomplet', cached: 'dernière mesure',
+      codexOnly: 'Le chat ChatGPT n’a pas de quota séparé. La ligne OpenAI est Codex.',
       cc: 'Contre-expertiser cette conversation', ccSub: 'Choisis un relecteur dans le panneau{key}',
       dp: 'Poser la même question à plusieurs IA', dpSub: 'Dispatch',
       panel: 'Ouvrir le panneau', hide: 'Masquer le badge', hideTip: 'Réactive-le dans les réglages du panneau',
@@ -71,6 +75,8 @@
       title: 'Token Police', close: '关闭', open: '打开 Token Police',
       most: '最多', none: '还没有额度数据，打开完整面板刷新一次。',
       stale: '额度数据已过期，请打开完整面板刷新。',
+      partial: '不完整', cached: '上次读数',
+      codexOnly: 'ChatGPT 聊天没有单独额度。OpenAI 这一行是 Codex。',
       cc: '交叉评审这段对话', ccSub: '在侧边栏里选评审 AI{key}',
       dp: '同一个问题，同时问几个 AI', dpSub: 'Dispatch',
       panel: '打开侧栏', hide: '隐藏浮标', hideTip: '可以在面板设置里重新打开',
@@ -118,8 +124,17 @@
   }
 
   function pctOf(row) {
-    const pct = quotaRemaining(row);
-    return pct == null ? null : Math.round(pct);
+    // Menu and ring show the same remaining number as the side panel. Auto /
+    // dispatch still use quotaRemaining(), which stays null unless the read is live.
+    if (!row) return null;
+    if (!row.id) {
+      const legacy = quotaRemaining(row);
+      return legacy == null ? null : (legacy > 0 && legacy < 1 ? legacy : Math.round(legacy));
+    }
+    const view = quotaView(row);
+    if (!view || view.stale || !view.selected || !analyticsValidPct(view.selected.percent_left)) return null;
+    const pct = view.selected.percent_left;
+    return pct > 0 && pct < 1 ? pct : Math.round(pct);
   }
 
   // Rows for the menu: tracked agents that have a number, in registry order,
@@ -129,9 +144,17 @@
     for (let i = 0; i < QUOTAS.length; i++) {
       const q = QUOTAS[i];
       if (enabled && enabled[q.id] === false) continue;
-      const pct = pctOf(agents && agents[q.id]);
+      const row = agents && agents[q.id];
+      const pct = pctOf(row);
       if (pct == null) continue;
-      rows.push({ id: q.id, name: q.name, pct, best: false });
+      rows.push({
+        id: q.id,
+        name: q.id === 'codex' ? 'Codex' : q.name,
+        pct,
+        best: false,
+        incomplete: !!(row && row.incomplete),
+        cached: !!(row && row.failed),
+      });
     }
     if (rows.length > 1) {
       let best = rows[0];
@@ -572,7 +595,7 @@
       ? h('div', { class: 'rows' }, rows.map((r) => h('div', { class: 'row' + (r.best ? ' best' : '') + (r.pct < 20 ? ' low' : '') }, [
         h('span', { class: 'n', text: r.name }),
         h('span', { class: 'bar' }, [h('i', { style: `width:${r.pct}%` })]),
-        h('span', { class: 'v', title: r.best ? t('most') : null, text: r.pct + '%' }),
+        h('span', { class: 'v', title: r.best ? t('most') : null, text: r.pct + '%' + (r.incomplete ? ' · ' + t('partial') : r.cached ? ' · ' + t('cached') : '') }),
       ])))
       : h('div', { class: 'muted', text: t(quotaMenuEmpty(state.agents, state.enabled) || 'none') });
     const c = pageContext();
@@ -592,6 +615,8 @@
     return h('div', { class: 'card', role: 'dialog', 'aria-label': t('title'), style: cardStyle(p) }, [
       h('div', { class: 'hd' }, [h('b', {}, [shield(), t('title')]), h('button', { class: 'x', 'data-a': 'close', 'aria-label': t('close'), text: '\u00d7' })]),
       h('div', { class: 'cap' }, [h('b', { text: t('quota') }), h('span', { text: t('basis') })]),
+      (location.hostname === 'chatgpt.com' || String(location.hostname || '').endsWith('.chatgpt.com'))
+        ? h('div', { class: 'muted', text: t('codexOnly') }) : null,
       list,
       h('div', { class: 'cap' }, [h('b', { text: t(head) }), h('span', { text: talk && state.info ? String(state.info.count) : '' })]),
       h('div', { class: 'sug' }, sugs),

@@ -140,7 +140,14 @@ async function runQuietRefresh(alarm) {
     const en = res.enabledAgents || {};
     const list = AGENTS.filter((a) => en[a.id] !== false);
     await sessionSet({ quietBatch: { started, trigger: 'automatic' } });
-    await Promise.all(uniqueUrls(list).map((u) => openAndWait(u, false, quietDeadlineMs(u), 'automatic')));
+    // Claude's usage overlay often never paints in a background tab. Quiet
+    // check still keeps Codex / Gemini / Grok / Cursor in the background, and
+    // briefly brings only Claude forward so #settings/usage can open.
+    const bg = uniqueUrls(list, (a) => a.id !== 'claude-code').map((u) => openAndWait(u, false, quietDeadlineMs(u), 'automatic'));
+    for (const u of uniqueUrls(list, (a) => a.id === 'claude-code')) {
+      await openAndWait(u, true, HEAVY_PAGE_MS, 'automatic');
+    }
+    await Promise.all(bg);
     await recordRefreshFailures(list, started, 'automatic');
     await sessionSet({ quietBatch: null });
   } finally {

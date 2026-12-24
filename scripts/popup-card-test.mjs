@@ -280,10 +280,10 @@ if (popupCtx.document.documentElement.lang !== 'en') {
 const htmlEn = ctx.card('grok-build', grok, []);
 if (!htmlEn.includes('>67%</b>')) problems.push('card should show 67% remaining, not the old 91%');
 if (htmlEn.includes('>91%</b>')) problems.push('card still shows the buggy 91% remaining');
-if (!htmlEn.includes('Chat 16%')) problems.push('missing Chat 16% in the English breakdown legend');
-if (!htmlEn.includes('Build 10%')) problems.push('missing Build 10% in the breakdown legend');
-if (!htmlEn.includes('Auto 6%')) problems.push('missing Auto 6% in the breakdown legend');
-if (!htmlEn.includes('Img 1%')) problems.push('missing Img 1% in the breakdown legend');
+if (!htmlEn.includes('Chat 16% used')) problems.push('missing Chat 16% used in the English breakdown legend');
+if (!htmlEn.includes('Build 10% used')) problems.push('missing Build 10% used in the breakdown legend');
+if (!htmlEn.includes('Auto 6% used')) problems.push('missing Auto 6% used in the breakdown legend');
+if (!htmlEn.includes('Img 1% used')) problems.push('missing Img 1% used in the breakdown legend');
 if (!htmlEn.includes('bar stacked')) problems.push('missing stacked usage bar');
 if (!htmlEn.includes('>left<')) problems.push('English card should say "left"');
 if (htmlEn.includes('剩余')) problems.push('English default must not show Chinese "剩余"');
@@ -556,7 +556,37 @@ const failHtml = ctx.card('grok-build', grok, [], true);
 if (!failHtml.includes("Last refresh couldn't read this page")) failProblems.push('failed card should warn about the failed refresh');
 if (failHtml.includes('sign in') || failHtml.includes('登录')) failProblems.push('generic fail must not blame login');
 if (!failHtml.includes('data-open="grok-build"')) failProblems.push('failed card should link to the usage page');
+if (!failHtml.includes('Last reading only')) failProblems.push('failed card with a previous reading should say it is the last reading only');
+if (failHtml.indexOf('class="fail"') > failHtml.indexOf('class="mid"')) failProblems.push('failed card should show the error before the cached numbers');
+if (/reset in \d/.test(failHtml)) failProblems.push('failed card must not present a cached reset countdown as if it was just read');
+const incompleteCodex = ctx.card('codex', {
+  id: 'codex', name: 'Codex', scraped_at: Date.now(), incomplete: true,
+  limits: [{ label: 'Weekly', percent_left: 5, resets_text: 'in 3 days' }],
+}, []);
+if (!incompleteCodex.includes('>5%</b>') || !incompleteCodex.includes('Some limits are unknown')) {
+  failProblems.push('incomplete Codex must keep the weekly leftover visible and say the read is incomplete');
+}
 if (ctx.card('grok-build', grok, [], false).includes('class="fail"')) failProblems.push('ok card must not show the failure line');
+const decimalCard = ctx.card('cursor', {
+  id: 'cursor', name: 'Cursor', scraped_at: Date.now(),
+  limits: [{ label: 'Cursor Models', percent_left: 82.78, resets_text: 'in 9 days' }],
+}, []);
+if (!decimalCard.includes('>83%</b>')) {
+  failProblems.push(`decimal remaining must use the same integer format as other cards, got ${decimalCard}`);
+}
+const geminiSnap = ctx.card('gemini', {
+  id: 'gemini', name: 'Gemini', scraped_at: Date.now(),
+  limits: [
+    { label: 'Weekly', percent_left: 100, resets_text: 'in 3 days' },
+    { label: 'Current usage', percent_left: 100, resets_text: 'in 5 hours' },
+  ],
+}, []);
+if (geminiSnap.includes('Scope unknown') || geminiSnap.includes('Some limits are unknown')) {
+  failProblems.push('Gemini current usage must not look like an unknown or partial weekly meter');
+}
+if (!geminiSnap.includes('Snapshot, not the weekly limit')) {
+  failProblems.push('Gemini current usage should be labeled as a snapshot');
+}
 store.refresh = { running: false, started: Date.now(), finished: Date.now(), results: { cursor: 'fail' } };
 ctx.render();
 if (!els.grid.innerHTML.includes('class="fail"')) failProblems.push('render should show the failure line for a failed agent');
@@ -1480,10 +1510,10 @@ if (ctx.currentLang() !== 'zh') {
 
 const htmlZh = ctx.card('grok-build', grok, []);
 const zhProblems = [];
-if (!htmlZh.includes('聊天 16%')) zhProblems.push('Chinese card should show 聊天 16%');
-if (!htmlZh.includes('构建 10%')) zhProblems.push('Chinese card should show 构建 10%');
-if (!htmlZh.includes('自动 6%')) zhProblems.push('Chinese card should show 自动 6%');
-if (!htmlZh.includes('绘图 1%')) zhProblems.push('Chinese card should show 绘图 1%');
+if (!htmlZh.includes('聊天 已用 16%')) zhProblems.push('Chinese card should show 聊天 已用 16%');
+if (!htmlZh.includes('构建 已用 10%')) zhProblems.push('Chinese card should show 构建 已用 10%');
+if (!htmlZh.includes('自动 已用 6%')) zhProblems.push('Chinese card should show 自动 已用 6%');
+if (!htmlZh.includes('绘图 已用 1%')) zhProblems.push('Chinese card should show 绘图 已用 1%');
 if (!htmlZh.includes('>剩余<')) zhProblems.push('Chinese card should say 剩余');
 if (htmlZh.includes('>left<')) zhProblems.push('Chinese card should not say left');
 if (els.refresh.textContent !== '刷新') zhProblems.push(`Chinese refresh label should be 刷新, got ${JSON.stringify(els.refresh.textContent)}`);

@@ -524,6 +524,21 @@ Resets in 5 days
   check('codex weekly-only remaining', p && p.weekly, 82);
   check('codex weekly-only reset', p && p.weeklyReset, 'in 5 days');
   check('codex weekly-only has no 5-hour row', p && p.five, null);
+  check('codex weekly-only is complete when no 5-hour row exists', p && p.incomplete, false);
+}
+{
+  const used = `
+5-hour limit
+Resets in 2h
+95% used
+Weekly limit
+Resets in 3 days
+95% used
+`;
+  const p = parseCodexUsage(used);
+  check('codex used% weekly becomes remaining', p && p.weekly, 5);
+  check('codex used% 5-hour becomes remaining', p && p.five, 5);
+  check('codex used% page is complete', p && p.incomplete, false);
 }
 
 // 2026-10 新版 chatgpt.com/settings/usage?tab=overview（5 小时在前，周在后，"% left"）

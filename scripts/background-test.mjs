@@ -431,8 +431,16 @@ const before = createdTabs.length;
 alarms.listener({ name: 'quietRefresh' });
 await tick(60);
 const quiet = createdTabs.slice(before);
-if (!quiet.length || quiet.some((o) => o.active !== false)) {
-  problems.push(`quiet check must only open background tabs, got ${JSON.stringify(quiet)}`);
+if (!quiet.length) {
+  problems.push(`quiet check opened no tabs, got ${JSON.stringify(quiet)}`);
+}
+const quietClaude = quiet.filter((o) => String(o.url || '').includes('claude.ai'));
+const quietOther = quiet.filter((o) => !String(o.url || '').includes('claude.ai'));
+if (!quietClaude.length || quietClaude.some((o) => o.active !== true)) {
+  problems.push(`quiet check must bring Claude forward so the usage overlay can paint, got ${JSON.stringify(quietClaude)}`);
+}
+if (quietOther.some((o) => o.active !== false)) {
+  problems.push(`quiet check must keep non-Claude tabs in the background, got ${JSON.stringify(quietOther)}`);
 }
 const urls = quiet.map((o) => o.url).join(' ');
 if (!urls.includes('claude.ai') || !urls.includes('chatgpt.com') || !urls.includes('grok.com')) {
@@ -1011,7 +1019,7 @@ console.log('ok  Cursor usage+spending pages merge into one record');
 console.log('ok  History dedupe and closeMe behave as before');
 console.log('ok  Toolbar badge stays empty (no remaining-% number, including after refresh)');
 console.log('ok  Low-quota notifications fire only on threshold crossings');
-console.log('ok  Hourly quiet check: background tabs only, tracked agents only, toggleable');
+console.log('ok  Hourly quiet check: Claude in front, other tabs in the background, tracked agents only, toggleable');
 console.log('ok  Move reminder: on by default, >10% burned in 2h, 2h cooldown, off when unticked, counts from the last reset');
 console.log('ok  Cursor + Grok Bot share one spending-page scrape; missing Grok Bot section is flagged, not failed');
 console.log('ok  Daily update check stores the latest release, survives failures, and is toggleable');

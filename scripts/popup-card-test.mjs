@@ -1517,6 +1517,14 @@ if (!htmlZh.includes('绘图 已用 1%')) zhProblems.push('Chinese card should s
 if (!htmlZh.includes('>剩余<')) zhProblems.push('Chinese card should say 剩余');
 if (htmlZh.includes('>left<')) zhProblems.push('Chinese card should not say left');
 if (els.refresh.textContent !== '刷新') zhProblems.push(`Chinese refresh label should be 刷新, got ${JSON.stringify(els.refresh.textContent)}`);
+store.agents = { 'grok-build': grok };
+ctx.render();
+if (/\b(?:AM|PM)\b/.test(els.upd.textContent || '')) {
+  zhProblems.push(`Chinese header must not use English AM/PM, got ${JSON.stringify(els.upd.textContent)}`);
+}
+if (els.upd.textContent && !/更新$/.test(els.upd.textContent)) {
+  zhProblems.push(`Chinese header should end with 更新, got ${JSON.stringify(els.upd.textContent)}`);
+}
 zhProblems.push(...assertLangPills(langSwitch, 'zh', 'zh'));
 if (els.share.textContent !== '分享') zhProblems.push(`Chinese share label should be 分享, got ${JSON.stringify(els.share.textContent)}`);
 if (els.logs.textContent !== '诊断日志') zhProblems.push(`Chinese logs label should be 诊断日志, got ${JSON.stringify(els.logs.textContent)}`);

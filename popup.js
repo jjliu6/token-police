@@ -45,6 +45,14 @@ function cardPartial(id, a, view) {
   return true;
 }
 const health = (p) => (p > 50 ? 'var(--good)' : p >= 20 ? 'var(--warn)' : 'var(--bad)');
+function panelClock(ts) {
+  const locale = currentLang() === 'zh' ? 'zh-CN' : currentLang() === 'fr' ? 'fr-FR' : 'en-US';
+  return new Date(ts).toLocaleTimeString(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: currentLang() === 'en',
+  });
+}
 const ago = (ts) => {
   if (!ts) return '';
   const m = Math.round((Date.now() - ts) / 60000);
@@ -1479,7 +1487,7 @@ function render() {
     let latest = 0;
     shown.forEach((id) => { if (map[id] && map[id].scraped_at > latest) latest = map[id].scraped_at; });
     document.getElementById('upd').textContent = latest
-      ? t('updated', { time: new Date(latest).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
+      ? t('updated', { time: panelClock(latest) })
       : '';
     if (running) {
       if (btn) { btn.textContent = t('fetching'); btn.disabled = true; }

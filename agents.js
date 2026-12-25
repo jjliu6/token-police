@@ -118,118 +118,11 @@ function canAutoSend(agent) {
   return !!agent && agentKind(agent) === 'chat';
 }
 
-// What an agent really has left for the next prompt: the tightest of its
-// quota windows. A weekly quota at 90% is no use while the 5-hour window is
-// at 0%. A window marked `pool: 'alt'` is a separate pool that does not block
-// the main one (Cursor's "Other Models"), so it is left out.
 function leftoverOf(agent, map) {
   const id = agent && (agent.quotaId || agent.id);
   const row = map && id && map[id];
-  return quotaRemaining(row);
-}
-
-// Return the observation (including its window label and reset metadata), not
-// merely the percentage. The default preserves legacy dispatch/badge/review
-// behavior. Future scope-aware callers must supply a classifier that returns
-// exactly true for an applicable window; unknown scope must not be inferred.
-function limitingQuotaWindow(row, isApplicable = (limit) => limit.pool !== 'alt') {
-  const limits = row && Array.isArray(row.limits) ? row.limits : [];
-  let selected = null;
-  for (const limit of limits) {
-    if (!limit || !Number.isFinite(limit.percent_left) || limit.percent_left < 0 || limit.percent_left > 100) continue;
-    if (isApplicable(limit) !== true) continue;
-    if (selected === null || limit.percent_left < selected.percent_left) selected = limit;
-  }
-  return selected;
-}
-
-// Account changes are explicit Analytics tracking periods. Never try to infer
-// an identity from a plan, URL, email or a sudden change in the meter.
-function quotaAttempt(res, id) {
-  const attempt = res.latestAttempts?.[id];
-  return attempt && (attempt.seg || 0) === analyticsCurrentSeg(res.analyticsCtl, id) ? attempt : null;
-}
-
-function quotaMapForView(res) {
-  const map = {};
-  for (const { id } of AGENTS) {
-    const row = res.agents && res.agents[id];
-    if (!row || (row.seg || 0) !== analyticsCurrentSeg(res.analyticsCtl, id)) continue;
-    const attempt = quotaAttempt(res, id);
-    const failed = attempt && attempt.status !== 'success' && attempt.attempted_at >= (row.quota_at ?? row.scraped_at);
-    map[id] = { ...row, id, failed: !!failed };
-  }
-  return map;
-}
-
-// Share Analytics' versioned dictionary, not a second table of spellings.
-// Distinct pools can both constrain one request. Gemini's current usage is
-// observable, but its relationship to the weekly allowance is not established.
-function quotaScope(id, limit) {
-  const key = analyticsLimitKey(id, limit.label);
-  const def = analyticsWindowDef(id, key);
-  if (limit.pool === 'alt' || def?.scope === 'independent' || limit.scope === 'independent') return 'independent';
-  if ((limit.scope && limit.scope !== 'eligible') || (limit.pool && limit.pool !== 'main') ||
-      (def && limit.rev != null && limit.rev !== def.rev)) return 'unknown';
-  return analyticsIsDefaultScope(id, limit) || (!def && key && limit.scope === 'eligible') ? 'eligible' : 'unknown';
-}
-
-function quotaReset(limit, at) {
-  if (Number.isFinite(limit.resets_at)) return limit.resets_at;
-  return analyticsParseReset(limit.resets_text, at)?.at ?? null;
-}
-
-function quotaView(row, now = Date.now()) {
-  const at = row.quota_at ?? row.scraped_at;
-  const limits = Array.isArray(row.limits) ? row.limits.filter(l => l && typeof l === 'object') : [];
-  const valid = l => quotaScope(row.id, l) === 'eligible' && analyticsValidPct(l.percent_left);
-  const expired = l => {
-    const reset = quotaReset(l, at);
-    return reset != null && reset <= now;
-  };
-  // A known constraint that just expired might still be exhausted. We can
-  // show a different observed meter but must wait for a read before Auto.
-  const blocked = !!row.incomplete || limits.some(l => quotaScope(row.id, l) === 'eligible' && (!valid(l) || expired(l)));
-  const partial = blocked || limits.some(l => quotaScope(row.id, l) === 'unknown');
-  // Tie-break by permanent key, not DOM order. Never sort the stored payload.
-  const key = l => analyticsLimitKey(row.id, l.label);
-  const ordered = limits.filter(valid).sort((a, b) => key(a).localeCompare(key(b)));
-  const current = limitingQuotaWindow({ limits: ordered }, l => !expired(l));
-  const selected = current || limitingQuotaWindow({ limits: ordered });
-  const maxAge = Math.max(2 * 3600000, analyticsGapLimit(row.quota_interval));
-  const stale = !Number.isFinite(at) || at > now + 300000 || now - at > maxAge || (!current && !!selected);
-  const live = !stale && !blocked && !row.failed && !!current;
-  return { at, limits, selected, partial, stale, live };
-}
-
-// v1.8 stored only the first (dictionary primary) window. Untagged entries
-// cannot be reused by a different window, revision or tracking period.
-function quotaHistory(hist, row, limit) {
-  if (!limit) return [];
-  const key = analyticsLimitKey(row.id, limit.label);
-  const def = analyticsWindowDef(row.id, key);
-  if (!def || (limit.rev != null && def.rev !== limit.rev)) return [];
-  return (hist || []).filter(h => h.id === row.id && analyticsValidPct(h.pct) &&
-    (h.seg || 0) === (row.seg || 0) && (h.key == null
-      ? def.primary && def.rev === 1 : h.key === key && h.rev === def.rev));
-}
-
-// A reset may have happened even when the next percentage is lower. Do not
-// interpret two different allowance cycles as one burst of activity.
-function quotaCycle(hist, at) {
-  const start = hist.findLastIndex(h => h.resetAt != null && h.resetAt <= at);
-  return hist.slice(start + 1);
-}
-
-// The numeric helper also serves legacy callers passing only a limits array.
-// Stored product rows always pass through quotaMapForView with their id.
-function quotaRemaining(row) {
-  if (row && row.id) {
-    const view = quotaView(row);
-    return view.live ? view.selected.percent_left : null;
-  }
-  const selected = limitingQuotaWindow(row);
-  return selected === null ? null : selected.percent_left;
+  const p = row && row.limits && row.limits[0] && row.limits[0].percent_left;
+  return typeof p === 'number' ? p : null;
 }
 
 function isDispatchReady(agent, map) {
@@ -320,17 +213,6 @@ function putDispatchPending(map, tabId, job) {
   return next;
 }
 
-// Rows whose tab is gone. A browser that was closed with a prompt still
-// waiting never tells the worker; without this the text would stay on disk.
-function pruneDispatchPending(map, liveTabIds) {
-  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
-  const live = new Set((liveTabIds || []).map(String));
-  if (map.prompt && map.tabId != null) return live.has(String(map.tabId)) ? map : {};
-  const next = {};
-  Object.keys(map).forEach((key) => { if (live.has(String(key)) && map[key] && map[key].prompt) next[key] = map[key]; });
-  return next;
-}
-
 function takeDispatchPending(map, tabId) {
   if (!map || typeof map !== 'object') return { map: {}, job: null };
   if (map.prompt && map.tabId != null) {
@@ -410,24 +292,4 @@ function mergeDispatchJobs(existing, fresh) {
   const seen = new Set(list.map((j) => j && j.tabId));
   const prior = (Array.isArray(existing) ? existing : []).filter((j) => j && !seen.has(j.tabId));
   return list.concat(prior);
-}
-
-// The side panel and the badge's worker message open the same local dashboard.
-// Demo tabs are deliberately left alone.
-function openAnalytics(done) {
-  const finish = (ok) => { if (typeof done === 'function') done(ok); };
-  const url = chrome.runtime && chrome.runtime.getURL ? chrome.runtime.getURL('analytics.html') : 'analytics.html';
-  const create = () => chrome.tabs.create({ url }, () => finish(!chrome.runtime.lastError));
-  if (!chrome.tabs.query) { create(); return; }
-  chrome.tabs.query({ url: url + '*' }, (tabs) => {
-    if (chrome.runtime.lastError) { finish(false); return; }
-    const tab = (tabs || []).find((item) => !item.url || item.url.split('#')[0] === url);
-    if (!tab || tab.id == null) { create(); return; }
-    chrome.tabs.update(tab.id, { active: true }, () => {
-      if (chrome.runtime.lastError) { create(); return; }
-      if (tab.windowId != null && chrome.windows && chrome.windows.update) {
-        chrome.windows.update(tab.windowId, { focused: true }, () => finish(!chrome.runtime.lastError));
-      } else finish(true);
-    });
-  });
 }

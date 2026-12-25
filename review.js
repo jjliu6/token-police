@@ -64,18 +64,6 @@ function crosscheckReviewerPool(kind, skipId) {
   return agentsForKind(want).filter((a) => canDispatch(a) && a.id !== skipId);
 }
 
-// A previous reply cannot stand in for the latest unanswered question.
-function reviewHasAnswer(session) {
-  const turns = session && session.conversation;
-  if (!Array.isArray(turns)) return false;
-  let user = false, answered = false;
-  for (const m of turns) {
-    if (m.role === 'user') { user = true; answered = false; }
-    if (m.role === 'assistant' && user && String(m.text || '').trim()) answered = true;
-  }
-  return answered;
-}
-
 function conversationPlain(session) {
   const turns = (session && session.conversation) || [];
   return turns.map((m) => {
@@ -201,7 +189,7 @@ function reviewPayload(session, instruction) {
 function pickCrosscheckReviewer(map, opts) {
   const kind = (opts && opts.kind) || 'chat';
   const skipId = opts && opts.skipId;
-  const pool = crosscheckReviewerPool(kind, skipId).filter((a) => a.quotaId && leftoverOf(a, map) > 0);
+  const pool = crosscheckReviewerPool(kind, skipId).filter((a) => a.quotaId && leftoverOf(a, map) != null);
   if (!pool.length) return null;
   return pool.reduce((best, a) => (leftoverOf(a, map) > leftoverOf(best, map) ? a : best));
 }
@@ -222,9 +210,6 @@ function makeReviewJob(agent, payload, session, send) {
   const repo = (agent && agent.kind === 'code') ? (meta.repository || '') : '';
   const job = makeDispatchJob(agent, text, repo, false, !!send);
   if (payload && payload.attachName && payload.attachText) {
-    // An input change is not an upload acknowledgement. Let the user
-    // check the attachment in the destination before submitting.
-    job.send = false;
     job.attachName = payload.attachName;
     job.attachText = payload.attachText;
   }

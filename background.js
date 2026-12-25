@@ -5,8 +5,7 @@
 // - 只刷新用户在面板里勾选的产品（enabledAgents，缺省全开）。
 // - 刷新结束后按 agent 记录成/败（refresh.results）。失败文案不要默认写成“可能未登录”。
 
-importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'activities.js', 'feature-logs.js', 'analytics-normalize.js', 'analytics-store.js',
-  'roundtrip-workflow.js', 'roundtrip-runtime.js', 'roundtrip-adapters.js', 'roundtrip-background.js');
+importScripts('agents.js', 'i18n.js', 'update.js', 'capture-logs.js', 'review.js', 'activities.js', 'feature-logs.js');
 
 let refreshing = false;
 
@@ -191,7 +190,6 @@ if (chrome.alarms) {
     // 把 Promise 交回去，worker 会等到抓取结束再睡；只靠 setTimeout 留不住它。
     if (al.name === 'quietRefresh' || al.name === SOON_ALARM) return runQuietRefresh(al);
     if (al.name === CLOSE_ALARM) return enforceScrapeDeadlines();
-    if (al.name === RT_ALARM || al.name === RT_PARKED_ALARM) return rtHandleAlarm(al);
     if (al.name === 'updateCheck') checkForUpdate(true);
   });
 }
@@ -212,8 +210,6 @@ clearBadge();
 syncUpdateAlarm();
 checkForUpdate(false);
 booting = recoverScrapeTabs().catch(() => {});
-// Prompts that were waiting for a tab when the browser closed are dropped.
-sweepDispatchPending();
 
 function setRefresh(partial) {
   chrome.storage.local.get(['refresh'], (res) => {
@@ -233,7 +229,7 @@ let writeQueue = Promise.resolve();
 // 只在"穿越"时触发，天然去重，不会反复轰炸。
 const LOW_THRESHOLDS = [15, 5];
 
-function maybeNotify(a, oldPct, pct, limit) {
+function maybeNotify(a, oldPct, pct) {
   if (!chrome.notifications || oldPct == null || pct == null) return;
   const crossed = LOW_THRESHOLDS.filter((T) => oldPct > T && pct <= T);
   if (!crossed.length) return;
@@ -241,7 +237,7 @@ function maybeNotify(a, oldPct, pct, limit) {
     if (res.notifyLow === false) return;
     applyStoredLang(res.uiLang);
     const meta = AGENTS.find((x) => x.id === a.id);
-    const reset = limit.resets_text;
+    const reset = a.limits && a.limits[0] && a.limits[0].resets_text;
     chrome.notifications.create('low-' + a.id + '-' + crossed[crossed.length - 1], {
       type: 'basic',
       iconUrl: 'icons/mark-128.png',
@@ -307,101 +303,31 @@ function makeMoveNudge(id, name, burn, now) {
   };
 }
 
-// Usage Analytics history (analytics-store.js, IndexedDB). It rides on the same
-// write queue as the cards but is fenced off from them: a missing, full, hung or
-// broken database is noted in `analyticsHealth` and otherwise ignored, so the
-// live quota cards, burn rate and alerts keep working exactly as before.
-// analyticsCtl = { paused, resumedAt, seg: { agentId: n }, retentionDays } is
-// owned by the Analytics page; nothing is recorded while paused.
-const analyticsStore = analyticsCreateStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
-const ANALYTICS_WRITE_TIMEOUT_MS = 4000;
-
-function noteAnalyticsHealth(prev, code) {
-  const was = prev && prev.status === 'error' ? prev.code : null;
-  if (was === code) return Promise.resolve();
-  const next = code
-    ? { status: 'error', code, at: Date.now() }
-    : { status: 'ok', at: Date.now() };
-  return new Promise((resolve) => chrome.storage.local.set({ analyticsHealth: next }, resolve));
-}
-
-// `a` must be the payload content.js just sent — never the merged card object,
-// which can carry limits from an earlier scrape.
-// intervalMin is the auto-check interval configured right now: it is stored
-// with the reading, because it decides how far apart two readings may be and
-// still be compared.
-async function recordAnalytics(a, ctl, health, intervalMin) {
-  if (!analyticsStore.available || (ctl && ctl.paused)) return;
-  try {
-    const got = analyticsObservations(a, { now: Date.now(), intervalMin });
-    if (!got.obs.length) return;
-    await analyticsWithTimeout(analyticsStore.write(got.obs, ctl), ANALYTICS_WRITE_TIMEOUT_MS);
-    await noteAnalyticsHealth(health, null);
-  } catch (e) {
-    await noteAnalyticsHealth(health, taErrorCode(e)).catch(() => {});
-  }
-}
-
-// A failed scrape is recorded as a known gap, so the dashboard can say "could
-// not read" instead of implying nothing was used (or that quota hit zero).
-async function recordAnalyticsFailure(agentId, t, type, reason, ctl, health) {
-  if (!analyticsStore.available || (ctl && ctl.paused)) return;
-  try {
-    await analyticsWithTimeout(analyticsStore.event(agentId, t, type, reason), ANALYTICS_WRITE_TIMEOUT_MS);
-  } catch (e) {
-    await noteAnalyticsHealth(health, taErrorCode(e)).catch(() => {});
-  }
-}
-
 function saveAgent(a) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth', 'autoRefresh', 'autoRefreshInterval'], (res) => {
+    chrome.storage.local.get(['agents', 'history', 'captureLogs', 'latestAttempts'], (res) => {
       const map = res.agents || {};
-      const timestamp = Number(a.scraped_at) || Date.now();
-      const seg = analyticsCurrentSeg(res.analyticsCtl, a.id);
-      const started = timestamp - Math.max(0, Number(a.capture_duration_ms) || 0);
-      const boundary = res.analyticsCtl?.segTimes?.[a.id] || 0;
-      if (started < boundary) return resolve();
-      const prev = (map[a.id]?.seg || 0) === seg ? map[a.id] : null;
-      const hasMeter = Array.isArray(a.limits);
-      const previousAt = prev?.quota_at ?? prev?.scraped_at;
-      if (timestamp < (hasMeter ? previousAt : prev?.scraped_at)) return resolve();
-      // Cursor's tokens-only page cannot refresh an older quota or re-record
-      // it in history. Never carry fields across an explicit account switch.
-      const merged = { ...(a.id === 'cursor' ? prev : null), ...a, seg };
-      merged.quota_at = hasMeter ? timestamp : (previousAt ?? null);
-      if (hasMeter) {
-        merged.incomplete = !!a.incomplete;
-        merged.quota_interval = resolveAutoRefreshMinutes(res);
-      }
-      map[a.id] = merged;
+      const prev = map[a.id];
+      const oldPct = prev && prev.limits && prev.limits[0] ? prev.limits[0].percent_left : null;
+      // Cursor 分两页，合并保留各自字段
+      map[a.id] = (a.id === 'cursor' && map.cursor) ? Object.assign({}, map.cursor, a) : a;
 
-      const view = quotaView(a, timestamp);
-      const main = view.live ? view.selected : null;
-      const pct = main?.percent_left ?? null;
-      const hist = Array.isArray(res.history) ? res.history.slice() : [];
-      // Keep the bounded, lightweight monitor buffer separate from Analytics.
-      // Append each known applicable window, never just the winner of the day.
-      for (const limit of view.limits) {
-        const key = analyticsLimitKey(a.id, limit.label);
-        const def = analyticsWindowDef(a.id, key);
-        if (!def || quotaScope(a.id, limit) !== 'eligible' || !analyticsValidPct(limit.percent_left)) continue;
-        const last = quotaHistory(hist, merged, limit).at(-1);
-        if (!last || timestamp - last.t > 300000 || Math.abs(last.pct - limit.percent_left) >= 1 ||
-            (last.resetAt != null && last.resetAt <= timestamp)) {
-          hist.push({ id: a.id, t: timestamp, pct: limit.percent_left, key, rev: def.rev, seg, resetAt: quotaReset(limit, timestamp) });
+      // 记历史：只存主额度的left%，用来算消耗速度 / 预计用完时间
+      let hist = res.history || [];
+      const merged = map[a.id];
+      const pct = merged.limits && merged.limits[0] ? merged.limits[0].percent_left : null;
+      if (pct != null) {
+        let last = null;
+        for (let i = hist.length - 1; i >= 0; i--) { if (hist[i].id === a.id) { last = hist[i]; break; } }
+        // 同一 agent：距上次超过 5 分钟、或数值变了才记一笔，避免灌水
+        if (!last || a.scraped_at - last.t > 5 * 60000 || Math.abs(last.pct - pct) >= 1) {
+          hist.push({ id: a.id, t: a.scraped_at, pct });
+          if (hist.length > 1200) hist = hist.slice(hist.length - 1200);
         }
       }
-      if (hist.length > 1200) hist.splice(0, hist.length - 1200);
-      if (main) {
-        const same = prev?.limits?.find(l => l && quotaScope(a.id, l) === 'eligible' &&
-          analyticsLimitKey(a.id, l.label) === analyticsLimitKey(a.id, main.label));
-        const priorReset = same && quotaReset(same, previousAt);
-        if (analyticsValidPct(same?.percent_left) && (priorReset == null || priorReset > timestamp)) {
-          maybeNotify(merged, same.percent_left, pct, main);
-        }
-        maybeMoveNudge(merged, quotaCycle(quotaHistory(hist, merged, main), timestamp));
-      }
+      maybeNotify(merged, oldPct, pct);
+      maybeMoveNudge(merged, hist);
+      const timestamp = Number(a.scraped_at) || Date.now();
       const log = {
         timestamp,
         attempted_at: timestamp,
@@ -412,27 +338,28 @@ function saveAgent(a) {
         duration_ms: Math.max(0, Number(a.capture_duration_ms) || 0),
         reason: '',
         percent_left: pct,
-        limits: view.limits.map((limit) => ({
+        limits: (merged.limits || []).map((limit) => ({
           label: limit.label == null ? '' : String(limit.label),
           percent_left: limit.percent_left == null ? null : Number(limit.percent_left),
           resets_text: limit.resets_text == null ? null : String(limit.resets_text),
         })),
-        tokens_total: a.tokens?.total ?? null,
+        tokens_total: merged.tokens && merged.tokens.total != null ? merged.tokens.total : null,
         credits: merged.credits == null ? null : String(merged.credits),
         plan: merged.plan == null ? null : String(merged.plan),
         source_url: sanitizeSourceUrl(a.capture_source_url),
         extension_version: chrome.runtime.getManifest().version,
       };
       const logs = pruneCaptureLogs([...(res.captureLogs || []), log], timestamp);
-      const latestAttempts = { ...res.latestAttempts };
-      if (hasMeter && !(quotaAttempt(res, a.id)?.attempted_at > timestamp)) {
-        latestAttempts[a.id] = { status: 'success', attempted_at: timestamp, duration_ms: log.duration_ms,
-          reason: '', trigger: log.trigger, seg };
-      }
-      chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, () => {
-        // Cards are saved; analytics follows and can only ever resolve.
-        recordAnalytics(a, res.analyticsCtl, res.analyticsHealth, resolveAutoRefreshMinutes(res)).then(resolve, resolve);
+      const latestAttempts = Object.assign({}, res.latestAttempts, {
+        [a.id]: {
+          status: 'success',
+          attempted_at: timestamp,
+          duration_ms: log.duration_ms,
+          reason: '',
+          trigger: log.trigger,
+        },
       });
+      chrome.storage.local.set({ agents: map, history: hist, captureLogs: logs, latestAttempts }, resolve);
     });
   });
   writeQueue = writeQueue.then(run, run);
@@ -462,11 +389,8 @@ function saveCaptureDetail(agentId, detail) {
 
 function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, detail) {
   const run = () => new Promise((resolve) => {
-    chrome.storage.local.get(['captureLogs', 'latestAttempts', 'analyticsCtl', 'analyticsHealth'], (res) => {
+    chrome.storage.local.get(['captureLogs', 'latestAttempts'], (res) => {
       const timestamp = Date.now();
-      const boundary = res.analyticsCtl?.segTimes?.[agent.id] || 0;
-      const last = quotaAttempt(res, agent.id);
-      if (started < boundary || (last?.status === 'success' && last.attempted_at > started && last.attempted_at <= timestamp)) return resolve();
       const log = {
         timestamp,
         attempted_at: timestamp,
@@ -488,7 +412,6 @@ function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, d
       const logs = pruneCaptureLogs([...(res.captureLogs || []), log], timestamp);
       const latestAttempts = Object.assign({}, res.latestAttempts, {
         [agent.id]: {
-          seg: analyticsCurrentSeg(res.analyticsCtl, agent.id),
           status: log.status,
           attempted_at: timestamp,
           duration_ms: log.duration_ms,
@@ -496,10 +419,7 @@ function saveFailedAttempt(agent, status, reason, trigger, started, sourceUrl, d
           trigger,
         },
       });
-      chrome.storage.local.set({ captureLogs: logs, latestAttempts }, () => {
-        recordAnalyticsFailure(agent.id, timestamp, log.status === 'missing' ? 'missing' : 'fail', log.reason, res.analyticsCtl, res.analyticsHealth)
-          .then(resolve, resolve);
-      });
+      chrome.storage.local.set({ captureLogs: logs, latestAttempts }, resolve);
     });
   });
   writeQueue = writeQueue.then(run, run);
@@ -571,28 +491,9 @@ async function maybeCaptureFailureShot(tab, info) {
   if (reason && FAILURE_SHOT_SKIP[reason]) return null;
   // 只拍可见标签。静默刷新开 inactive 页时 captureVisibleTab 拍的是别的页 / 空白。
   if (!tab.active) return null;
-  // Only a tab this extension opened to read usage. A page the user opened
-  // themselves can be showing a conversation behind the usage view.
-  const opened = () => !!scrapeTabs[tab.id] || isScrapeUrl(tab.url || '');
-  if (!opened()) return null;
   if (failureShotTabs[tab.id]) return failureShotTabs[tab.id];
 
-  // The picture is of whatever is in front when it is taken. It is kept only
-  // if that same tab is in front, on its usage site, before and after.
-  const inFront = () => new Promise((resolve) => {
-    try {
-      chrome.tabs.get(tab.id, (now) => {
-        void chrome.runtime.lastError;
-        resolve(!!(now && now.active && now.windowId === tab.windowId && opened() && onAgentSite(info.agentId, now.url || now.pendingUrl || '')));
-      });
-    } catch (e) { resolve(false); }
-  });
-
   const job = (async () => {
-    // captureVisibleTab takes whatever is in front by now, which during a
-    // review-and-return task can be a page holding the user's draft.
-    if (await rtRuntime.active()) return null;
-    if (!(await inFront())) return null;
     let dataUrl = await captureVisibleTabJpeg(tab.windowId, 55);
     if (!dataUrl) return null;
     if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) {
@@ -601,8 +502,6 @@ async function maybeCaptureFailureShot(tab, info) {
     if (!dataUrl) return null;
     if (dataUrl.length < FAILURE_SHOT_MIN_CHARS) return null;
     if (dataUrl.length > FAILURE_SHOT_MAX_CHARS) return null;
-    if (await rtRuntime.active()) return null;
-    if (!(await inFront())) return null;
     const shot = {
       dataUrl,
       agent_id: info.agentId,
@@ -625,13 +524,11 @@ async function maybeCaptureFailureShot(tab, info) {
 // 刷新结束后对账。页面自己已经报过失败（带原因和样本）的就不再重复记；
 // 一声不吭就被杀掉的标签页（页面压根没加载到 content.js 运行）记成 tab_timeout。
 async function recordRefreshFailures(list, started, trigger) {
-  const res = await getLocal(['agents', 'latestAttempts', 'analyticsCtl']);
-  const map = quotaMapForView(res);
-  const fresh = (id) => !!(map[id]?.limits && (map[id].quota_at ?? map[id].scraped_at) >= started);
-  const reported = (id) => {
-    const attempt = quotaAttempt(res, id);
-    return attempt && attempt.status !== 'success' && attempt.attempted_at >= started;
-  };
+  const res = await getLocal(['agents', 'latestAttempts']);
+  const map = res.agents || {};
+  const attempts = res.latestAttempts || {};
+  const fresh = (id) => !!(map[id] && map[id].scraped_at >= started);
+  const reported = (id) => !!(attempts[id] && attempts[id].status !== 'success' && attempts[id].attempted_at >= started);
   const statuses = {};
   for (const agent of list) {
     if (fresh(agent.id)) {
@@ -658,29 +555,15 @@ async function recordRefreshFailures(list, started, trigger) {
 // synchronously inside the user's click, so nothing is awaited before it. The
 // intent is kept here for the panel to collect when it loads (takePanelIntent)
 // and also pushed in case the panel was already open.
-const panelIntents = new Map();
+let panelIntent = null;
 const PANEL_INTENT_TTL_MS = 15000;
-const PANEL_INTENTS = ['crosscheck', 'dispatch', 'ask', 'playbooks', 'insights'];
 
-// Review-and-return tells this file what happened (ids and counts); the
-// local feature log decides what it keeps.
-function tpActivity(event, fields) { return logFeature(event, fields); }
-
-function openPanelWithIntent(windowId, intent, done, detail) {
-  const now = Date.now();
-  for (const [id, pending] of panelIntents) {
-    if (now - pending.at > PANEL_INTENT_TTL_MS) panelIntents.delete(id);
-  }
-  const pushed = intent ? { intent, detail: detail || null, at: now, id: now + ':' + Math.random().toString(36).slice(2, 7) } : null;
-  if (pushed) panelIntents.set(windowId, pushed);
-  else panelIntents.delete(windowId);
+function openPanelWithIntent(windowId, intent, done) {
+  panelIntent = intent ? { intent, at: Date.now(), id: Date.now() + ':' + Math.random().toString(36).slice(2, 7) } : null;
+  const pushed = panelIntent;
   const finish = (ok) => {
-    if (pushed && panelIntents.get(windowId) === pushed) {
-      if (ok) {
-        try {
-          chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, detail: pushed.detail, id: pushed.id, windowId }, () => void chrome.runtime.lastError);
-        } catch (e) {}
-      } else panelIntents.delete(windowId);
+    if (ok && pushed) {
+      try { chrome.runtime.sendMessage({ type: 'panelIntent', intent: pushed.intent, id: pushed.id, windowId }, () => void chrome.runtime.lastError); } catch (e) {}
     }
     logFeature('panel_open', { intent: intent || 'panel', ok: !!ok });
     if (done) done(!!ok);
@@ -693,10 +576,9 @@ function openPanelWithIntent(windowId, intent, done, detail) {
   }
 }
 
-function takePanelIntent(windowId, now, id) {
-  const it = panelIntents.get(windowId);
-  if (id && it && it.id !== id) return null;
-  panelIntents.delete(windowId);
+function takePanelIntent(now) {
+  const it = panelIntent;
+  panelIntent = null;
   if (!it || (now || Date.now()) - it.at > PANEL_INTENT_TTL_MS) return null;
   return it;
 }
@@ -720,82 +602,16 @@ if (chrome.commands && chrome.commands.onCommand && chrome.commands.onCommand.ad
   });
 }
 
-// Requests that open, close, focus or read tabs, start a refresh or wipe local
-// records come from this extension's own pages: the side panel and Analytics.
-// A script inside a web page is not one of them, this extension's included —
-// if such a page were ever taken over, it could not use these.
-const OWN_PAGE_ONLY = ['dispatchOpen', 'dispatchFocus', 'dispatchLiveTabs', 'dispatchCloseTabs', 'dispatchOutcomes', 'captureConversation', 'reviewOpen',
-  'refreshAll', 'clearCaptureLogs', 'clearFailureShot', 'clearFeatureLogs', 'takePanelIntent'];
-
-// How each tab that was opened with a prompt took it: one outcome word and a
-// time, by tab. No text. Kept for the browser session, so the panel can say
-// "filled", "a draft was there", "could not be filled" for each chat it opened
-// even when the activity record is switched off.
-const FILL_OUTCOME_KEEP_MS = 30 * 60 * 1000;
-let fillOutcomes = null;
-function fillOutcomesLoad() {
-  if (fillOutcomes) return Promise.resolve(fillOutcomes);
-  return new Promise((resolve) => {
-    const done = (map) => { fillOutcomes = fillOutcomes || (map && typeof map === 'object' && !Array.isArray(map) ? map : {}); resolve(fillOutcomes); };
-    try {
-      if (!chrome.storage.session) { done({}); return; }
-      chrome.storage.session.get(['fillOutcomes'], (res) => { void chrome.runtime.lastError; done(res && res.fillOutcomes); });
-    } catch (e) { done({}); }
-  });
-}
-function noteFillOutcome(tabId, outcome) {
-  if (tabId == null || typeof outcome !== 'string') return Promise.resolve();
-  return fillOutcomesLoad().then((map) => {
-    const now = Date.now();
-    Object.keys(map).forEach((key) => { if (!map[key] || !(now - map[key].at < FILL_OUTCOME_KEEP_MS)) delete map[key]; });
-    map[tabId] = { outcome: outcome.replace(/[^a-z_]/gi, '').slice(0, 40), at: now };
-    try { if (chrome.storage.session) chrome.storage.session.set({ fillOutcomes: map }, () => void chrome.runtime.lastError); } catch (e) {}
-  });
-}
-function readFillOutcomes(tabIds) {
-  return Promise.all([fillOutcomesLoad(), liveDispatchTabs(tabIds)]).then(([map, live]) => {
-    const out = {};
-    tabIds.forEach((id) => { out[id] = { outcome: map[id] ? map[id].outcome : null, open: Array.isArray(live) ? live.includes(id) : !!(live && live[id]) }; });
-    return out;
-  });
-}
-function fromOwnPage(sender) {
-  if (!sender || sender.id !== chrome.runtime.id || !sender.url) return false;
-  return String(sender.url).startsWith(chrome.runtime.getURL(''));
-}
-// A reading belongs to the site it was taken from: a page on one service
-// cannot file numbers for another.
-function agentSite(agentId) {
-  const agent = AGENTS.find((a) => a.id === agentId);
-  try { return agent && agent.page ? new URL(agent.page).origin : ''; } catch (e) { return ''; }
-}
-function onAgentSite(agentId, url) {
-  const site = agentSite(agentId);
-  if (!site || !url) return false;
-  try { return new URL(url).origin === site; } catch (e) { return false; }
-}
-
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg && ['roundtrip', 'rtPermit', 'rtQuick', 'rtBringBack'].includes(msg.type)) return rtHandleMessage(msg, sender, sendResponse);
-  if (msg && OWN_PAGE_ONLY.includes(msg.type) && !fromOwnPage(sender)) {
-    try { sendResponse({ ok: false, reason: 'not_allowed' }); } catch (e) {}
-    return false;
-  }
-  if (msg && msg.type === 'openAnalytics') {
-    openAnalytics((ok) => sendResponse({ ok }));
-    return true;
-  }
   if (msg && msg.type === 'floatOpenPanel') {
-    const intent = PANEL_INTENTS.includes(msg.intent) ? msg.intent : null;
-    // A short id saying which task or playbook the badge was asked for. Never text.
-    const detail = intent && typeof msg.detail === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(msg.detail) ? msg.detail : null;
+    const intent = msg.intent === 'crosscheck' || msg.intent === 'dispatch' ? msg.intent : null;
     openPanelWithIntent(sender && sender.tab && sender.tab.windowId, intent, (ok) => {
       try { sendResponse({ ok }); } catch (e) {}
-    }, detail);
+    });
     return true;
   }
   if (msg && msg.type === 'takePanelIntent') {
-    sendResponse(takePanelIntent(msg.windowId, Date.now(), msg.id));
+    sendResponse(takePanelIntent());
     return false;
   }
   if (msg && msg.type === 'featureLog' && typeof msg.event === 'string') {
@@ -803,21 +619,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try { return sender && sender.tab && sender.tab.url ? new URL(sender.tab.url).host : ''; } catch (e) { return ''; }
     })();
     logFeature(msg.event, Object.assign({}, msg, { type: undefined, event: undefined, host: msg.host || host }));
-    if (msg.event === 'fill_result' && sender && sender.tab) noteFillOutcome(sender.tab.id, msg.outcome);
     return false;
-  }
-  if (msg && msg.type === 'dispatchOutcomes' && Array.isArray(msg.tabIds)) {
-    readFillOutcomes(msg.tabIds.filter((id) => Number.isInteger(id)).slice(0, 20)).then((out) => sendResponse(out));
-    return true;
   }
   if (msg && msg.type === 'clearFeatureLogs') {
     clearFeatureLogs().then(() => sendResponse({ ok: true }));
     return true;
   }
   if (msg && msg.type === 'agentData' && msg.agent && typeof msg.agent.id === 'string') {
-    const from = sender && sender.tab && sender.tab.url;
-    if (from && !onAgentSite(msg.agent.id, from)) { sendResponse({ ok: false, reason: 'not_allowed' }); return false; }
-    saveAgent(quotaCleanAgent(msg.agent)).then(() => sendResponse({ ok: true }));
+    saveAgent(msg.agent).then(() => sendResponse({ ok: true }));
     return true; // 等写完再 sendResponse
   }
   if (msg && msg.type === 'pageCaptureFailed' && typeof msg.agent_id === 'string') {
@@ -1042,16 +851,6 @@ function captureConversation(tabId) {
       resolve(res || { ok: false, reason: 'empty' });
     });
   });
-}
-
-function sweepDispatchPending() {
-  return Promise.all([getLocal(['dispatchPending']), queryTabs()]).then(([res, tabs]) => {
-    const have = res && res.dispatchPending;
-    if (!have || typeof have !== 'object' || !Object.keys(have).length) return null;
-    const next = pruneDispatchPending(have, (tabs || []).map((t) => t && t.id).filter((id) => id != null));
-    if (JSON.stringify(next) === JSON.stringify(have)) return null;
-    return new Promise((resolve) => chrome.storage.local.set({ dispatchPending: next }, resolve));
-  }).catch(() => {});
 }
 
 function claimDispatchFill(tabId) {

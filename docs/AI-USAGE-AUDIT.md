@@ -1,8 +1,6 @@
 # AI Usage Audit integration
 
-Product decision and implementation plan · 2026-12-23 · V1 draft-tested in TP-UX43 (local branch, not merged) — see the status note below
-
-> **Status and one change of placement (2026-12-24, TP-UX43).** V1 below is built on the #97 / #101 stack and tested on synthetic sites only; nothing has run against a real account. The later V4.3 owner handoff replaces the footer described under “Entrypoints and layout”: the panel has three places — Quotas, Ask AIs, Insights — and Audit lives under **Insights**, with an “AI usage audit” entry in Playbooks and the badge. Cross-check and Dispatch are reached through **Ask AIs**. Share is the compact icon described here. Everything else in this plan stands and is what was implemented: scopes including custom dates, the five focuses, prompt-only with manual send, no overwritten drafts, per-chat status with retry, the prompt contract, and the null context seam (`getAuditContext`, `buildAuditPrompt`). Not done: an Audit button beside Cross-check and Dispatch in the footer (superseded), and V2 / V3.
+Product decision and implementation plan · 2026-12-23 · Planned, pending implementation
 
 Cross-check reviews an AI answer. Audit reviews how the person worked with AI. Dispatch distributes tasks. Monitor supplies quota context. Success for V1 means a person can initiate a useful retrospective from the extension and understand exactly which conversations informed it.
 

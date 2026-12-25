@@ -139,9 +139,6 @@ check(longJob.fill === 'script', 'long Claude Code review cannot use ?prompt=');
 check(!/[?&]prompt=/.test(longJob.url), `long review must drop the URL prompt, got ${longJob.url}`);
 check(longJob.attachName === 'conversation.md', 'long job carries the markdown attachment');
 
-check(!makeReviewJob(dispatchById('gemini'), long, longSession, true).send, 'file requires manual send even for a chat model');
-check(pickCrosscheckReviewer({ 'claude-code': { limits: [{ percent_left: 90 }, { percent_left: 0 }] } }) === null, 'do not recommend a depleted reviewer');
-
 const codeAgent = dispatchById('codex');
 const codeJob = makeReviewJob(codeAgent, short, session, true);
 check(codeJob.repo === 'jjliu6/token-police', `code reviewer gets detected repo, got ${codeJob.repo}`);

@@ -28,8 +28,70 @@ const ago = (ts) => {
 
 // 把各家五花八门的"重置时间"文字，统一解析成一个真实的日期
 function parseReset(txt, now) {
-  const result = analyticsParseReset(txt, +now);
-  return result ? new Date(result.at) : null;
+  if (!txt) return null;
+  const t = txt.trim()
+    .replace(/\s+\((?:PT|PST|PDT|ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|UTC|GMT)\)\s*$/i, '')
+    .replace(/\s+(?:PT|PST|PDT|ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|UTC|GMT)\s*$/i, '');
+  let m;
+  // "(31 days)" 这种直接给了天数（Cursor）
+  if ((m = t.match(/\((\d+)\s*days?\)/i))) { const d = new Date(now); d.setDate(d.getDate() + +m[1]); return d; }
+  // "23 hours and 4 minutes left" / "2 days left"（Cursor 的 Grok Bot）
+  if (/\bleft\b/i.test(t)) {
+    const d = new Date(now); let hit = false, mm;
+    if ((mm = t.match(/(\d+)\s*days?/i))) { d.setDate(d.getDate() + +mm[1]); hit = true; }
+    if ((mm = t.match(/(\d+)\s*hours?/i))) { d.setHours(d.getHours() + +mm[1]); hit = true; }
+    if ((mm = t.match(/(\d+)\s*min/i))) { d.setMinutes(d.getMinutes() + +mm[1]); hit = true; }
+    if (hit) return d;
+  }
+  // "in 1 hr 58 min" / "in 2 days"（Claude 会话）
+  if ((m = t.match(/^in\s+(.+)/i))) {
+    const d = new Date(now), s = m[1]; let mm;
+    if ((mm = s.match(/(\d+)\s*day/i))) d.setDate(d.getDate() + +mm[1]);
+    if ((mm = s.match(/(\d+)\s*hr/i))) d.setHours(d.getHours() + +mm[1]);
+    if ((mm = s.match(/(\d+)\s*min/i))) d.setMinutes(d.getMinutes() + +mm[1]);
+    return d;
+  }
+  // 中文 "9月26日"
+  if ((m = t.match(/(\d+)\s*月\s*(\d+)\s*日/))) {
+    const d = new Date(now); d.setMonth(+m[1] - 1, +m[2]); d.setHours(0, 0, 0, 0);
+    if (d < now) d.setFullYear(d.getFullYear() + 1);
+    return d;
+  }
+  // "August 28, 2026 at 2:20 AM"
+  if (/\d{4}/.test(t) && /[A-Za-z]{3,}/.test(t)) {
+    const d = new Date(t.replace(/\s+at\s+/i, ' '));
+    if (!isNaN(d.getTime())) return d;
+  }
+  // "Sep 6 at 8:29 AM"（月 日 + 时间，没有年份 —— Gemini）
+  if ((m = t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:\s+at\s+|,?\s+)(\d{1,2}):(\d{2})\s*([AP]M)?$/i))) {
+    // now 可能是时间戳数字，也可能是 Date，先统一成 Date 再取年份
+    const d = new Date(`${m[1]} ${m[2]}, ${new Date(now).getFullYear()} ${m[3]}:${m[4]} ${m[5] || ''}`);
+    if (!isNaN(d.getTime())) {
+      if (d < now - 86400000) d.setFullYear(d.getFullYear() + 1); // 跨年：12月看到 "Jan 3"
+      return d;
+    }
+  }
+  // "Sat 5:00 PM"（星期几 + 时间）
+  if ((m = t.match(/(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[a-z]*\s+(\d{1,2}):(\d{2})\s*([AP]M)?/i))) {
+    const days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+    const target = days.indexOf(m[1].toLowerCase().slice(0, 3));
+    let h = +m[2]; const ap = (m[4] || '').toUpperCase();
+    if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
+    const d = new Date(now); d.setHours(h, +m[3], 0, 0);
+    let diff = (target - d.getDay() + 7) % 7;
+    if (diff === 0 && d <= now) diff = 7;
+    d.setDate(d.getDate() + diff);
+    return d;
+  }
+  // "6:20 PM"（只有时间）
+  if ((m = t.match(/^(\d{1,2}):(\d{2})\s*([AP]M)?$/i))) {
+    let h = +m[1]; const ap = (m[3] || '').toUpperCase();
+    if (ap === 'PM' && h < 12) h += 12; if (ap === 'AM' && h === 12) h = 0;
+    const d = new Date(now); d.setHours(h, +m[2], 0, 0);
+    if (d <= now) d.setDate(d.getDate() + 1);
+    return d;
+  }
+  return null;
 }
 
 // "reset in X 天 / X 小时"
@@ -280,7 +342,7 @@ function avgPct(map, ids) {
   let sum = 0, n = 0;
   ids.forEach((id) => {
     const a = map[id];
-    const p = quotaRemaining(a);
+    const p = a && a.limits && a.limits[0] ? a.limits[0].percent_left : null;
     if (p != null) { sum += p; n++; }
   });
   return n ? Math.round(sum / n) : null;
@@ -521,10 +583,10 @@ function startHairRegrow(box) {
 
 function completeActivity() {
   hairRegrowFx = true;
-  chrome.storage.local.get(['agents', 'enabledAgents', 'analyticsCtl', 'latestAttempts'], (res) => {
+  chrome.storage.local.get(['agents', 'enabledAgents'], (res) => {
     const en = res.enabledAgents || {};
     const shown = ORDER.filter((id) => en[id] !== false);
-    const avg = avgPct(quotaMapForView(res), shown);
+    const avg = avgPct(res.agents || {}, shown);
     chrome.storage.local.set({
       activityPick: null,
       activityDoneAt: Date.now(),
@@ -929,54 +991,38 @@ function failShotButton(id, fail, failureShot) {
   return ` <button type="button" class="fail-shot-btn" data-fail-shot="${esc(id)}">${t('viewFailShot')}</button>`;
 }
 
-function secondaryQuota(id, limit, at, now) {
-  const scope = quotaScope(id, limit);
-  const label = limit.label ? limLabel(limit.label) : t('quotaUnknown');
-  const note = scope === 'eligible' ? '' : ` · ${t(scope === 'independent' ? 'quotaSeparate' : 'quotaUnknown')}`;
-  const valid = analyticsValidPct(limit.percent_left);
-  const reset = quotaReset(limit, at);
-  const when = reset == null ? esc(limit.resets_text || '') :
-    reset <= now ? t('quotaCached') : untilText(reset, now);
-  const value = valid ? t('pctLeft', { n: limit.percent_left }) : t('quotaNA');
-  return `<div class="barwrap secondary"><div class="t"><span>${label}${note}</span><span>${value}</span></div>
-    ${valid ? `<div class="bar"><i style="width:${limit.percent_left}%;background:${META[id].color}"></i></div>` : ''}
-    ${when ? `<div class="quota-note">${when}</div>` : ''}</div>`;
-}
-
 function card(id, a, hist, fail, latestAttempt, failureShot) {
   const meta = META[id];
   if (!a) {
-    return `<div class="card ${fail ? 'failed' : 'empty'}">
+    return `<div class="card">
       <div class="chead"><div class="name">${logo(id, meta.color)}${meta.name}</div></div>
       <div class="empty">${t('empty')} ${openLink(id)}</div>
       ${fail ? `<div class="fail">⚠ ${failText(fail, latestAttempt)}${failShotButton(id, fail, failureShot)}</div>` : ''}
     </div>`;
   }
-  const now = Date.now();
-  const view = quotaView(a, now);
-  const p0 = view.selected;
+  const L = a.limits || [], p0 = L[0], p1 = L[1];
   const pct = p0 ? p0.percent_left : null;
-  const stale = staleLevel(view.at, now) || (view.stale ? 2 : 0);
-  const live = view.live && !fail;
-  const resetDate = p0 && quotaReset(p0, view.at);
-  const resetLabel = resetDate != null ? (resetDate > now ? untilText(resetDate, now) : '') : esc(p0?.resets_text || '');
-  const series = quotaHistory(hist, a, p0);
-  const est = live && !stale ? verdict(quotaCycle(series, now), resetDate, now) : null;
+  const now = Date.now();
+  const stale = staleLevel(a.scraped_at, now);
+  const resetDate = p0 ? parseReset(p0.resets_text, now) : null;
+  const resetLabel = untilText(resetDate, now) || (p0 && p0.resets_text && esc(p0.resets_text)) || '';
+  const est = pct != null && stale === 0 ? verdict(hist, resetDate, now) : null;
   const plan = a.plan ? esc(a.plan) : null;
   const foot = [];
-  const tokens = Number.isFinite(a.tokens?.total) && a.tokens.total >= 0 ? fmtTok(a.tokens.total) : '';
-  if (tokens && p0) foot.push(t('tokens', { n: tokens }));
-  if (a.credits != null && a.credits !== '') foot.push(t('credits', { n: esc(a.credits) }));
+  if (a.tokens && a.tokens.total != null) foot.push(t('tokens', { n: fmtTok(a.tokens.total) }));
+  if (a.credits && a.credits !== '0' && a.credits !== '$0.00') foot.push(t('credits', { n: esc(a.credits) }));
+  else if (plan) foot.push(plan);
 
   const center = pct != null
-    ? `<b style="color:${live ? health(pct) : 'var(--muted)'}">${pct}%</b><span>${t('left')}</span>`
-    : tokens ? `<b style="font-size:13px">${tokens}</b><span>TOKENS</span>` : '<b>—</b>';
-  const sec = view.limits.filter(l => l !== p0).map(l => secondaryQuota(id, l, view.at, now)).join('');
-  const title = p0 ? limLabel(p0.label) : tokens ? t('thisPeriod') :
-    t(a.noPublishedLimit === true ? 'quotaUnpublished' : 'quotaNA');
+    ? `<b style="color:${health(pct)}">${pct}%</b><span>${t('left')}</span>`
+    : `<b style="font-size:13px">${fmtTok(a.tokens && a.tokens.total)}</b><span>TOKENS</span>`;
+  const sec = p1
+    ? `<div class="barwrap"><div class="t"><span>${limLabel(p1.label)}</span><span>${t('pctLeft', { n: p1.percent_left })}</span></div>
+    <div class="bar"><i style="width:${p1.percent_left}%;background:${meta.color}"></i></div></div>`
+    : breakdownBar(a.breakdown);
 
   let burn = '';
-  if (est && est.text !== t('burnCollecting')) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
+  if (est) burn = `<div class="burn" style="color:${est.color}">🔥 ${est.text}</div>`;
   const failLine = fail
     ? `<div class="fail">⚠ ${failText(fail, latestAttempt)} ${openLink(id)}${failShotButton(id, fail, failureShot)}</div>`
     : '';
@@ -984,30 +1030,28 @@ function card(id, a, hist, fail, latestAttempt, failureShot) {
     ? `<div class="freshness${stale === 2 ? ' cache' : ''}">⚠ ${t(stale === 2 ? 'stale24h' : 'stale2h')}</div>`
     : '';
   const lastAttempt = latestAttempt && latestAttempt.status !== 'success' &&
-    latestAttempt.attempted_at >= view.at
+    latestAttempt.attempted_at > a.scraped_at
     ? `<div class="attempt">${t('lastAttempt', { time: ago(latestAttempt.attempted_at) })}</div>`
     : '';
 
-  return `<div class="card${stale ? ' stale' : fail ? ' failed' : ''}">
+  return `<div class="card${stale ? ' stale' : ''}">
     <div class="chead">
       <div class="name">${logo(id, meta.color)}${a.name ? esc(a.name) : meta.name}</div>
       ${plan ? `<span class="plan">${plan}</span>` : ''}
     </div>
     <div class="mid">
-      <div class="ring">${ring(pct, live ? meta.color : 'var(--muted)')}<div class="c">${center}</div></div>
+      <div class="ring">${ring(pct == null ? 0 : pct, meta.color)}<div class="c">${center}</div></div>
       <div class="stats">
-        <div class="l0"><span>${title}</span>${resetLabel ? `<span class="r">${resetLabel}</span>` : ''}</div>
-        ${sec}${breakdownBar(a.breakdown)}
-        ${view.partial && p0 && !stale ? `<div class="quota-note">${t('quotaPartial')}</div>` : ''}
-        ${fail && !stale ? `<div class="quota-note">${t('quotaCached')}</div>` : ''}
+        <div class="l0"><span>${p0 ? limLabel(p0.label) : (a.tokens ? t('thisPeriod') : '')}</span>${resetLabel ? `<span class="r">${resetLabel}</span>` : ''}</div>
+        ${sec}
       </div>
     </div>
     ${burn}
-    ${sparkline(series, meta.color)}
+    ${sparkline(hist, meta.color)}
     ${freshness}
     ${failLine}
     ${lastAttempt}
-    <div class="foot"><span>${foot.filter(Boolean).join(' · ')}</span><span>${view.at ? t('lastSuccess', { time: ago(view.at) }) : ''}</span></div>
+    <div class="foot"><span>${foot.filter(Boolean).join(' · ')}</span><span>${t('lastSuccess', { time: ago(a.scraped_at) })}</span></div>
   </div>`;
 }
 
@@ -1033,14 +1077,7 @@ function renderSettings(en, prefs) {
     const on = prefs[k] == null ? dflt : prefs[k] !== false;
     return `<label title="${tip}"><input type="checkbox" data-pref="${k}"${on ? ' checked' : ''}>${label}</label>`;
   }).join('');
-  const options = ['system', 'light', 'dark'].map((v) =>
-    `<option value="${v}"${prefs.uiTheme === v ? ' selected' : ''}>${t('theme_' + v)}</option>`
-  ).join('');
-  box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}
-    <label>${t('theme')}<select data-pref="uiTheme">${options}</select></label>
-    <span class="brk"></span>${toggles}
-    <span class="badge-help">${t('badgeHelp')}</span>
-    <span class="badge-help">${t('quotaAccount')}</span>`;
+  box.innerHTML = `<span class="st">${t('tracked')}</span>${agents}<span class="brk"></span>${interval}${toggles}`;
 }
 
 // 面板底部的版本行：
@@ -1088,7 +1125,6 @@ function renderCredits() {
 // 分享卡片：落地页链接（不是 GitHub），复制 + 预填 X 推文。不发新的网络请求。
 var SHARE_COPIED_MS = 1600;
 var shareCopiedTimer = null;
-var shareReturnFocus = null;
 
 function sharePageUrl() {
   return UPDATE_PAGE;
@@ -1139,16 +1175,11 @@ function fillShareCard() {
 function openShare() {
   fillShareCard();
   const overlay = document.getElementById('share-overlay');
-  if (!overlay) return;
-  shareReturnFocus = document.activeElement || document.getElementById('share');
-  overlay.hidden = false;
-  const closeBtn = document.getElementById('share-close');
-  if (closeBtn && closeBtn.focus) closeBtn.focus({ preventScroll: true });
+  if (overlay) overlay.hidden = false;
 }
 
 function closeShare() {
   const overlay = document.getElementById('share-overlay');
-  const wasOpen = !!(overlay && !overlay.hidden);
   if (overlay) overlay.hidden = true;
   if (shareCopiedTimer != null && typeof clearTimeout === 'function') {
     clearTimeout(shareCopiedTimer);
@@ -1156,27 +1187,6 @@ function closeShare() {
   }
   const copyBtn = document.getElementById('share-copy');
   if (copyBtn) copyBtn.textContent = t('shareCopy');
-  if (wasOpen) {
-    const target = shareReturnFocus && shareReturnFocus.focus ? shareReturnFocus : document.getElementById('share');
-    if (target && target.focus) target.focus({ preventScroll: true });
-  }
-  shareReturnFocus = null;
-}
-
-function trapShareFocus(e) {
-  const card = document.getElementById('share-card');
-  if (!card || !card.querySelectorAll) return;
-  const items = Array.from(card.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),[tabindex]:not([tabindex="-1"])'));
-  if (!items.length) return;
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault();
-    last.focus();
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
 }
 
 function fallbackCopy(text) {
@@ -1373,11 +1383,8 @@ function clearFailShot() {
 }
 
 function render() {
-  chrome.storage.local.get(['agents', 'analyticsCtl', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'uiTheme', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
-    const map = quotaMapForView(res);
-    // The Cross-check card shows each reviewer's remaining quota from this.
-    quotaViewNow = map;
-    if (typeof renderRoundtrip === 'function') renderRoundtrip();
+  chrome.storage.local.get(['agents', 'history', 'refresh', 'latestAttempts', 'enabledAgents', 'autoRefresh', 'autoRefreshInterval', 'notifyLow', 'showHair', 'moveReminder', 'floatBadge', 'activityPick', 'activityDoneAt', 'lastMovedAt', 'buddyPos', 'hairBoostPct', 'activityOffer', 'checkUpdates', 'updateCheck', 'lastFailureShot'], (res) => {
+    const map = res.agents || {};
     const hist = res.history || [];
     const en = res.enabledAgents || {};
     const shown = ORDER.filter((id) => en[id] !== false);
@@ -1398,21 +1405,17 @@ function render() {
     const failed = (id) => {
       const st = !running && rf.results && rf.results[id];
       if (st !== 'fail' && st !== 'missing') return false;
-      if (rf.started < res.analyticsCtl?.segTimes?.[id]) return false;
-      return (map[id] && rf.started && (map[id].quota_at ?? map[id].scraped_at) >= rf.started) ? false : st;
+      return (map[id] && rf.started && map[id].scraped_at >= rf.started) ? false : st;
     };
     document.getElementById('grid').innerHTML =
       shown.map((id) => {
-        const attempt = quotaAttempt(res, id);
-        const attemptFail = attempt && attempt.status !== 'success' && attempt.attempted_at >= (map[id]?.quota_at ?? map[id]?.scraped_at ?? 0)
+        const attempt = (res.latestAttempts || {})[id];
+        const attemptFail = attempt && attempt.status !== 'success' && attempt.attempted_at > ((map[id] && map[id].scraped_at) || 0)
           ? attempt.status
           : false;
-        const fail = failed(id) || attemptFail;
-        if (fail && map[id]) map[id].failed = true;
-        return card(id, map[id], byId[id], fail, attempt, cachedFailureShot);
+        return card(id, map[id], byId[id], failed(id) || attemptFail, attempt, cachedFailureShot);
       }).join('');
-    renderBadgeControl(res.floatBadge !== false);
-    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, uiTheme: res.uiTheme, checkUpdates: res.checkUpdates });
+    renderSettings(en, { autoRefresh: res.autoRefresh, autoRefreshInterval: res.autoRefreshInterval, notifyLow: res.notifyLow, showHair: res.showHair, moveReminder: res.moveReminder, floatBadge: res.floatBadge, checkUpdates: res.checkUpdates });
     const pct = avgPct(map, shown);
     const boost = clampHairBoost(pct, res.hairBoostPct);
     if (pct != null && (res.hairBoostPct || 0) !== boost) {
@@ -1425,8 +1428,7 @@ function render() {
       lastMoved = Date.now();
       chrome.storage.local.set({ lastMovedAt: lastMoved });
     }
-    const activeHistory = shown.flatMap(id => map[id] ? quotaCycle(quotaHistory(byId[id], map[id], quotaView(map[id]).selected), Date.now()) : []);
-    const interval = sitIntervalMs(activeHistory, shown, Date.now());
+    const interval = sitIntervalMs(hist, shown, Date.now());
     const hairPct = displayHairPct(pct, boost, lastMoved, interval);
     renderHair(hairPct, res.showHair);
     if (showMascot) scheduleHairTick(lastMoved, interval);
@@ -1458,7 +1460,7 @@ function render() {
     }
     if (freshnessTimer != null) clearTimeout(freshnessTimer);
     freshnessTimer = setTimeout(render, 60000);
-    quotaMap = Object.fromEntries(shown.map((id) => [id, map[id]]));
+    quotaMap = map;
     renderDispatch();
     renderCrosscheck();
   });
@@ -1478,59 +1480,6 @@ function startRefresh() {
 }
 
 document.getElementById('refresh').addEventListener('click', startRefresh);
-const badgeSwitch = document.getElementById('badge-toggle');
-const badgeReset = document.getElementById('badge-reset');
-const badgeReload = document.getElementById('badge-reload');
-let missingBadgeTab = null;
-let badgeCheck = 0;
-function probeBadge() {
-  if (!badgeSwitch || !badgeReload || !chrome.tabs || !chrome.tabs.query || !chrome.tabs.sendMessage) return;
-  const token = ++badgeCheck;
-  missingBadgeTab = null;
-  badgeReload.hidden = true;
-  if (badgeSwitch.getAttribute('aria-checked') === 'false') return;
-  chrome.tabs.query({ currentWindow: true, active: true }, (tabs) => {
-    const tab = tabs && tabs[0];
-    if (chrome.runtime.lastError || token !== badgeCheck || !tab || !/^https:\/\/(chatgpt\.com|claude\.ai|grok\.com|gemini\.google\.com|cursor\.com)\//i.test(tab.url) || /cawrefresh/.test(tab.url)) return;
-    chrome.tabs.sendMessage(tab.id, { type: 'badgeProbe' }, { frameId: 0 }, (reply) => {
-      const error = chrome.runtime.lastError;
-      if (token !== badgeCheck || (!error && reply && reply.alive)) return;
-      missingBadgeTab = { id: tab.id, url: tab.url };
-      badgeReload.hidden = false;
-    });
-  });
-}
-function renderBadgeControl(on) {
-  if (!badgeSwitch || !badgeReset || !badgeReload) return;
-  const changed = badgeSwitch.dataset.ready !== '1' || badgeSwitch.getAttribute('aria-checked') !== String(on);
-  badgeSwitch.dataset.ready = '1';
-  badgeSwitch.setAttribute('aria-checked', String(on));
-  document.getElementById('badge-name').textContent = t('floatBadge');
-  badgeReset.textContent = t('restoreBadge');
-  badgeReload.textContent = t('reloadBadge');
-  badgeReload.title = t('badgeHelp');
-  if (changed) probeBadge();
-}
-if (badgeSwitch && badgeReset && badgeReload) {
-  badgeSwitch.addEventListener('click', () => {
-    chrome.storage.local.set({ floatBadge: badgeSwitch.getAttribute('aria-checked') !== 'true' });
-  });
-  badgeReset.addEventListener('click', () => {
-    chrome.storage.local.set({ floatBadge: true, floatPos: null }, probeBadge);
-  });
-  badgeReload.addEventListener('click', () => {
-    const target = missingBadgeTab;
-    if (!target) return;
-    chrome.tabs.query({ currentWindow: true, active: true }, ([tab]) => {
-      if (tab && tab.id === target.id && tab.url === target.url) chrome.tabs.reload(tab.id);
-      else probeBadge();
-    });
-  });
-  if (chrome.tabs && chrome.tabs.onActivated) chrome.tabs.onActivated.addListener(probeBadge);
-  if (chrome.tabs && chrome.tabs.onUpdated) chrome.tabs.onUpdated.addListener((_id, changes, tab) => {
-    if (tab.active && changes.status === 'complete') probeBadge();
-  });
-}
 const gearBtn = document.getElementById('gear');
 if (gearBtn) {
   gearBtn.addEventListener('click', () => {
@@ -1554,10 +1503,6 @@ if (settingsBox) {
       return;
     }
     const pref = el.dataset.pref;
-    if (pref === 'uiTheme') {
-      chrome.storage.local.set({ uiTheme: el.value });
-      return;
-    }
     if (pref === 'autoRefreshInterval') {
       const mins = resolveAutoRefreshMinutes({ autoRefreshInterval: Number(el.value) });
       chrome.storage.local.set({ autoRefreshInterval: mins, autoRefresh: mins !== 0 });
@@ -1618,8 +1563,6 @@ const shareBtn = document.getElementById('share');
 if (shareBtn && shareBtn.addEventListener) {
   shareBtn.addEventListener('click', openShare);
 }
-const analyticsBtn = document.getElementById('analytics-open');
-if (analyticsBtn && analyticsBtn.addEventListener) analyticsBtn.addEventListener('click', openAnalytics);
 const logsBtn = document.getElementById('logs');
 if (logsBtn && logsBtn.addEventListener) logsBtn.addEventListener('click', openLogs);
 const logsClose = document.getElementById('logs-close');
@@ -1704,12 +1647,7 @@ function failShotOverlayOpen() {
 }
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('keydown', (e) => {
-    if (!e) return;
-    if (e.key === 'Tab' && shareOverlayOpen()) {
-      trapShareFocus(e);
-      return;
-    }
-    if (e.key !== 'Escape') return;
+    if (!e || e.key !== 'Escape') return;
     const logs = document.getElementById('logs-view');
     if (logs && !logs.hidden) closeLogs();
     else if (failShotOverlayOpen()) closeFailShot();
@@ -1741,37 +1679,22 @@ var crosscheckSourceMeta = null;
 let crosscheckSourceWindowId = null;
 var crosscheckStatusKind = '';
 let crosscheckCapturing = false;
-let captureVersion = 0;
-function canReviewCapture() {
-  return !!(crosscheckSession && crosscheckSession.ok && reviewHasAnswer(crosscheckSession));
-}
 
 function crosscheckFloatOpen() {
   const el = document.getElementById('crosscheck-float');
   return !!(el && !el.hidden);
 }
 
-const toolShade = document.getElementById('tool-shade');
-if (toolShade) toolShade.addEventListener('click', () => {
-  setCrosscheckOpen(false);
-  setDispatchOpen(false);
-});
-
 function setCrosscheckOpen(on) {
   const el = document.getElementById('crosscheck-float');
   if (!el) return;
   if (on) setDispatchOpen(false);
-  if (on && typeof tpCloseSheets === 'function') tpCloseSheets();
   el.hidden = !on;
-  if (toolShade) toolShade.hidden = !crosscheckFloatOpen() && !dispatchFloatOpen();
   const btn = document.getElementById('crosscheck-toggle');
-  if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(on));
   if (btn) btn.title = on ? t('crosscheckFold') : t('crosscheckOpen');
   if (on) {
     crosscheckConfirm = false;
-    // Review-and-return reads one exchange itself; skip the full transcript.
-    if (typeof rtPanelOn === 'function' && rtPanelOn()) rtEnter();
-    else captureCrosscheckSource();
+    captureCrosscheckSource();
   }
   renderCrosscheck();
 }
@@ -1830,13 +1753,6 @@ function downloadConversationMd(name, text) {
 }
 
 function findCrosscheckTab(cb) {
-  // Use the panel's own Chrome window even if the user just changed focus.
-  if (chrome.tabs && chrome.tabs.query) {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      cb(chrome.runtime.lastError || !tabs ? null : tabs[0] || null);
-    });
-    return;
-  }
   if (!chrome.windows || !chrome.windows.getLastFocused) { cb(null); return; }
   chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }, (win) => {
     if (chrome.runtime.lastError || !win || !Array.isArray(win.tabs)) { cb(null); return; }
@@ -1864,16 +1780,11 @@ function rememberCrosscheckTab(tab) {
 }
 
 function captureCrosscheckSource() {
-  const version = ++captureVersion;
-  crosscheckConfirm = false;
-  const preview = document.getElementById('review-preview');
-  if (preview) preview.open = false;
   crosscheckCapturing = true;
   crosscheckSession = null;
   crosscheckStatusKind = 'capturing';
   renderCrosscheck();
   findCrosscheckTab((tab) => {
-    if (version !== captureVersion) return;
     rememberCrosscheckTab(tab);
     if (!tab || tab.id == null) {
       crosscheckCapturing = false;
@@ -1888,7 +1799,6 @@ function captureCrosscheckSource() {
       return;
     }
     chrome.runtime.sendMessage({ type: 'captureConversation', tabId: tab.id }, (res) => {
-      if (version !== captureVersion) return;
       crosscheckCapturing = false;
       if (chrome.runtime.lastError || !res) {
         crosscheckSession = null;
@@ -1906,7 +1816,7 @@ function captureCrosscheckSource() {
       }
       if (res.ok && res.conversation && res.conversation.length) {
         crosscheckSession = res;
-        crosscheckStatusKind = reviewHasAnswer(res) ? 'ready' : 'incomplete';
+        crosscheckStatusKind = 'ready';
         const kind = crosscheckKind();
         const skip = crosscheckSkipId();
         const stored = dispatchById(crosscheckReviewer);
@@ -1919,8 +1829,6 @@ function captureCrosscheckSource() {
             : null;
           crosscheckReviewer = (rec && rec.id) || (first && first.id) || '';
         }
-      } else if (res.reason === 'streaming') {
-        crosscheckStatusKind = 'streaming';
       } else if (res.reason === 'unsupported') {
         crosscheckSession = null;
         crosscheckStatusKind = 'unsupported';
@@ -1955,8 +1863,6 @@ function crosscheckNamed(key, genericKey) {
 // language in the overlay (the "EN panel, Chinese error line" bug).
 function crosscheckStatusText() {
   switch (crosscheckStatusKind) {
-    case 'incomplete': return t('reviewIncomplete');
-    case 'streaming': return t('reviewStreaming');
     case 'capturing': return crosscheckNamed('crosscheckCapturing', 'crosscheckCapturingGeneric');
     case 'need': return t('crosscheckNeedSource');
     case 'error': return crosscheckNamed('crosscheckError', 'crosscheckErrorGeneric');
@@ -1983,7 +1889,10 @@ function activeCrosscheckAgent() {
     const rec = (typeof pickCrosscheckReviewer === 'function')
       ? pickCrosscheckReviewer(quotaMap, opts)
       : null;
-    return rec;
+    if (rec) return rec;
+    return (typeof firstCrosscheckReviewer === 'function')
+      ? firstCrosscheckReviewer(opts.kind, opts.skipId)
+      : null;
   }
   const stored = dispatchById(crosscheckReviewer);
   if (stored && canDispatch(stored) && agentKind(stored) === opts.kind && stored.id !== opts.skipId) {
@@ -2014,7 +1923,6 @@ function setCrosscheckPickMode(mode) {
 }
 
 function renderCrosscheck() {
-  if (typeof renderRoundtrip === 'function') renderRoundtrip();
   const box = document.getElementById('crosscheck-float');
   if (!box) return;
   const fold = document.getElementById('crosscheck-fold');
@@ -2025,29 +1933,11 @@ function renderCrosscheck() {
     if (close.setAttribute) close.setAttribute('aria-label', t('floatClose'));
   }
   const status = document.getElementById('crosscheck-status');
-  if (status) {
-    status.textContent = crosscheckStatusText();
-    status.style.color = ['streaming', 'incomplete'].includes(crosscheckStatusKind) ? 'var(--warn)' : '';
-  }
-  const retry = document.getElementById('crosscheck-reread');
-  if (retry) { retry.textContent = t('reviewReread'); retry.disabled = crosscheckCapturing; }
-  const preview = document.getElementById('review-preview');
-  if (preview) {
-    const turns = (crosscheckSession && crosscheckSession.conversation) || [];
-    preview.hidden = !turns.length;
-    const stats = { q: turns.filter(m => m.role === 'user').length, a: turns.filter(m => m.role === 'assistant' && (m.text || '').trim()).length };
-    document.getElementById('review-summary').textContent = t('reviewPreview', stats);
-    const body = document.getElementById('review-body');
-    const plain = turns.length && typeof conversationPlain === 'function' ? conversationPlain(crosscheckSession) : '';
-    if (body.textContent !== plain) body.textContent = plain;
-  }
+  if (status) status.textContent = crosscheckStatusText();
   const privacy = document.getElementById('crosscheck-privacy');
   if (privacy) privacy.textContent = crosscheckNamed('crosscheckPrivacy', 'crosscheckPrivacyGeneric');
   const confirm = document.getElementById('crosscheck-confirm');
-  if (confirm) {
-    confirm.checked = !!crosscheckConfirm;
-    confirm.disabled = !canReviewCapture();
-  }
+  if (confirm) confirm.checked = !!crosscheckConfirm;
   const confirmLabel = document.getElementById('crosscheck-confirm-label');
   if (confirmLabel) confirmLabel.textContent = t('crosscheckConfirm');
   const promptLabel = document.getElementById('crosscheck-prompt-label');
@@ -2134,11 +2024,7 @@ function renderCrosscheck() {
       </button>`;
     }).join('');
   }
-  const payload = (crosscheckSession && crosscheckSession.ok && typeof reviewPayload === 'function')
-    ? reviewPayload(crosscheckSession, crosscheckPromptStoredFor(kind))
-    : null;
-  const fileOnly = !!(payload && payload.useFile);
-  const sendAllowed = !!(agent && canAutoSend(agent) && !fileOnly && canReviewCapture());
+  const sendAllowed = !!(agent && canAutoSend(agent));
   const sendTog = document.getElementById('crosscheck-send');
   if (sendTog) {
     sendTog.disabled = !sendAllowed;
@@ -2147,9 +2033,9 @@ function renderCrosscheck() {
     if (wrap) wrap.classList.toggle('dim', !sendAllowed);
   }
   const sendLabel = document.getElementById('crosscheck-send-label');
-  if (sendLabel) sendLabel.textContent = fileOnly ? t('fileManual') : !agent || canAutoSend(agent) ? t('dispatchSend') : t('dispatchSendCode');
+  if (sendLabel) sendLabel.textContent = sendAllowed ? t('dispatchSend') : t('dispatchSendCode');
   const go = document.getElementById('crosscheck-go');
-  const sessionReady = canReviewCapture();
+  const sessionReady = !!(crosscheckSession && crosscheckSession.ok);
   if (go) {
     if (!agent) go.textContent = t('crosscheckGoNeed');
     else go.textContent = t((sendAllowed && crosscheckAutoSend) ? 'crosscheckGoSend' : 'crosscheckGo', { name: agent.name });
@@ -2159,13 +2045,16 @@ function renderCrosscheck() {
   }
   const note = document.getElementById('crosscheck-note');
   if (note) {
+    const payload = (crosscheckSession && crosscheckSession.ok && typeof reviewPayload === 'function')
+      ? reviewPayload(crosscheckSession, crosscheckPromptStoredFor(kind))
+      : null;
     note.textContent = (payload && payload.useFile) ? t('crosscheckLong') : t('crosscheckHint');
   }
 }
 
 function runCrosscheck() {
   const note = document.getElementById('crosscheck-note');
-  if (!canReviewCapture()) {
+  if (!crosscheckSession || !crosscheckSession.ok) {
     // Keep the specific reason (empty / unsupported / still reading). "Open a
     // supported conversation" is only right when we never found a source tab.
     if (note) note.textContent = crosscheckStatusText();
@@ -2202,7 +2091,7 @@ function runCrosscheck() {
   }
   chrome.runtime.sendMessage({ type: 'reviewOpen', job, windowId: crosscheckSourceWindowId }, (opened) => {
     if (chrome.runtime.lastError) {
-      if (note) note.textContent = crosscheckNamed('crosscheckError', 'crosscheckErrorGeneric');
+      if (note) note.textContent = t('crosscheckError');
       return;
     }
     const one = (opened && opened[0]) || job;
@@ -2213,8 +2102,6 @@ function runCrosscheck() {
   });
 }
 
-const crosscheckReread = document.getElementById('crosscheck-reread');
-if (crosscheckReread) crosscheckReread.addEventListener('click', captureCrosscheckSource);
 const crosscheckToggle = document.getElementById('crosscheck-toggle');
 if (crosscheckToggle && crosscheckToggle.addEventListener) {
   crosscheckToggle.addEventListener('click', () => setCrosscheckOpen(!crosscheckFloatOpen()));
@@ -2241,7 +2128,6 @@ if (crosscheckPromptEl && crosscheckPromptEl.addEventListener) {
   crosscheckPromptEl.addEventListener('input', () => {
     setCrosscheckPromptStored(crosscheckKind(), crosscheckPromptEl.value);
     persistCrosscheck();
-    renderCrosscheck();
   });
 }
 const crosscheckReset = document.getElementById('crosscheck-reset');
@@ -2320,11 +2206,8 @@ function setDispatchOpen(on) {
   const el = document.getElementById('dispatch-float');
   if (!el) return;
   if (on) setCrosscheckOpen(false);
-  if (on && typeof tpCloseSheets === 'function') tpCloseSheets();
   el.hidden = !on;
-  if (toolShade) toolShade.hidden = !crosscheckFloatOpen() && !dispatchFloatOpen();
   const btn = document.getElementById('dispatch-toggle');
-  if (btn && btn.setAttribute) btn.setAttribute('aria-expanded', String(on));
   if (btn) btn.title = on ? t('dispatchFold') : t('dispatchOpen');
   if (on) renderDispatch();
 }
@@ -2453,7 +2336,7 @@ function renderDispatch() {
         <span class="ord">${idx >= 0 ? idx + 1 : ''}</span>
         <span class="dot" style="background:${a.color}"></span>
         <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</span>
-        <span style="color:var(--muted);font-variant-numeric:tabular-nums">${left == null ? '—' : Math.round(left) + '%'}</span>
+        <span style="color:var(--muted);font-variant-numeric:tabular-nums">${left == null ? '—' : left}</span>
       </button>`;
     }).join('');
   }
@@ -2758,38 +2641,35 @@ if (chrome.storage && chrome.storage.local && chrome.storage.local.get) {
   });
 }
 
-// The page badge (float.js) or Alt+Shift+K opened this panel and wants
+// The page badge (float.js) or Alt+Shift+R opened this panel and wants
 // Cross-check or Dispatch unfolded. Collect it on load, and listen in case the
 // panel was already open. ids dedupe the two paths.
 let lastPanelIntentId = null;
-// The latest trusted quota readings, as the cards show them.
-let quotaViewNow = {};
-
 function applyPanelIntent(it) {
   if (!it || !it.intent || it.id === lastPanelIntentId) return;
   lastPanelIntentId = it.id;
-  // From the badge, an answer's own entry or the shortcut: go to the page the
-  // user is on and read what they pointed at.
-  // `detail` names the check or task that was asked for there, if any.
-  if (it.intent === 'crosscheck') { if (typeof rtArrive === 'function') rtArrive(it.detail || ''); setCrosscheckOpen(true); }
+  if (it.intent === 'crosscheck') setCrosscheckOpen(true);
   else if (it.intent === 'dispatch') setDispatchOpen(true);
-  else if (typeof tpApplyIntent === 'function') tpApplyIntent(it);
 }
-function collectPanelIntent(msg) {
-  if (!chrome.windows || !chrome.windows.getCurrent) return;
-  chrome.windows.getCurrent((w) => {
-    if (chrome.runtime.lastError || !w || (msg && w.id !== msg.windowId)) return;
-    chrome.runtime.sendMessage({ type: 'takePanelIntent', windowId: w.id, id: msg && msg.id }, (it) => {
-      if (!chrome.runtime.lastError) applyPanelIntent(it);
+if (chrome.runtime && chrome.runtime.sendMessage) {
+  try {
+    chrome.runtime.sendMessage({ type: 'takePanelIntent' }, (it) => {
+      void chrome.runtime.lastError;
+      applyPanelIntent(it);
     });
-  });
+  } catch (e) {}
 }
 if (chrome.runtime && chrome.runtime.onMessage && chrome.runtime.onMessage.addListener) {
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'panelIntent') collectPanelIntent(msg);
+    if (!msg || msg.type !== 'panelIntent') return;
+    // Only the panel in the window the badge was clicked in should react.
+    if (msg.windowId == null || !chrome.windows || !chrome.windows.getCurrent) { applyPanelIntent(msg); return; }
+    chrome.windows.getCurrent((w) => {
+      void chrome.runtime.lastError;
+      if (!w || w.id === msg.windowId) applyPanelIntent(msg);
+    });
   });
 }
-if (chrome.runtime && chrome.runtime.sendMessage) collectPanelIntent(null);
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes && changes.uiLang) applyStoredLang(changes.uiLang.newValue);

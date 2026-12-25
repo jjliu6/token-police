@@ -14,8 +14,6 @@ const check = (cond, msg) => { if (!cond) problems.push(msg); };
 
 // --- float.js helpers ---
 const fctx = vm.createContext({ Math, Number, String, Object, Array, isFinite });
-vm.runInContext(readFileSync(resolve(root, 'analytics-normalize.js'), 'utf8'), fctx);
-vm.runInContext(readFileSync(resolve(root, 'agents.js'), 'utf8'), fctx);
 vm.runInContext(readFileSync(resolve(root, 'float.js'), 'utf8'), fctx, { filename: 'float.js' });
 const F = vm.runInContext('globalThis.TPFloat', fctx);
 check(F && typeof F.siteQuotaId === 'function', 'float.js should expose its helpers');
@@ -38,38 +36,7 @@ check(rows.map((r) => r.id).join(',') === 'claude-code,gemini', 'rows skip disab
 check(rows.find((r) => r.best).id === 'gemini', 'the highest remaining quota is flagged');
 check(rows.find((r) => r.id === 'gemini').pct === 72, 'percentages are rounded');
 check(F.quotaRows({}, {}).length === 0, 'no data -> no rows');
-check(F.quotaMenuEmpty({}, {}) === 'none', 'empty badge menu says there is no quota yet');
-check(F.quotaMenuEmpty({ codex: { id: 'codex', scraped_at: Date.now() - 5 * 3600000, limits: [{ label: 'Weekly', percent_left: 40 }] } }, {}) === 'stale',
-  'cached but expired quota must not be described as missing');
 check(F.quotaRows({ gemini: agents.gemini }, {})[0].best === false, 'a single row is not flagged as "most"');
-check(F.ringColor(null) === '#8e98a8', 'unknown remaining uses muted gray');
-check(F.ringColor(12) === '#f07a7a', 'low remaining uses rose');
-check(F.ringColor(32) === '#e7b85a', 'mid remaining uses amber');
-check(F.ringColor(72) === '#45d6a4', 'healthy remaining uses mint');
-const cached = fctx.quotaMapForView({
-  agents: {
-    'claude-code': { scraped_at: Date.now(), limits: [{ label: 'Session (5h)', percent_left: 0 }] },
-    codex: { scraped_at: Date.now() - 3 * 3600000, limits: [{ label: 'Weekly', percent_left: 78 }] },
-    cursor: { scraped_at: Date.now(), limits: [{ label: 'Other Models', percent_left: 91 }] },
-    gemini: { scraped_at: Date.now(), limits: [{ label: 'Current usage', percent_left: 70 }] },
-    'grok-build': { scraped_at: Date.now(), limits: [{ label: 'Weekly (SuperGrok)', percent_left: 80 }] },
-  },
-  analyticsCtl: { seg: { 'grok-build': 1 } },
-});
-const fresh = F.quotaRows(cached, {});
-check(fresh.length === 1 && fresh[0].pct === 0, 'float skips prior accounts, stale, unknown and independent-only meters, not zero');
-
-const floatSource = readFileSync(resolve(root, 'float.js'), 'utf8');
-check(/svg:rect/.test(floatSource) && /core-pct/.test(floatSource), 'badge uses a rounded-square ring with an inset percentage');
-check(/aria-haspopup': 'dialog'/.test(floatSource), 'badge exposes its menu as an accessible dialog');
-
-const windows = F.quotaRows({
-  'claude-code': { limits: [{ percent_left: 90 }, { percent_left: 0 }] },
-  gemini: { limits: [{ percent_left: 60 }] },
-  cursor: { limits: [{ percent_left: 44 }, { pool: 'alt', percent_left: 0 }] },
-}, {});
-check(windows.find(r => r.id === 'claude-code').pct === 0 && windows.find(r => r.id === 'gemini').best && windows.find(r => r.id === 'cursor').pct === 44, 'badge respects binding windows and independent Cursor pool');
-check(!F.quotaRows({ gemini: { limits: [{ percent_left: 0 }] }, codex: { limits: [{ percent_left: 0 }] } }, {}).some((r) => r.best), 'zero is never recommended');
 
 const p = F.clampPos({ right: -50, bottom: 99999 }, 1280, 800);
 check(p.right === 8 && p.bottom === 800 - 52 - 8, 'position is clamped inside the viewport');
@@ -119,38 +86,8 @@ const rich = { isContentEditable: true, textContent: prompt.split('\n').join('')
 check(has(rich, prompt) === true, 'a short multi-line prompt in a rich editor counts as filled');
 check(has({ isContentEditable: true, textContent: 'Review this' }, prompt) === false, 'a partial fill still does not count');
 
-// --- The shortcut next to the shield (redesign) ---
-// What it offers follows what the page shows; it never offers an old answer
-// when the page is blank or still writing, and a running task comes first.
-{
-  const q = F.quickFor;
-  const kind = (look, sel, task, ready) => q(look, sel, task, ready).kind;
-  check(kind({ state: 'ready' }, null, null, false) === 'ready', 'a finished answer offers Cross-check');
-  check(kind({ state: 'ready' }, { text: 'x' }, null, false) === 'selection', 'a selection inside one answer offers a check of the selection');
-  check(kind({ state: 'busy' }, { text: 'x' }, null, false) === 'selection', 'a selection in an earlier answer still counts while a new one is written');
-  const blank = q({ state: 'blank' }, null, null, false);
-  const busy = q({ state: 'busy' }, null, null, false);
-  check(blank.kind === 'blank' && blank.why === 'whyBlank' && !blank.label, 'a blank chat gets a reason and no shortcut');
-  check(busy.kind === 'busy' && busy.why === 'whyBusy' && !busy.label, 'an unfinished answer gets a reason and no shortcut');
-  const unclear = q({ state: 'unclear' }, null, null, false);
-  check(unclear.kind === 'unclear' && unclear.why && unclear.label === 'check', 'an unreadable page gets a reason and keeps the manual way in');
-  check(kind(null, null, null, false) === 'none', 'a page without an adapter offers nothing by itself');
-  check(kind({ state: 'ready' }, { text: 'x' }, { role: 'source', phase: 'waiting' }, false) === 'working', 'a task under way comes before a new one');
-  check(kind({ state: 'ready' }, null, { role: 'source', phase: 'deciding' }, false) === 'done', 'the source page learns that the reply is in');
-  check(kind({ state: 'ready' }, null, { role: 'target', phase: 'waiting' }, false) === 'working', 'the reviewer page waits for its reply');
-  check(kind({ state: 'ready' }, null, { role: 'target', phase: 'waiting' }, true) === 'done', 'and says when the reply is there');
-
-  const shown = F.chipShown;
-  check(shown(0, 'ready', true) === 'yes' && shown(0, 'ready', false) === 'peek', 'smart: shown for a moment, then on hover or focus');
-  check(shown(0, 'working', true) === 'peek', 'smart: a task under way never covers the page');
-  check(shown(1, 'ready', true) === 'no' && shown(1, 'done', true) === 'no', 'shield only: no shortcut');
-  check(shown(2, 'ready', false) === 'yes' && shown(2, 'working', false) === 'yes', 'always: always');
-  for (const k of ['blank', 'busy', 'unclear', 'none']) check(shown(2, k, true) === 'no', `${k}: nothing to tap`);
-}
-
 if (problems.length) {
   console.error('float-test failed:\n- ' + problems.join('\n- '));
   process.exit(1);
 }
 console.log('ok  floating badge helpers, feature-log privacy whitelist, multi-line composer match');
-console.log('ok  the shortcut next to the shield follows the page and the task');

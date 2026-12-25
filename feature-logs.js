@@ -15,8 +15,6 @@ const FEATURE_LOG_FIELDS = {
   promptChars: 'number', useFile: 'boolean', leftover: 'number', kind: 'string',
   targets: 'array', count: 'number', outcome: 'string', durationMs: 'number',
   reason: 'string',
-  // Ask AIs: which task, how far it got, and an id so one step is counted once.
-  task: 'string', stage: 'string', eid: 'string',
 };
 
 function cleanFeatureFields(fields) {
@@ -60,12 +58,8 @@ function logFeature(event, fields) {
   if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return Promise.resolve();
   const entry = makeFeatureEntry(event, fields);
   featureLogQueue = featureLogQueue.then(() => new Promise((resolve) => {
-    chrome.storage.local.get(['featureLogs', 'featureLogOff'], (res) => {
-      // Switched off in Insights: nothing new is written. What is there stays until cleared.
-      if (res && res.featureLogOff === true) { resolve(); return; }
-      const have = (res && res.featureLogs) || [];
-      if (entry.eid && have.some((e) => e && e.eid === entry.eid)) { resolve(); return; }
-      const logs = pruneFeatureLogs([...have, entry], entry.timestamp);
+    chrome.storage.local.get(['featureLogs'], (res) => {
+      const logs = pruneFeatureLogs([...((res && res.featureLogs) || []), entry], entry.timestamp);
       chrome.storage.local.set({ featureLogs: logs }, resolve);
     });
   })).catch(() => {});

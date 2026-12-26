@@ -1231,7 +1231,7 @@
     const url = URL.createObjectURL(blob);
     const d = new Date(now);
     const span = key === 'all' ? 'all' : (key === 'period' ? state.rangeDays : Number(key)) + 'd';
-    const a = h('a', { href: url, download: 'token-police-analytics-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '-' + span + (state.demo ? '-sample' : '') + '.' + kind });
+    const a = h('a', { href: url, download: 'chief-token-officer-analytics-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '-' + span + (state.demo ? '-sample' : '') + '.' + kind });
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "Token Police" },
+  "extName": { "message": "Chief Token Officer" },
   "extDesc": { "message": "Vois d’un coup d’œil le quota restant de Claude Code, Codex, Grok, Cursor, Grok Bot et Gemini." },
   "cmdCrosscheck": { "message": "Contre-expertiser cette conversation" }
 }

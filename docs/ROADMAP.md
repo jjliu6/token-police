@@ -1,6 +1,10 @@
-# Token Police — Shared development roadmap / 共享开发计划
+# Chief Token Officer — Shared development roadmap / 共享开发计划
 
 Last updated: 2026-12-24 (Asia/Singapore). **This is the living execution index**: every coding agent must read and update it following [AGENTS.md](../AGENTS.md). Detailed product decisions, acceptance criteria and estimates: [2026-12-21 product design](product-design/2026-12-21-ui-quota-collection-roadmap.md). This document and design are currently proposed via [#95](https://github.com/jjliu6/token-police/pull/95); work from the latest branch/PR state, not an old copy. Dates are planning estimates, not release promises.
+
+## Brand transition · 2026-12-26
+
+Chief Token Officer (formerly Token Police). Retain the legacy download alias, IndexedDB name, export schema, and browser bridge identifiers. Historical references below use the name at the time.
 
 ## Product guardrails
 

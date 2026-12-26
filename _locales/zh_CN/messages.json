@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "Token Police" },
+  "extName": { "message": "Chief Token Officer" },
   "extDesc": { "message": "一眼查看 Claude Code、Codex、Grok、Cursor、Grok Bot 和 Gemini 的剩余额度。" },
   "cmdCrosscheck": { "message": "交叉评审这段对话" }
 }

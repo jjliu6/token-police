@@ -1,6 +1,6 @@
 {
   "name": "token-police",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "private": true,
   "description": "Chrome (Manifest V3) extension that shows remaining usage for Claude Code, Codex, Grok, Cursor, Grok Bot and Gemini, with local usage analytics and browser-native AI collaboration.",
   "type": "module",
@@ -8,7 +8,7 @@
     "validate": "node scripts/validate.mjs",
     "test": "node scripts/parse-test.mjs && node scripts/content-test.mjs && node scripts/content-submit-test.mjs && node scripts/content-capture-test.mjs && node scripts/update-test.mjs && node scripts/capture-logs-test.mjs && node scripts/analytics-test.mjs && node scripts/pages-test.mjs && node scripts/dispatch-test.mjs && node scripts/conversation-adapters-test.mjs && node scripts/review-test.mjs && node scripts/recovery-r1-test.mjs",
     "build:pages": "node scripts/build-pages.mjs",
-    "build": "web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --ignore-files package.json package-lock.json node_modules scripts dist .gitignore docs .github .cursor AGENTS.md README.md",
+    "build": "web-ext build --filename chief-token-officer-{version}.zip --source-dir . --artifacts-dir dist --overwrite-dest --ignore-files package.json package-lock.json node_modules scripts dist .gitignore docs .github .cursor AGENTS.md README.md",
     "test:preview": "npm run build && node scripts/recovery-r1-browser-test.mjs",
     "start": "web-ext run --source-dir . --target chromium --chromium-binary \"$(command -v google-chrome)\" --ignore-files package.json package-lock.json node_modules scripts dist .gitignore docs .github .cursor"
   },

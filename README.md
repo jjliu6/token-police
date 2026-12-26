@@ -1,13 +1,17 @@
-# Token Police
+# Chief Token Officer
+
+**Your AI team’s CTO.** Formerly Token Police.
+
+Already installed? Replace the contents of your existing extension folder and reload it in Chrome. Keep the same folder and do not uninstall the extension.
 
 Chrome extension for remaining **Claude Code, Codex, Cursor, Grok and Gemini quota** — reset times, burn rate and low-quota alerts in one side panel. No API keys, nothing leaves the browser.
 
-This is the product, not a prompt-shortening guide. Canonical page: <https://token-police.philosophie.ai/en/en/> · 中文 <https://token-police.philosophie.ai/en/zh/> · français <https://token-police.philosophie.ai/en/fr/>.
+Canonical page: <https://token-police.philosophie.ai/en/> · 中文 <https://token-police.philosophie.ai/zh/> · français <https://token-police.philosophie.ai/fr/>.
 
 A Chrome (Manifest V3) browser extension that shows your remaining usage for
 **Claude Code, Codex, Grok, Cursor, Grok Bot and Gemini** at a glance — in one popup.
 
-![The Token Police popup showing quota, resets, and burn-rate for Claude Code, Codex, Grok, Cursor, Grok Bot, and Gemini](docs/dashboard.webp)
+![The Chief Token Officer popup showing quota, resets, and burn-rate for Claude Code, Codex, Grok, Cursor, Grok Bot, and Gemini](docs/dashboard.webp)
 
 <sub>Example popup with sample data.</sub>
 
@@ -19,12 +23,12 @@ A Chrome (Manifest V3) browser extension that shows your remaining usage for
 The version on the button is the one you get. No GitHub account, no git, no build step —
 [download the latest release](https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip),
 unzip it, and load the folder in Chrome. See [Install](#install) below. Every release also ships a
-versioned copy (`token_police-<version>.zip`) on the
+versioned copy (`chief-token-officer-<version>.zip`) on the
 [releases page](https://github.com/jjliu6/token-police/releases) if you want to keep
 several versions around.
 
 **Not a GitHub person?** The same download plus step-by-step install instructions live on the
-[product landing page](https://token-police.philosophie.ai/en/) — send that link to
+[product landing page](https://token-police.philosophie.ai/) — send that link to
 anyone who just wants the extension. It shows the same latest version as the button above.
 
 <sub>Want the newest unreleased code instead? Grab the
@@ -51,14 +55,14 @@ it installs the same way, just with a few extra development files in the folder.
 - If a refresh can't read a page (usually because you're signed out), the card says so and links straight to that product's usage page.
 - The bottom of the panel shows the **installed version** (e.g. `v1.2.1`). Once a day it asks GitHub which
   release is the newest; when there is a newer one, that line turns into a **"New version vX.Y.Z available — download ↗"**
-  link to the [landing page](https://token-police.philosophie.ai/en/). That check is the only network request
+  link to the [landing page](https://token-police.philosophie.ai/). That check is the only network request
   the extension makes — it carries no account or usage data — and you can turn it off in ⚙.
 - No API and no account linking — it reads the numbers straight off each tool's own usage page that you're already logged into.
 - Everything stays local in your browser (`chrome.storage.local`). Your usage data is never sent to any server.
 - **Floating badge** (on by default, switch in ⚙): a small draggable shield on ChatGPT, Claude, Grok, Gemini and Cursor pages. Its ring is the current site's remaining quota; click it for every tracked quota plus **Cross-check** and **Dispatch**, which open the side panel already unfolded. The move reminder also pops out of the badge with one concrete activity (Done / In 15 min). It lives in a closed Shadow DOM and adds no site permissions. **Alt+Shift+K** opens Cross-check from any tab (change it at `chrome://extensions/shortcuts`).
 - **Feature log** (local only): which features you use and how each auto-fill / auto-send ended (sent, no effect, prompt lost…). Never stores prompt or conversation text. Export it as JSON from the Logs view.
-- **Dispatch** (footer): type a prompt, pick Chat vs Code, tick one or more destinations, and open them as real Chrome tabs with the prompt pre-filled. **Chat** opens Claude (`claude.ai/new`), ChatGPT (`chatgpt.com/`), Grok, and Gemini. **Code** opens Claude Code (`claude.ai/code`), Codex Cloud (`chatgpt.com/codex`), Cursor Agents, and Grok Build (`grok.com` in Build mode). Grok Bot stays quota-only (grayed out). Claude Code is the only official query-param prefill; the rest script-fill. By default the prompt is only pre-filled, **not sent** — an optional per-panel **Auto-send** toggle (off by default, Chat targets only for now) will actually submit and use quota. Auto-dispatch skips anyone under 15% remaining. An optional **Tile windows side by side** toggle (off by default) opens each destination as its own window laid out to fill the screen — 2 as columns, 3 as one big window plus two stacked, 4 as a 2×2 grid — so you can watch every AI answer at once instead of flipping between tabs.
-- **Cross-check** (footer): from the **current tab** (ChatGPT, Claude, Grok, Gemini, Codex, Cursor Agents), hand the transcript to a second AI of the **same kind** — chat sources only offer chat reviewers, coding sources only offer coding reviewers. Two explicit reviewer modes: **System recommend** (default — the matching-kind reviewer with the most remaining quota) and **Pick myself**. Chat and coding each have their own default review instruction. **Prefill by default** — an optional **Auto-send** toggle (off by default, Chat targets only, same `canAutoSend()` gate as Dispatch) will actually submit and use quota. Coding reviewers stay prefill-only. Long sessions download `conversation.md` instead of stuffing the composer. It does not call a model API or render the reviewer's findings.
+- **Dispatch** (Ask AIs → Ask multiple AIs): type a prompt, pick Chat vs Code, tick one or more destinations, and open them as real Chrome tabs with the prompt pre-filled. **Chat** opens Claude (`claude.ai/new`), ChatGPT (`chatgpt.com/`), Grok, and Gemini. **Code** opens Claude Code (`claude.ai/code`), Codex Cloud (`chatgpt.com/codex`), Cursor Agents, and Grok Build (`grok.com` in Build mode). Grok Bot stays quota-only (grayed out). Claude Code is the only official query-param prefill; the rest script-fill. By default the prompt is only pre-filled, **not sent** — an optional per-panel **Auto-send** toggle (off by default, Chat targets only for now) will actually submit and use quota. Auto-dispatch skips anyone under 15% remaining. An optional **Tile windows side by side** toggle (off by default) opens each destination as its own window laid out to fill the screen — 2 as columns, 3 as one big window plus two stacked, 4 as a 2×2 grid — so you can watch every AI answer at once instead of flipping between tabs.
+- **Cross-check** (Ask AIs → Second opinion): from the **current tab** (ChatGPT, Claude, Grok, Gemini, Codex, Cursor Agents), hand the transcript to a second AI of the **same kind** — chat sources only offer chat reviewers, coding sources only offer coding reviewers. Two explicit reviewer modes: **System recommend** (default — the matching-kind reviewer with the most remaining quota) and **Pick myself**. Chat and coding each have their own default review instruction. **Prefill by default** — an optional **Auto-send** toggle (off by default, Chat targets only, same `canAutoSend()` gate as Dispatch) will actually submit and use quota. Coding reviewers stay prefill-only. Long sessions download `conversation.md` instead of stuffing the composer. It does not call a model API or render the reviewer's findings.
 
 ## Install
 
@@ -74,6 +78,8 @@ it installs the same way, just with a few extra development files in the folder.
 6. Click the toolbar icon. The dashboard opens in the **side panel** so it stays visible while Refresh scrapes.
 7. Click **Refresh** (or open a product's usage page in a normal tab) to populate the data.
 8. The dashboard defaults to **English**. The header shows **FR**, **EN** and **中文** as three buttons — click one to switch; the choice is stored locally (`uiLang`) and does not follow Chrome's UI language.
+
+**Upgrading from Token Police?** Keep your original folder and Chrome profile. Do not remove the extension. Older builds may report “up to date” even when a newer ZIP is available. Check the release page directly.
 
 To update later: when the bottom of the panel says a new version is available (or the version on the
 Download button above is higher than the `vX.Y.Z` at the bottom of your panel), download the zip again,
@@ -102,7 +108,7 @@ The extension is zero-dependency vanilla JS. The only tooling is dev-time
 helpers for validating and packaging it (installed with `npm install`).
 
 - `npm run validate` — check the manifest is valid MV3 and every referenced script parses.
-- `npm run build` — package the extension into `dist/token_police-<version>.zip`.
+- `npm run build` — package the extension into `dist/chief-token-officer-<version>.zip`.
 - `npm start` — launch Chrome with the extension loaded for interactive testing (uses `web-ext run -t chromium`).
 - After editing `icons/token-police.svg`, run `python3 scripts/render-icons.py`. If the mark changed, also run `python3 scripts/build-og-image.py` (both need Pillow; the icon script also needs cairosvg).
 

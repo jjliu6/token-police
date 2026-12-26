@@ -115,12 +115,22 @@ function quotaSurface() {
   return false;
 }
 
+// Refresh tabs are marked with cawrefresh. Claude and Grok often rewrite the
+// address after document_idle, so remember the scrape identity for this load.
+let scrapeTabKnown = /(?:\?|&)cawrefresh(?:=|&|$)/.test(
+  (typeof location !== 'undefined' && location.search) || '',
+);
 function scrapeTab() {
-  return /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '');
+  if (scrapeTabKnown) return true;
+  return /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '')
+    || /(?:\?|&)cawrefresh(?:=|&|$)/.test((typeof location !== 'undefined' && location.search) || '');
 }
 // Claude sometimes drops the #settings/usage part while a refresh tab loads.
 function claudeUsageRoute() {
-  return /settings\/usage/i.test(L().hash || '') || /^\/settings\/usage(\/|$)/.test(L().pathname || '') || scrapeTab();
+  return /settings\/usage/i.test(L().hash || '')
+    || /settings\/usage/i.test((typeof location !== 'undefined' && location.hash) || '')
+    || /^\/settings\/usage(\/|$)/.test(L().pathname || '')
+    || scrapeTab();
 }
 
 // Text a person typed, or is typing, is theirs. Take it out of what is parsed.
@@ -292,10 +302,11 @@ function storageSet(obj) {
 }
 
 function captureTrigger() {
-  const m = (L().search || '').match(/[?&]cawtrigger=([^&]+)/);
+  const search = `${L().search || ''}&${(typeof location !== 'undefined' && location.search) || ''}`;
+  const m = search.match(/[?&]cawtrigger=([^&]+)/);
   if (m && decodeURIComponent(m[1]) === 'automatic') return 'automatic';
   if (m && decodeURIComponent(m[1]) === 'manual') return 'manual';
-  if (/(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '')) return 'manual';
+  if (scrapeTab() || /(?:\?|&)cawrefresh(?:=|&|$)/.test(search)) return 'manual';
   return 'page';
 }
 
@@ -308,12 +319,13 @@ function pageAgentIds() {
   const h = L().hostname;
   const p = L().pathname || '';
   const q = L().search || '';
-  if (h.includes('claude.ai') && (p.startsWith('/new') || /settings\/usage/i.test(L().hash || ''))) return ['claude-code'];
-  if (h.includes('chatgpt.com') && (p.includes('/settings/usage') || p.includes('/codex/cloud/settings/analytics'))) return ['codex'];
-  if (h.includes('grok.com') && /[?&]_s=usage/.test(q)) return ['grok-build'];
+  if (h.includes('claude.ai') && (p.startsWith('/new') || /settings\/usage/i.test(L().hash || '') || scrapeTab())) return ['claude-code'];
+  if (h.includes('chatgpt.com') && (p.includes('/settings/usage') || p.includes('/codex/cloud/settings/analytics') || scrapeTab())) return ['codex'];
+  if (h.includes('grok.com') && (/[?&]_s=usage/.test(q) || scrapeTab())) return ['grok-build'];
   if (h.includes('cursor.com') && p.includes('/dashboard/spending')) return ['cursor', 'grok-bot'];
+  if (h.includes('cursor.com') && scrapeTab() && !p.includes('/dashboard/usage')) return ['cursor', 'grok-bot'];
   if (h.includes('cursor.com') && p.includes('/dashboard/usage')) return ['cursor'];
-  if (h.includes('gemini.google.com') && p.includes('/usage')) return ['gemini'];
+  if (h.includes('gemini.google.com') && (p.includes('/usage') || scrapeTab())) return ['gemini'];
   return [];
 }
 
@@ -426,8 +438,7 @@ function ensureClaudeUsageView() {
   if (!inTopFrame()) return;
   const host = (L().hostname || '');
   if (!host.includes('claude.ai')) return;
-  const scrape = /(?:\?|&)cawrefresh(?:=|&|$)/.test(L().search || '')
-    || /(?:\?|&)cawrefresh(?:=|&|$)/.test(location.search || '');
+  const scrape = scrapeTab();
   const want = scrape || /settings\/usage/i.test(L().hash || '');
   if (!want) return;
   try {
@@ -475,7 +486,7 @@ function save(a, done) {
 }
 
 function closeIfAuto() {
-  if ((L().search || '').includes('cawrefresh')) {
+  if (scrapeTab() || (L().search || '').includes('cawrefresh')) {
     try { chrome.runtime.sendMessage({ type: 'closeMe' }); } catch (e) {}
   }
 }
@@ -851,10 +862,10 @@ function isDispatchSurface() {
   if (h.includes('cursor.com') && /^\/agents(\/|$)/.test(p)) return true;
   if (h.includes('gemini.google.com') && /^\/app(\/|$)/.test(p)) return true;
   if (h.includes('claude.ai') && /^\/code(\/|$)/.test(p)) return true;
-  if (h.includes('claude.ai') && /^\/new(\/|$)/.test(p) && !/settings\/usage/.test(hash)) return true;
+  if (h.includes('claude.ai') && /^\/new(\/|$)/.test(p) && !/settings\/usage/.test(hash) && !scrapeTab()) return true;
   if (h.includes('chatgpt.com') && /\/codex(\/|$)/.test(p) && !p.includes('/settings')) return true;
   if (h.includes('chatgpt.com') && !p.includes('/codex') && !p.includes('/auth') && !p.includes('/settings')) return true;
-  if (h.includes('grok.com') && !/[?&]_s=usage/.test(q)) return true;
+  if (h.includes('grok.com') && !/[?&]_s=usage/.test(q) && !scrapeTab()) return true;
   return false;
 }
 
@@ -897,9 +908,10 @@ function beginUsageWatch() {
     obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     iv = setInterval(() => {
       usageWatchTicks++;
-      // A redirect can clear the hash after document_idle. Retry once, only
-      // on tabs created by the extension, never on a user's chat.
-      if (usageWatchTicks === 3 && captureTrigger() !== 'page') ensureClaudeUsageView();
+      // Claude's SPA can drop #settings/usage more than once while a refresh
+      // tab loads. Keep putting it back on scrape tabs only, never on a chat
+      // the user opened.
+      if (captureTrigger() !== 'page' || scrapeTab()) ensureClaudeUsageView();
       tryOnce();
       if (!done && usageWatchTicks > USAGE_WATCH_TICKS) {
         done = true;
@@ -921,6 +933,7 @@ function askScrapeInfo() {
       let u = null;
       try { u = new URL(info.url); } catch (e) { return; }
       scrapeOverride = u;
+      if (/(?:\?|&)cawrefresh(?:=|&|$)/.test(u.search || '')) scrapeTabKnown = true;
       if (isDispatchSurface()) { scrapeOverride = null; return; }
       beginUsageWatch();
     });
@@ -950,7 +963,7 @@ function resetOverlayWatch() {
 function watchUsageNavigation() {
   let active = usageRoute();
   function sync() {
-    if (scrapeOverride || captureTrigger() !== 'page') return;
+    if (scrapeOverride || scrapeTab() || captureTrigger() !== 'page') return;
     const next = usageRoute();
     if (next === active) return;
     active = next;
@@ -971,8 +984,27 @@ if (inTopFrame() && /^(claude\.ai|grok\.com)$/.test(location.hostname) &&
     captureTrigger() === 'page' && typeof window !== 'undefined' && window.addEventListener) {
   watchUsageNavigation();
 }
-if (!isDispatchSurface()) beginUsageWatch();
-else askScrapeInfo();
+function learnScrapeTab() {
+  if (!inTopFrame() || scrapeTabKnown || typeof URL !== 'function') return;
+  try {
+    chrome.runtime.sendMessage({ type: 'scrapeInfo' }, (info) => {
+      void chrome.runtime.lastError;
+      if (!info || !info.url) return;
+      let u = null;
+      try { u = new URL(info.url); } catch (e) { return; }
+      if (!/(?:\?|&)cawrefresh(?:=|&|$)/.test(u.search || '')) return;
+      scrapeTabKnown = true;
+      scrapeOverride = u;
+      ensureClaudeUsageView();
+      if (!done) tryOnce();
+    });
+  } catch (e) {}
+}
+
+if (!isDispatchSurface()) {
+  beginUsageWatch();
+  if ((location.hostname || '').includes('claude.ai')) learnScrapeTab();
+} else askScrapeInfo();
 
 function isFillableComposer(el) {
   if (!el) return false;
@@ -1058,8 +1090,8 @@ function findComposer() {
 
 // `guard` protects a draft that is not ours: { on: true, draft: false }. On the
 // first write into a box, text that is already there — or that the site puts
-// back when the box is focused — stays, and guard.draft says so. Once this
-// script has written, what is in the box came from it, and retries go on.
+// back when the box is focused — stays, and guard.draft says so. A delayed
+// in-place retry must re-arm this check because the user may have edited the text.
 function fillComposer(prompt, guard) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
@@ -1520,7 +1552,10 @@ function handleInPlaceFill(text) {
       if (el.isConnected !== false && composerHasPrompt(el, text)) {
         resolve({ ok: true, reason: null });
       } else {
+        // A draft may appear during the 120ms confirmation window, even on a new node.
+        guard.on = true;
         const retryEl = fillComposer(text, guard);
+        if (guard.draft) return resolve({ ok: false, reason: 'draft_kept' });
         setTimeout(() => {
           if (retryEl && retryEl.isConnected !== false && composerHasPrompt(retryEl, text)) {
             resolve({ ok: true, reason: null });

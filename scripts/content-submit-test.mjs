@@ -194,6 +194,19 @@ for (const kind of ['draft', 'restored', 'empty', 'rich-draft']) {
   sim.attachMarkdownFile = () => false;
   sim.claimDispatchFill = () => calls.push('claim');
   sim.reportFill = (outcome) => calls.push('report:' + outcome);
+  if (kind === 'empty') {
+    // Edit between Bring Back and its delayed confirmation. No retry may overwrite the edit.
+    const result = sim.handleInPlaceFill('First reply');
+    check(read() === 'First reply', 'in-place prefill writes once');
+    box.value = 'My new draft';
+    for (const [id, timer] of timers) {
+      timers.delete(id);
+      timer.fn();
+    }
+    check((await result).reason === 'draft_kept' && read() === 'My new draft', 'late draft survives in-place retry');
+    box.value = '';
+    calls.length = 0;
+  }
   sim.onDispatchFill({ type: 'dispatchFill', prompt: 'Review', send: true });
   for (let i = 0; timers.size && i < 100; i++) {
     const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0];

@@ -164,6 +164,10 @@ export default {
     "closeImage": "关闭预览"
   },
   "demo": {
+    "flowPlay": "播放演示",
+    "flowPause": "暂停",
+    "flowResume": "继续播放",
+    "flowReplay": "再看一遍",
     "person": "你",
     "priceRole": "建议定价 49 美元",
     "criticRole": "核实付费意愿",

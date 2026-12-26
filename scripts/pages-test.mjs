@@ -57,7 +57,7 @@ try {
   assert.ok(en.includes('<title>Chief Token Officer —'));
   assert.ok(en.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'en page links to /zh/');
   assert.ok(en.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'en page links to /fr/');
-  assert.ok(en.includes('src="/shot-panel-en.png"') && en.includes('src="/install-demo-en.webm"'), 'en assets');
+  assert.ok(en.includes('src="/shot-panel-en.png"') && !en.includes('install-demo-'), 'en assets');
   assert.ok(!en.includes('location.replace'), '/en/ has no redirect script');
 
   // Root = English + redirect script.
@@ -75,13 +75,13 @@ try {
   assert.ok(zh.includes('<meta property="og:locale" content="zh_CN">'));
   assert.ok(zh.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'zh page links to /en/');
   assert.ok(zh.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'zh page links to /fr/');
-  assert.ok(zh.includes('src="/shot-panel-zh.png"') && zh.includes('src="/install-demo-zh.webm"'), 'zh assets');
+  assert.ok(zh.includes('src="/shot-panel-zh.png"') && !zh.includes('install-demo-'), 'zh assets');
   assert.ok(zh.includes('<h2>准备好了？完全免费。</h2>'), 'body text translated');
   assert.ok(zh.includes('<span class="hl">CTO。</span>'), 'inline HTML translations kept their tags');
   assert.ok(!zh.includes('Ready? It\'s free.'), 'no English body text left on /zh/');
   assert.ok(en.includes('New in v1.5'), 'en dispatch section');
   assert.ok(en.includes('Filled in, not sent.'), 'en dispatch prefill promise');
-  assert.ok(en.includes('src="/dispatch-composer.png"') && en.includes('src="/dispatch-board.png"'), 'en dispatch screenshots');
+  for (const page of [en, zh]) assert.doesNotMatch(page, /dispatch-(composer|board)[.]png|demo-video/);
   assert.ok(zh.includes('v1.5 新增'), 'zh dispatch eyebrow');
   assert.ok(zh.includes('只填进去，不替你发出去'), 'zh dispatch prefill promise');
   assert.ok(zh.includes('「指派」会替我发出去吗？'), 'zh dispatch FAQ');
@@ -96,7 +96,7 @@ try {
   assert.ok(fr.includes('<meta property="og:locale" content="fr_FR">'));
   assert.ok(fr.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'fr page links to /en/');
   assert.ok(fr.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'fr page links to /zh/');
-  assert.ok(fr.includes('src="/shot-panel-en.png"') && fr.includes('src="/install-demo-en.webm"'), 'fr reuses English screenshots');
+  assert.ok(fr.includes('src="/shot-panel-en.png"') && !fr.includes('install-demo-'), 'fr reuses English screenshots');
   assert.ok(fr.includes('<h2>Prêt ? C’est gratuit.</h2>') || fr.includes('<h2>Prêt ? C&rsquo;est gratuit.</h2>') || fr.includes("Prêt ? C’est gratuit."), 'fr body text translated');
   assert.ok(fr.includes('<span class="hl">CTO</span> de ton équipe IA.'), 'fr inline HTML translations kept their tags');
   assert.ok(!fr.includes('Ready? It\'s free.'), 'no English body text left on /fr/');

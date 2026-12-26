@@ -199,10 +199,6 @@
   .install-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 40px; align-items: start; margin-top: 36px; }
   .install-main { min-width: 0; }
   .demo { margin: 0; min-width: 0; position: sticky; top: 84px; }
-  .demo .vid { position: relative; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); box-shadow: var(--shadow); background: #fff; cursor: zoom-in; }
-  .demo video { display: block; width: 100%; height: auto; }
-  .demo figcaption { font-size: 13.5px; color: var(--fg-faint); margin-top: 10px; }
-  .demo .lead-in { font-size: 15px; color: var(--fg-muted); margin: 0 0 10px; }
   @media (max-width: 960px) { .install-grid { grid-template-columns: minmax(0, 1fr); } .demo { position: static; } }
   .note { margin-top: 22px; background: var(--accent-soft); border-radius: var(--radius); padding: 16px 20px; font-size: 14.5px; color: var(--fg); border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); }
   .note b { color: var(--accent-strong); }
@@ -376,18 +372,8 @@
   <div class="wrap">
     <span class="eyebrow" data-i18n="dispatch.eyebrow">New in v1.5 · Dispatch</span>
     <h2 data-i18n="dispatch.h2">One prompt, opened in all of them.</h2>
-    <p class="lead" data-i18n="dispatch.lead">The Dispatch button in the footer opens a composer. Tick Chat or Code and they come up as real Chrome tabs with the prompt already filled in. You still hit Send yourself. Auto-send is optional — and it does spend quota.</p>
-    <div class="mascot-grid">
-      <div class="mascot-shots">
-        <figure>
-          <div class="shot"><img src="/dispatch-composer.png" width="840" height="1520" alt="Dispatch composer in the side panel: a prompt, Chat and Code chips, and an Open button" loading="lazy"></div>
-          <figcaption data-i18n="dispatch.cap1">Type a prompt, pick Chat or Code, tick where it goes.</figcaption>
-        </figure>
-        <figure>
-          <div class="shot"><img src="/dispatch-board.png" width="840" height="1520" alt="Dispatch board listing three opened agent tabs so you can jump back" loading="lazy"></div>
-          <figcaption data-i18n="dispatch.cap2">A tab list. Click a card to jump back.</figcaption>
-        </figure>
-      </div>
+    <p class="lead" data-i18n="dispatch.lead">Open Ask AIs and choose the first task. Select Chat or Code, pick destinations and enter your prompt. Review it before sending. Optional auto-send uses quota.</p>
+    <div>
       <div>
         <ul class="checks">
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="dispatch.1"><b>Filled in, not sent.</b> Each tab opens with the prompt in the composer. You confirm Send or Start task on that site. Chat can opt into auto-send; Code always stays fill-only.</span></li>
@@ -475,13 +461,8 @@
     <div class="note" data-i18n-html="install.note"><b>Why “Developer mode”?</b> Chrome calls any extension loaded from a folder a “developer” extension. Nothing here needs coding — it's just how Chrome installs extensions outside its store.</div>
     </div>
       <figure class="demo">
-        <p class="lead-in" data-i18n="install.demoLead">Steps 3 and 4, as they look in Chrome (loops every 12 s):</p>
-        <div class="vid">
-          <video id="demo-video" autoplay muted loop playsinline preload="metadata" poster="/install-demo-{{assetLang}}-poster.png" width="1600" height="650">
-            <source src="/install-demo-{{assetLang}}.webm" type="video/webm">
-          </video>
-        </div>
-        <figcaption data-i18n="install.demoCap">Recorded in a real Chrome. Click the video to view it full-screen. The folder picker will be your operating system's own dialog, so it looks a little different.</figcaption>
+        <h3 data-i18n="install.demoLead">Already using Token Police?</h3>
+        <p data-i18n="install.demoCap">Keep your Chrome profile and original extension folder. Replace the files inside it, then click Reload on the existing extension at chrome://extensions. Do not uninstall. Older versions may incorrectly say they are up to date.</p>
       </figure>
     </div>
   </div>
@@ -620,13 +601,6 @@ document.querySelectorAll('.langs a').forEach((a) => {
     a.href = a.pathname + location.hash;
   });
 });
-// Click the install demo to watch it full-screen (it's small inside the right-hand column).
-document.querySelector('.demo .vid').addEventListener('click', () => {
-  const v = document.getElementById('demo-video');
-  if (document.fullscreenElement) { document.exitFullscreen(); return; }
-  (v.requestFullscreen || v.webkitEnterFullscreen || function () {}).call(v);
-});
-
 /* =====================================================================
    2) Live release info. The download link itself never needs updating
       (GitHub's /releases/latest/download/ URL always serves the newest

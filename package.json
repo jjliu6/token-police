@@ -1,6 +1,6 @@
 {
   "name": "token-police",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "private": true,
   "description": "Chrome (Manifest V3) extension that shows remaining usage for Claude Code, Codex, Grok, Cursor, Grok Bot and Gemini, with local usage analytics and browser-native AI collaboration.",
   "type": "module",

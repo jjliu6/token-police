@@ -194,6 +194,27 @@ try {
   await panel.waitForSelector('#grid .card');
 
   assert.equal(await panel.locator('[data-i18n="brand"]').innerText(), 'Chief Token Officer');
+  // Exercise the panel binding, not just the version comparator.
+  await setStore({ checkUpdates: true });
+  await panel.waitForFunction(() => document.querySelector('.ver-foot').innerText.includes('已是最新'));
+  const longPlan = 'Enterprise-' + 'P'.repeat(70);
+  await panel.setViewportSize({ width: 320, height: 480 });
+  await setStore({
+    agents: { ...normalAgents, codex: { ...normalAgents.codex, plan: longPlan } },
+    updateCheck: { latest: '999.0.0' },
+  });
+  await panel.waitForSelector('.ver-foot span a');
+  assert.match(await panel.innerText('.ver-foot span'), /999[.]0[.]0/);
+  assert(await panel.evaluate(() => {
+    const stage = document.querySelector('#stage');
+    return stage.scrollWidth <= stage.clientWidth + 1 &&
+      document.querySelector('[data-agent="codex"] .name-text').clientWidth > 25;
+  }), 'Long plan must leave room for the platform');
+  await setStore({ agents: normalAgents, updateCheck: { latest: version } });
+  await panel.waitForSelector('.ver-foot span a', { state: 'detached' });
+  await setStore({ updateCheck: { failedAt: now } });
+  await panel.waitForFunction(() => document.querySelector('.ver-foot').innerText.includes('检查更新失败'));
+  await setStore({ checkUpdates: false, updateCheck: null });
   const checkLayout = async (label, width, height = 860) => {
     await panel.setViewportSize({ width, height });
     const res = await panel.evaluate(() => {
@@ -283,11 +304,14 @@ try {
 
   // Share compact SVG icon stays SVG across EN/FR/ZH, opens modal with packaged preview, Esc returns focus
   assert.equal(await panel.locator('#share svg').count(), 1, 'Share button must keep its SVG icon after language switch');
+  await panel.setViewportSize({ width: 320, height: 480 });
   await panel.focus('#share');
   await panel.keyboard.press('Enter');
   await panel.waitForSelector('#share-overlay:not([hidden])');
   assert.equal(await panel.evaluate(() => document.activeElement.id), 'share-close');
   assert.match(await panel.innerText('#share-url'), /^https:\/\/token-police\.philosophie\.ai\/fr\/$/);
+  await panel.waitForFunction(() => document.querySelector('#share-shot').naturalWidth > 0);
+  assert(await panel.evaluate(() => document.querySelector('#share-copy').getBoundingClientRect().bottom <= innerHeight));
   await panel.keyboard.press('Escape');
   assert.equal(await panel.evaluate(() => document.activeElement.id), 'share');
   console.log('ok  Layout sweep (320–600px, EN/ZH/FR, light/dark, normal/error/edge/settings) & Share SVG');

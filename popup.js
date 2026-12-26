@@ -354,7 +354,7 @@ function renderQuotaCard(card) {
   const brandColor = card.color || '#6fe0bc';
 
   const headRight = card.plan
-    ? `<span class="plan">${esc(card.plan)}</span>`
+    ? `<span class="plan" title="${esc(card.plan)}">${esc(card.plan)}</span>`
     : (card.best ? `<span class="best-pill">${currentLang() === 'zh' ? '充裕' : 'Best'}</span>` : '');
 
   const series = (card.row && card.selected && typeof quotaHistory === 'function')
@@ -483,9 +483,11 @@ function computeHairPct(cards) {
 function renderQuotasView() {
   const cards = evaluateAllQuotas(ui.store).filter((c) => c.enabled !== false);
   const paused = !!(ui.store.analyticsCtl && ui.store.analyticsCtl.paused);
-  const ver = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '1.9.3';
+  const ver = chrome.runtime.getManifest().version;
   const upd = ui.store.updateCheck;
-  const hasNewer = upd && upd.latest && typeof updateAvailable === 'function' && updateAvailable(ver, upd.latest);
+  const hasNewer = ui.store.checkUpdates !== false && updateAvailable(upd, ver);
+  const updateLabel = ui.store.checkUpdates === false ? 'updatesOff'
+    : upd?.failedAt ? 'updateFailed' : upd?.latest ? 'upToDate' : 'updatePending';
 
   let mascotHtml = '';
   if (ui.store.showHair !== false) {
@@ -514,7 +516,7 @@ function renderQuotasView() {
     <div id="grid" class="quota-grid">${cards.map(renderQuotaCard).join('')}</div>
     ${mascotHtml}
     <div class="ver-foot">
-      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t('upToDate'))} · ${esc(paused ? t('recordingOff') : t('recordingOn'))}</span>
+      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t(updateLabel))} · ${esc(paused ? t('recordingOff') : t('recordingOn'))}</span>
       <a href="${esc(SHARE_URLS[currentLang()] || SHARE_URLS.en)}" target="_blank" rel="noopener">token-police.philosophie.ai ↗</a>
     </div>
   </div>`;
@@ -839,7 +841,7 @@ function renderAskView() {
     ${editorHtml}
 
     <details>
-      <summary>${esc(t('previewExact', { n: built.chars || 0 }))}</summary>
+      <summary id="task-count">${esc(t('previewExact', { n: built.chars || 0 }))}</summary>
       <div id="task-preview" class="contentbox" style="margin-top:6px">${esc(built.text || '')}</div>
     </details>
 
@@ -1674,6 +1676,10 @@ function wireStaticListeners() {
       const built = buildTaskPayload(ui.task, currentLang(), customs);
       const prev = document.getElementById('task-preview');
       if (prev) prev.textContent = built.text || '';
+      const count = document.getElementById('task-count');
+      if (count) count.textContent = t('previewExact', { n: built.chars || 0 });
+      const copy = document.querySelector('[data-act="copyTask"]');
+      if (copy) copy.disabled = !built.ok;
       const go = document.getElementById('task-open-btn');
       if (go) go.disabled = !canExecuteTask(built, getTaskCandidates());
     } else if (el.id === 'code-repo' && ui.task) { ui.task.repo = el.value; }

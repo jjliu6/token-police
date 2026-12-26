@@ -1090,8 +1090,8 @@ function findComposer() {
 
 // `guard` protects a draft that is not ours: { on: true, draft: false }. On the
 // first write into a box, text that is already there — or that the site puts
-// back when the box is focused — stays, and guard.draft says so. Once this
-// script has written, what is in the box came from it, and retries go on.
+// back when the box is focused — stays, and guard.draft says so. A delayed
+// in-place retry must re-arm this check because the user may have edited the text.
 function fillComposer(prompt, guard) {
   // Always return the filled element or null (never false) — callers submit
   // what comes back, so a mixed boolean/element return is a foot-gun.
@@ -1552,7 +1552,10 @@ function handleInPlaceFill(text) {
       if (el.isConnected !== false && composerHasPrompt(el, text)) {
         resolve({ ok: true, reason: null });
       } else {
+        // A draft may appear during the 120ms confirmation window, even on a new node.
+        guard.on = true;
         const retryEl = fillComposer(text, guard);
+        if (guard.draft) return resolve({ ok: false, reason: 'draft_kept' });
         setTimeout(() => {
           if (retryEl && retryEl.isConnected !== false && composerHasPrompt(retryEl, text)) {
             resolve({ ok: true, reason: null });

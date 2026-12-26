@@ -160,25 +160,40 @@ try {
     gemini: { id: 'gemini', scraped_at: now, quota_at: now, limits: [lim('Weekly', 100, 'in 6 days')] },
   };
 
+  const makeHist = (id, label, pts) => pts.map(([hoursAgo, pct]) => ({
+    id, label, t: now - hoursAgo * 3600000, pct,
+  }));
+  const demoHistory = [
+    ...makeHist('claude-code', 'Weekly (All models)', [[96, 86], [72, 74], [48, 61], [24, 49], [6, 41], [0, 37]]),
+    ...makeHist('codex', '5-hour limit', [[4, 88], [3, 66], [2, 45], [1, 24], [0, 12]]),
+    ...makeHist('grok-build', 'Weekly (SuperGrok)', [[96, 92], [72, 84], [48, 76], [24, 66], [6, 59], [0, 56]]),
+    ...makeHist('cursor', 'Cursor Models', [[120, 96], [96, 94], [72, 91], [48, 88], [24, 85.4], [0, 82.78]]),
+    ...makeHist('grok-bot', 'Weekly', [[72, 68], [48, 52], [24, 34], [6, 19], [0, 12]]),
+    ...makeHist('gemini', 'Weekly', [[96, 95], [72, 92], [48, 88], [24, 83], [6, 80], [0, 78]]),
+  ];
+
   await setStore({
     autoRefresh: false, checkUpdates: false, showHair: true, floatBadge: true,
-    uiLang: 'zh', uiTheme: 'light', agents: normalAgents, latestAttempts: {},
+    uiLang: 'zh', uiTheme: 'dark', agents: normalAgents, history: demoHistory, latestAttempts: {},
+    sitAt: now - 35 * 60000,
     tpActivityCfg: { paused: false, retentionDays: 90, startedAt: now - 25 * 86400000, pauses: [] },
     featureLogs: [
       { timestamp: now - 3600000, eid: 'ev1', event: 'task_prepared', task: 'second', stage: 'prefilled', source: 'chatgpt', agent: 'grok-build' },
+      { timestamp: now - 7200000, eid: 'ev1b', event: 'task_prepared', task: 'facts', stage: 'prefilled', source: 'claude-chat', agent: 'gemini' },
       { timestamp: now - 86400000 * 2, eid: 'ev2', event: 'bring_back', task: 'second', stage: 'returned', source: 'chatgpt', agent: 'gemini' },
       { timestamp: now - 86400000 * 5, eid: 'ev3', event: 'task_prepared', task: 'continue', stage: 'prefilled', source: 'claude-chat', agent: 'gemini' },
+      { timestamp: now - 86400000 * 9, eid: 'ev4', event: 'task_prepared', task: 'code', stage: 'prefilled', source: 'codex', agent: 'cursor' },
     ],
   });
 
   // -------------------------------------------------------------------------
-  // 1. Panel Visual & Responsive Sweep (320 / 360 / 388 / 480 / 600px + Settings)
+  // 1. Panel Visual & Responsive Sweep (320 / 360 / 388 / 420 / 480 / 600px)
   // -------------------------------------------------------------------------
   const panel = await context.newPage();
   await panel.goto(extUrl('popup.html'));
   await panel.waitForSelector('#grid .card');
 
-  const checkLayout = async (label, width, height = 760) => {
+  const checkLayout = async (label, width, height = 860) => {
     await panel.setViewportSize({ width, height });
     const res = await panel.evaluate(() => {
       const stage = document.getElementById('stage');
@@ -198,46 +213,67 @@ try {
     assert(res.lastOk, `${label} @ ${width}px last card clipped behind bottom nav`);
   };
 
-  for (const w of [320, 360, 388, 480, 600]) await checkLayout('zh-light-normal', w);
-  await panel.setViewportSize({ width: 388, height: 780 });
-  // Assert decimal precision & Grok used label in DOM
+  for (const w of [320, 360, 388, 420, 480, 600]) await checkLayout('zh-dark-normal', w);
+  await panel.setViewportSize({ width: 420, height: 860 });
   const gridTextZh = await panel.innerText('#grid');
   assert(gridTextZh.includes('82.78%'), 'Panel must display 82.78% without rounding');
   assert(gridTextZh.includes('已用 38%'), 'Grok breakdown in ZH must clearly say 已用');
-  await shot(panel, 'quotas-zh-light-388');
+  await shot(panel, 'quotas-zh-dark-420');
 
-  // Dark EN normal
+  // Rest mascot overlay preview (authentic 24-lock SVG character)
+  await panel.click('[data-act="openRest"]');
+  await panel.waitForSelector('#rest-overlay:not([hidden])');
+  await shot(panel, 'rest-mascot-zh-420');
+  await panel.click('#rest-close');
+  await panel.evaluate(() => { document.getElementById('stage').scrollTop = 0; });
+
+  // Classic Dark EN normal
   await setStore({ uiLang: 'en', uiTheme: 'dark' });
   await panel.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && document.documentElement.lang === 'en');
-  await panel.setViewportSize({ width: 388, height: 780 });
+  await panel.setViewportSize({ width: 420, height: 860 });
+  await panel.evaluate(() => { document.getElementById('stage').scrollTop = 0; });
   const gridTextEn = await panel.innerText('#grid');
   assert(gridTextEn.includes('Chat 38% used'), 'Grok breakdown in EN must say used');
-  await shot(panel, 'quotas-en-dark-388');
+  await shot(panel, 'quotas-en-dark-420');
 
-  // Error / partial / unknown state
-  await setStore({ uiLang: 'zh', uiTheme: 'light', agents: errorAgents, latestAttempts: errorAttempts });
+  // Light ZH normal
+  await setStore({ uiLang: 'zh', uiTheme: 'light' });
+  await panel.waitForFunction(() => document.documentElement.dataset.theme === 'light' && document.documentElement.lang === 'zh');
+  await panel.setViewportSize({ width: 420, height: 860 });
+  await panel.evaluate(() => { document.getElementById('stage').scrollTop = 0; });
+  await shot(panel, 'quotas-zh-light-420');
+
+  // Error / partial / unknown state (Dark ZH)
+  await setStore({ uiLang: 'zh', uiTheme: 'dark', agents: errorAgents, latestAttempts: errorAttempts });
   await panel.waitForFunction(() => document.querySelectorAll('#grid .fail').length >= 1);
-  await panel.setViewportSize({ width: 388, height: 780 });
+  await panel.setViewportSize({ width: 420, height: 860 });
+  await panel.evaluate(() => { document.getElementById('stage').scrollTop = 0; });
   const errText = await panel.innerText('#grid');
   assert(errText.includes('最后已知读数'), 'Failed card must label last known reading');
   assert(!/重置\s*\d/.test(errText.split('Codex')[0]), 'Failed Claude card must NOT show live reset countdown');
-  await shot(panel, 'quotas-zh-error-388');
+  await shot(panel, 'quotas-zh-error-420');
 
-  // Edge decimals at narrow 320px
-  await setStore({ uiLang: 'en', uiTheme: 'light', agents: edgeAgents, latestAttempts: {} });
+  // Edge decimals at narrow 320px (Dark EN)
+  await setStore({ uiLang: 'en', uiTheme: 'dark', agents: edgeAgents, latestAttempts: {} });
   await panel.waitForFunction(() => document.getElementById('grid').innerText.includes('<0.1%'));
-  await checkLayout('en-light-edge', 320);
+  await checkLayout('en-dark-edge', 320, 760);
   const edgeText = await panel.innerText('#grid');
   assert(edgeText.includes('<0.1%') && edgeText.includes('>99.9%') && edgeText.includes('0%') && edgeText.includes('100%'));
   await shot(panel, 'quotas-en-edge-320');
 
-  // Short 320x480 Settings scroll + FR
-  await setStore({ uiLang: 'fr', uiTheme: 'light', agents: normalAgents });
+  // Short 320x480 Settings scroll + FR + Dark ZH Settings preview
+  await setStore({ uiLang: 'fr', uiTheme: 'dark', agents: normalAgents });
   await panel.waitForFunction(() => document.documentElement.lang === 'fr');
   await panel.setViewportSize({ width: 320, height: 480 });
   await panel.click('#gear');
   await panel.waitForSelector('#settings');
   await checkLayout('fr-settings', 320, 480);
+  await setStore({ uiLang: 'zh', uiTheme: 'dark' });
+  await panel.waitForFunction(() => document.documentElement.lang === 'zh');
+  await panel.setViewportSize({ width: 420, height: 860 });
+  await shot(panel, 'settings-zh-420');
+  await setStore({ uiLang: 'fr' });
+  await panel.waitForFunction(() => document.documentElement.lang === 'fr');
   await panel.click('#gear');
 
   // Share compact SVG icon stays SVG across EN/FR/ZH, opens modal with packaged preview, Esc returns focus
@@ -251,34 +287,32 @@ try {
   assert.equal(await panel.evaluate(() => document.activeElement.id), 'share');
   console.log('ok  Layout sweep (320–600px, EN/ZH/FR, light/dark, normal/error/edge/settings) & Share SVG');
 
-  // Restore ZH light normal for E2E & previews
-  await setStore({ uiLang: 'zh', uiTheme: 'light', agents: normalAgents, latestAttempts: {} });
-  await panel.setViewportSize({ width: 388, height: 780 });
+  // Restore classic Dark ZH normal for E2E & previews
+  await setStore({ uiLang: 'zh', uiTheme: 'dark', agents: normalAgents, latestAttempts: {} });
+  await panel.setViewportSize({ width: 420, height: 860 });
 
-  // Insights Activity Heatmap + Audit V1
+  // Insights Activity Heatmap + Audit V1 (Dark ZH)
   await panel.click('#nav-insights');
   await panel.waitForSelector('#ins-grid');
   assert(await panel.locator('#ins-grid .heat-na').count() > 0, 'Uncovered days must render as heat-na (not 0)');
   assert(await panel.locator('#ins-grid .heat-0').count() > 0, 'Covered zero days must render as heat-0');
   await panel.click('[data-act="heatMode"]');
   await panel.waitForSelector('.hours');
-  await shot(panel, 'insights-heatmap-zh-388');
+  await shot(panel, 'insights-heatmap-zh-420');
 
-  await setStore({ uiLang: 'en' });
-  await panel.waitForFunction(() => document.documentElement.lang === 'en');
   await panel.click('[data-act="openAudit"]');
   await panel.waitForSelector('#audit-scope');
-  await shot(panel, 'audit-v1-en-388');
+  await shot(panel, 'audit-v1-zh-420');
   console.log('ok  Insights 13-week heatmap (no-coverage vs 0, 24h) & Audit V1 UI');
 
-  // Playbooks view + custom template + pin
-  await setStore({ uiLang: 'zh' });
-  await panel.waitForFunction(() => document.documentElement.lang === 'zh');
+  // Ask AIs Hub + Playbooks view + custom template + pin (Dark ZH)
   await panel.click('#nav-ask');
+  await panel.waitForSelector('.action-list');
+  await shot(panel, 'ask-hub-zh-420');
   await panel.click('[data-act="openBooks"]');
   await panel.waitForSelector('#book-search');
   await panel.click('[data-act="togglePin"][data-id="second"]');
-  await shot(panel, 'playbooks-zh-388');
+  await shot(panel, 'playbooks-zh-420');
   console.log('ok  Playbooks view, search & pin');
 
   // -------------------------------------------------------------------------

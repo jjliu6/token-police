@@ -30,7 +30,7 @@ const ui = {
     tpActivityCfg: { paused: false, retentionDays: 30, startedAt: null, pauses: [] },
     tpTasks: [],
     uiLang: 'en',
-    uiTheme: 'system',
+    uiTheme: 'dark',
     sitAt: null,
   },
   // Unified Ask AIs task state
@@ -162,23 +162,182 @@ function formatTokensCompact(n) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Quotas Cockpit View
+// 1. Quotas Cockpit View (Classic Token Police Visual Craft + quota-core.js)
 // ---------------------------------------------------------------------------
 
-function buildSparkline(card) {
-  if (!card.live || !card.row || !card.selected) return '';
-  const hist = typeof quotaHistory === 'function' ? quotaHistory(ui.store.history, card.row, card.selected) : [];
-  const weekCutoff = Date.now() - 7 * 86400000;
-  const pts = hist.filter((h) => h.t >= weekCutoff).sort((a, b) => a.t - b.t);
+const BD_COLOR = {
+  Chat: '#5ccf9e',
+  'App Builder': '#6E9BF5',
+  'Grok Build': '#6E9BF5',
+  Automations: '#e6b45c',
+  Imagine: '#e57373',
+  Voice: '#B78CF0',
+  API: '#aab2c0',
+};
+
+function brandLogo(id, color, size) {
+  const s = size || 20;
+  const c = color || '#6fe0bc';
+  const base = id === 'claude-chat' ? 'claude-code' : id === 'chatgpt' ? 'codex' : id;
+  if (base === 'claude-code') {
+    let ls = '';
+    for (let i = 0; i < 12; i++) {
+      const a = i * 30 * Math.PI / 180;
+      ls += `<line x1="${(10 + 3.6 * Math.cos(a)).toFixed(1)}" y1="${(10 + 3.6 * Math.sin(a)).toFixed(1)}" x2="${(10 + 8.4 * Math.cos(a)).toFixed(1)}" y2="${(10 + 8.4 * Math.sin(a)).toFixed(1)}"/>`;
+    }
+    return `<svg width="${s}" height="${s}" viewBox="0 0 20 20" aria-hidden="true"><g stroke="${c}" stroke-width="1.5" stroke-linecap="round">${ls}</g></svg>`;
+  }
+  if (base === 'codex') {
+    return `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.6" aria-hidden="true"><polygon points="10,3 16,6.5 16,13.5 10,17 4,13.5 4,6.5"/><circle cx="10" cy="10" r="2.2"/></svg>`;
+  }
+  if (base === 'grok-build') {
+    return `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="4"/><line x1="7.5" y1="12.5" x2="12.5" y2="7.5"/></svg>`;
+  }
+  if (base === 'cursor') {
+    return `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="${c}" aria-hidden="true"><path d="M6 4 L15 10 L10.6 11 L13 15.6 L11 16.6 L8.6 12 L6 15 Z"/></svg>`;
+  }
+  if (base === 'grok-bot') {
+    return `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="none" stroke="${c}" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="6" width="13" height="10" rx="3"/><line x1="10" y1="3" x2="10" y2="6"/><circle cx="7.5" cy="11" r="1.1" fill="${c}" stroke="none"/><circle cx="12.5" cy="11" r="1.1" fill="${c}" stroke="none"/></svg>`;
+  }
+  if (base === 'gemini') {
+    return `<svg width="${s}" height="${s}" viewBox="0 0 20 20" fill="${c}" aria-hidden="true"><path d="M10 2 C10 6.4 13.6 10 18 10 C13.6 10 10 13.6 10 18 C10 13.6 6.4 10 2 10 C6.4 10 10 6.4 10 2 Z"/></svg>`;
+  }
+  return `<span style="width:10px;height:10px;border-radius:3px;background:${c};display:inline-block"></span>`;
+}
+
+function ringSvg(pct, color, active) {
+  const R = 28;
+  const C = 2 * Math.PI * R;
+  const clamped = active && typeof pct === 'number' && Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+  const off = C * (1 - clamped / 100);
+  const strokeColor = active ? color : 'var(--muted)';
+  const trackDash = active ? '' : ' stroke-dasharray="4 3"';
+  return `<svg width="66" height="66" viewBox="0 0 66 66" aria-hidden="true">
+    <circle cx="33" cy="33" r="${R}" fill="none" stroke="var(--track)" stroke-width="6"${trackDash}/>
+    ${active ? `<circle cx="33" cy="33" r="${R}" fill="none" stroke="${strokeColor}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}" transform="rotate(-90 33 33)"/>` : ''}
+  </svg>`;
+}
+
+function ago(ts, now) {
+  if (!Number.isFinite(ts)) return '';
+  const m = Math.max(0, Math.round(((now || Date.now()) - ts) / 60000));
+  if (m < 1) return t('justNow');
+  if (m < 60) return t('minsAgo', { n: m });
+  const h = Math.round(m / 60);
+  if (h < 48) return t('hoursAgo', { n: h });
+  return t('daysAgo', { n: Math.round(h / 24) });
+}
+
+function burnVerdict(series, resetAt, now) {
+  const pts = (series || []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.pct)).sort((a, b) => a.t - b.t);
+  if (pts.length < 2) return null;
+  const a = pts[0];
+  const b = pts[pts.length - 1];
+  const hours = (b.t - a.t) / 3600000;
+  if (hours < 0.25) return null;
+  const drop = a.pct - b.pct;
+  if (drop <= 0.4) return { text: t('burnBarely'), color: 'var(--ink2)' };
+  const perH = drop / hours;
+  const perDay = perH * 24;
+  const h2z = b.pct / perH;
+  const h2r = Number.isFinite(resetAt) ? (resetAt - (now || Date.now())) / 3600000 : null;
+  if (h2r != null && h2z > h2r) {
+    return { text: t('burnTillReset', { n: Math.max(1, Math.round(perDay)) }), color: 'var(--good)' };
+  }
+  const eta = h2z < 48
+    ? t('burnEmptyHours', { n: Math.max(1, Math.round(h2z)) })
+    : t('burnEmptyDays', { n: Math.max(1, Math.round(h2z / 24)) });
+  const color = h2r != null ? 'var(--bad)' : (h2z < 24 ? 'var(--bad)' : h2z < 72 ? 'var(--warn)' : 'var(--ink2)');
+  return { text: t('burnLine', { n: Math.max(1, Math.round(perDay)), eta }) + (h2r != null ? t('burnBefore') : ''), color };
+}
+
+function breakdownBar(bd) {
+  if (!bd || !bd.length) return '';
+  const segs = bd.map((x) => {
+    const c = BD_COLOR[x.name] || '#8a92a0';
+    const p = Math.max(0, Math.min(100, +x.percent || 0));
+    return `<i title="${esc(x.name)} ${formatQuotaPct(p)}" style="width:${p}%;background:${c}"></i>`;
+  }).join('');
+  const legend = bd.map((x) => {
+    const lbl = localizeGrokSlice(x.name);
+    const pctStr = formatQuotaPct(Math.max(0, Math.min(100, +x.percent || 0)));
+    return currentLang() === 'zh' ? `${lbl} ${t('usedSuffix')} ${pctStr}` : `${lbl} ${pctStr} ${t('usedSuffix')}`;
+  }).join(' · ');
+  return `<div class="barwrap"><div class="t"><span>${esc(legend)}</span></div><div class="bar stacked">${segs}</div></div>`;
+}
+
+function buildSparkline(card, series) {
+  if (!card.live || !series || series.length < 2) return '';
+  const now = Date.now();
+  const from = now - 7 * 86400000;
+  const pts = series.filter((e) => e && e.t >= from && e.pct != null).slice().sort((a, b) => a.t - b.t);
   if (pts.length < 2) return '';
-  const minT = pts[0].t;
-  const span = Math.max(1, pts[pts.length - 1].t - minT);
-  const poly = pts.map((p) => {
-    const x = ((p.t - minT) / span) * 136 + 1;
-    const y = 23 - (p.pct / 100) * 20;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
-  return `<svg class="spark" viewBox="0 0 138 25" preserveAspectRatio="none" aria-label="${esc(t('spark7d'))}"><polyline points="${poly}" fill="none" stroke="${card.toneColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const W = 100;
+  const H = 26;
+  const P = 2;
+  const t0 = pts[0].t;
+  const span = Math.max(pts[pts.length - 1].t - t0, 1);
+  const xy = pts.map((e) => [
+    ((e.t - t0) / span * W).toFixed(1),
+    (P + (100 - e.pct) / 100 * (H - 2 * P)).toFixed(1),
+  ]);
+  const line = xy.map((p) => p.join(',')).join(' ');
+  const area = `0,${H} ${line} ${W},${H}`;
+  const color = card.color || card.toneColor || '#6fe0bc';
+  return `<div class="spark" title="${esc(t('spark7d'))}">
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="${esc(t('spark7d'))}">
+      <polygon points="${area}" fill="${color}" fill-opacity="0.12"/>
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>
+  </div>`;
+}
+
+// Authentic 24-lock balding/regrowing Hair Mascot SVG (from classic Token Police)
+const HAIR_LOCKS = [
+  [29, 41, 27, 49, 27, 55, 4.0], [33, 39, 32, 49, 31, 56, 4.2], [37, 38, 37, 49, 36, 57, 4.4],
+  [43, 38, 43, 49, 44, 57, 4.4], [47, 39, 48, 49, 49, 56, 4.2], [51, 41, 53, 49, 53, 55, 4.0],
+  [35, 40, 34, 48, 33, 54, 3.6], [45, 40, 46, 48, 47, 54, 3.6], [22, 44, 18, 48, 17, 56, 3.8],
+  [20, 40, 15, 42, 14, 50, 3.8], [21, 35, 16, 34, 14, 40, 4.0], [25, 32, 20, 30, 17, 34, 4.0],
+  [58, 44, 62, 48, 63, 56, 3.8], [60, 40, 65, 42, 66, 50, 3.8], [59, 35, 64, 34, 66, 40, 4.0],
+  [55, 32, 60, 30, 63, 34, 4.0], [30, 30, 28, 22, 26, 18, 5.2], [35, 28, 34, 20, 33, 16, 5.4],
+  [40, 27, 40, 19, 40, 15, 5.6], [45, 28, 46, 20, 47, 16, 5.4], [50, 30, 52, 22, 54, 18, 5.2],
+  [33, 31, 31, 24, 29, 20, 4.8], [40, 30, 40, 22, 40, 18, 5.0], [47, 31, 49, 24, 51, 20, 4.8],
+];
+
+function hairHead(pct) {
+  const n = Math.max(0, Math.min(HAIR_LOCKS.length, Math.round((Math.max(0, Math.min(100, pct == null ? 100 : pct)) / 100) * HAIR_LOCKS.length)));
+  const lockEl = (i, on) => {
+    const [x0, y0, cx, cy, x1, y1, w] = HAIR_LOCKS[i];
+    const d = `M${x0} ${y0} Q${cx} ${cy} ${x1} ${y1}`;
+    return `<g class="h${on ? '' : ' off'}" style="--i:${i}"><path d="${d}" fill="none" stroke="#7a4a14" stroke-width="${(w + 1.6).toFixed(1)}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#c9842c" stroke-width="${w.toFixed(1)}" stroke-linecap="round"/></g>`;
+  };
+  let locks = '';
+  for (let i = 16; i < HAIR_LOCKS.length; i++) locks += lockEl(i, i < n);
+  for (let i = 8; i < 16; i++) locks += lockEl(i, i < n);
+  for (let i = 0; i < 8; i++) locks += lockEl(i, i < n);
+  const mouth = pct >= 60 ? 'M33 61.5 Q40 67.2 47 61.5' : pct >= 20 ? 'M34 63 H46' : 'M33 64.2 Q40 60.2 47 64.2';
+  return `<svg viewBox="0 0 80 96" aria-hidden="true">
+    <path d="M26 76 C26 70 31 68 40 72 C49 68 54 70 54 76 L52 96 H28 Z" fill="#3a4c68" stroke="#2a3548" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M28.5 77.5 C31 72.5 34.5 70.5 40 74 C45.5 70.5 49 72.5 51.5 77.5" fill="none" stroke="#5CD6B3" stroke-width="2.3" stroke-linecap="round"/>
+    <circle cx="40" cy="86" r="5.2" fill="#101218"/><circle cx="40" cy="86" r="4.15" fill="#5CD6B3"/>
+    <path fill="#101218" d="M40 82.4l1.5 3.3 3.3 1.5-3.3 1.5-1.5 3.3-1.5-3.3-3.3-1.5 3.3-1.5z"/>
+    <path d="M35 71 h10 v9 H35 Z" fill="#f3c29a"/>
+    <ellipse cx="20" cy="52" rx="5.2" ry="7.2" fill="#f3c29a" stroke="#c47a4a" stroke-width="1.8"/>
+    <ellipse cx="60" cy="52" rx="5.2" ry="7.2" fill="#f3c29a" stroke="#c47a4a" stroke-width="1.8"/>
+    <ellipse cx="40" cy="52" rx="22" ry="23" fill="#f3c29a" stroke="#c47a4a" stroke-width="2.15"/>
+    <ellipse cx="40" cy="40" rx="9" ry="4.2" fill="#fff" opacity=".22"/>
+    <g class="locks">${locks}</g>
+    <g class="face">
+      <path d="M27 48 Q31 46.4 35 48.2" fill="none" stroke="#3a2a20" stroke-width="1.55" stroke-linecap="round"/>
+      <path d="M53 48 Q49 46.4 45 48.2" fill="none" stroke="#3a2a20" stroke-width="1.55" stroke-linecap="round"/>
+      <ellipse cx="31" cy="53.2" rx="4.1" ry="4.8" fill="#fff"/><ellipse cx="49" cy="53.2" rx="4.1" ry="4.8" fill="#fff"/>
+      <ellipse cx="31.4" cy="53.6" rx="2.3" ry="2.7" fill="#3a2416"/><ellipse cx="49.4" cy="53.6" rx="2.3" ry="2.7" fill="#3a2416"/>
+      <circle cx="30.4" cy="52.2" r="1" fill="#fff"/><circle cx="48.4" cy="52.2" r="1" fill="#fff"/>
+      <ellipse cx="24.5" cy="58.5" rx="4.2" ry="2.1" fill="#f0a090" opacity=".45"/>
+      <ellipse cx="55.5" cy="58.5" rx="4.2" ry="2.1" fill="#f0a090" opacity=".45"/>
+      <path d="${mouth}" fill="none" stroke="#3a2a20" stroke-width="2.1" stroke-linecap="round"/>
+    </g>
+  </svg>`;
 }
 
 function renderQuotaCard(card) {
@@ -189,28 +348,55 @@ function renderQuotaCard(card) {
   const isStale = card.state === 'stale';
   const isPartial = card.state === 'partial';
   const isUnknown = card.state === 'unknown';
+  const live = card.live && !isFailed && !isStale;
 
-  const cls = ['card', isEmpty ? 'empty' : '', isFailed ? 'failed' : ''].filter(Boolean).join(' ');
-  let banner = '';
-  if (isFailed) {
-    const lastStr = card.at ? ` · ${t('lastSuccess', { time: formatUpdatedClock(card.at) })}` : '';
-    banner = `<div class="fail">${esc(localizeReason(card.reason))}${esc(lastStr)}</div>`;
-  } else if (isMissing) {
-    banner = `<div class="warn-flag">${esc(t('sectionMissing'))}</div>`;
-  } else if (isStale) {
-    banner = `<div class="warn-flag">${esc(card.cached24h ? t('stale24h') : t('stale2h'))}</div>`;
-  } else if (isPartial) {
-    banner = `<div class="warn-flag">${esc(t('partialLimits'))}</div>`;
+  const cls = ['card', isEmpty ? 'empty' : '', isFailed ? 'failed' : '', isStale ? 'stale' : ''].filter(Boolean).join(' ');
+  const brandColor = card.color || '#6fe0bc';
+
+  const headRight = card.plan
+    ? `<span class="plan">${esc(card.plan)}</span>`
+    : (card.best ? `<span class="best-pill">${currentLang() === 'zh' ? '充裕' : 'Best'}</span>` : '');
+
+  const series = (card.row && card.selected && typeof quotaHistory === 'function')
+    ? quotaHistory(ui.store.history, card.row, card.selected)
+    : [];
+  const cycleSeries = (series.length && typeof quotaCycle === 'function') ? quotaCycle(series, now) : series;
+  const est = live ? burnVerdict(cycleSeries, card.selectedResetAt, now) : null;
+
+  // Secondary progress bars (show first secondary directly with colored fill bar, fold 3rd+ into <details>)
+  const allSec = card.allSecondary || [];
+  const renderSecBar = (s) => {
+    const isIndepZero = s.scope === 'independent' && s.pct === 0;
+    const extraTag = s.scope === 'independent' ? (currentLang() === 'zh' ? ' · 独立' : ' · indep.')
+      : s.isSnapshot ? (currentLang() === 'zh' ? ' · 快照' : ' · snapshot')
+      : s.scope === 'unknown' ? ' · ?' : '';
+    const fillPct = typeof s.pct === 'number' && Number.isFinite(s.pct) ? Math.max(0, Math.min(100, s.pct)) : 0;
+    const barColor = isIndepZero ? 'var(--bad)' : (live ? brandColor : 'var(--muted)');
+    const valStyle = isIndepZero ? 'color:var(--bad);font-weight:700' : 'font-weight:600';
+    return `<div class="barwrap">
+      <div class="t"><span>${esc(localizeLimitLabel(s.label))}${esc(extraTag)}</span><span style="${valStyle}">${esc(s.displayPct)}</span></div>
+      <div class="bar"><i style="width:${fillPct}%;background:${barColor}"></i></div>
+    </div>`;
+  };
+  let secInStats = '';
+  if (allSec.length >= 1) secInStats += renderSecBar(allSec[0]);
+  if (card.id === 'grok-build' && card.breakdown && card.breakdown.length) {
+    secInStats += breakdownBar(card.breakdown);
   }
 
   let bodyHtml = '';
   if (isEmpty) {
-    bodyHtml = `<p class="qsub">${esc(t('empty'))}</p>`;
+    bodyHtml = `<p class="qsub" style="margin-top:4px;font-size:12px;color:var(--ink2)">${esc(t('empty'))}</p>`;
   } else if (isUnknown && card.tokens && card.tokens.total != null) {
-    bodyHtml = `<div class="ring-row"><div class="ring unknown" style="--p:0;--tone:var(--muted)"><b>—</b></div><div class="qmeta"><b>${esc(t('tokens', { n: formatTokensCompact(card.tokens.total) }))}</b><small>${esc(t('resetUnknown'))}</small></div></div>`;
+    const tokStr = formatTokensCompact(card.tokens.total);
+    bodyHtml = `<div class="mid">
+      <div class="ring">${ringSvg(0, brandColor, false)}<div class="c"><b class="sm">${esc(tokStr)}</b><span>TOKENS</span></div></div>
+      <div class="stats"><div class="l0"><span>${esc(t('thisPeriod'))}</span><span class="r">${esc(t('resetUnknown'))}</span></div></div>
+    </div>`;
   } else {
-    const pctVal = card.rawPct != null && !isFailed && !isStale ? card.rawPct : 0;
-    const ringCls = (isFailed || isStale || card.rawPct == null) ? 'ring unknown' : 'ring';
+    const pctStr = card.displayPct || '—';
+    const smallNum = pctStr.length >= 5 ? ' sm' : '';
+    const numColor = live ? card.toneColor : 'var(--muted)';
     const labelText = card.selected ? localizeLimitLabel(card.selected.label) : '';
     // Q10: Failed card MUST NOT show a stale live reset countdown as if freshly read
     const subMeta = isFailed
@@ -218,38 +404,34 @@ function renderQuotaCard(card) {
       : isStale
         ? (card.cached24h ? t('stale24h') : t('stale2h'))
         : formatResetShort(card.selectedResetAt, card.selectedResetText, now);
-    bodyHtml = `<div class="ring-row">
-      <div class="${ringCls}" style="--p:${pctVal};--tone:${card.toneColor}"><b>${esc(card.displayPct)}</b></div>
-      <div class="qmeta"><b>${esc(labelText || card.name)}</b><small>${esc(subMeta)}</small></div>
+    bodyHtml = `<div class="mid">
+      <div class="ring">${ringSvg(card.rawPct, brandColor, live && card.rawPct != null)}
+        <div class="c"><b class="${smallNum.trim()}" style="color:${numColor}">${esc(pctStr)}</b>${card.rawPct != null ? `<span>${esc(t('left'))}</span>` : ''}</div>
+      </div>
+      <div class="stats">
+        <div class="l0"><span>${esc(labelText || card.name)}</span><span class="r">${esc(subMeta)}</span></div>
+        ${secInStats}
+      </div>
     </div>`;
   }
 
-  const spark = buildSparkline(card);
-
-  // Secondary windows: show first secondary directly, fold 3rd+ into <details> (Q02/Q03)
-  let secHtml = '';
-  const allSec = card.allSecondary || [];
-  const renderSecRow = (s) => {
-    const toneStyle = s.scope === 'independent' && s.pct === 0 ? 'color:var(--bad)' : '';
-    const extraTag = s.scope === 'independent' ? ' · ' + (currentLang() === 'zh' ? '独立' : 'indep.')
-      : s.isSnapshot ? ' · ' + (currentLang() === 'zh' ? '快照' : 'snapshot')
-      : s.scope === 'unknown' ? ' · ?' : '';
-    return `<div class="secondary"><span>${esc(localizeLimitLabel(s.label))}${esc(extraTag)}</span><b style="${toneStyle}">${esc(s.displayPct)}</b></div>`;
-  };
-  if (allSec.length >= 1) secHtml += renderSecRow(allSec[0]);
+  let extraWindows = '';
   if (allSec.length > 1) {
-    secHtml += `<details><summary>${esc(t('moreWindows', { n: allSec.length - 1 }))}</summary>${allSec.slice(1).map(renderSecRow).join('')}</details>`;
+    extraWindows = `<details><summary>${esc(t('moreWindows', { n: allSec.length - 1 }))}</summary>${allSec.slice(1).map(renderSecBar).join('')}</details>`;
   }
 
-  // Provider-specific honest semantic notes (Q03 / Q04 / Q08)
+  const burnHtml = est ? `<div class="burn" style="color:${est.color}">🔥 ${esc(est.text)}</div>` : '';
+  const sparkHtml = buildSparkline(card, series);
+
   let notesHtml = '';
-  if (card.id === 'grok-build' && card.breakdown && card.breakdown.length) {
-    const items = card.breakdown.map((b) => {
-      const lbl = localizeGrokSlice(b.name);
-      const pctStr = formatQuotaPct(b.percent);
-      return currentLang() === 'zh' ? `${lbl} ${t('usedSuffix')} ${pctStr}` : `${lbl} ${pctStr} ${t('usedSuffix')}`;
-    }).join(' · ');
-    notesHtml += `<div class="qsub">${esc(items)}</div>`;
+  if (isFailed) {
+    notesHtml += `<div class="fail">⚠ ${esc(localizeReason(card.reason))}</div>`;
+  } else if (isMissing) {
+    notesHtml += `<div class="quota-note warn">⚠ ${esc(t('sectionMissing'))}</div>`;
+  } else if (isStale) {
+    notesHtml += `<div class="quota-note warn">⚠ ${esc(card.cached24h ? t('stale24h') : t('stale2h'))}</div>`;
+  } else if (isPartial) {
+    notesHtml += `<div class="quota-note warn">${esc(t('partialLimits'))}</div>`;
   }
   if (card.id === 'cursor' && card.independent && card.independent.length) {
     notesHtml += `<div class="qsub">${esc(t('independentPoolNote'))}</div>`;
@@ -260,9 +442,6 @@ function renderQuotaCard(card) {
   if (card.id === 'codex' && card.credits) {
     notesHtml += `<details><summary>Credits</summary><small>${esc(t('credits', { n: card.credits }))}</small></details>`;
   }
-  if (card.tokens && card.tokens.total != null && card.rawPct != null) {
-    notesHtml += `<div class="qsub">${esc(t('tokens', { n: formatTokensCompact(card.tokens.total) }))}</div>`;
-  }
 
   let actionsHtml = '';
   if (isFailed || isEmpty || isStale) {
@@ -272,18 +451,33 @@ function renderQuotaCard(card) {
     </div>`;
   }
 
+  const footLeft = [];
+  if (card.id === 'grok-bot') footLeft.push(currentLang() === 'zh' ? '仅观测' : 'Quota-only');
+  else if (card.credits) footLeft.push(t('credits', { n: card.credits }));
+  else if (card.tokens && card.tokens.total != null && card.rawPct != null) footLeft.push(t('tokens', { n: formatTokensCompact(card.tokens.total) }));
+  else if (card.plan) footLeft.push(card.plan);
+  const footRight = card.at ? t('lastSuccess', { time: ago(card.at, now) }) : '';
+
   return `<article class="${cls}" data-agent="${esc(card.id)}">
-    <div class="qhead">
-      <i class="dot" style="background:${esc(card.color)}"></i>
-      <div class="qhead-text"><b>${esc(card.name)}</b><small>${esc(card.plan || '')}</small></div>
+    <div class="chead">
+      <div class="name">${brandLogo(card.id, brandColor, 20)}<span class="name-text">${esc(card.name)}</span></div>
+      ${headRight}
     </div>
-    ${banner}
     ${bodyHtml}
-    ${spark}
-    ${secHtml}
+    ${extraWindows}
+    ${burnHtml}
+    ${sparkHtml}
     ${notesHtml}
     ${actionsHtml}
+    ${(footLeft.length || footRight) ? `<div class="foot"><span>${esc(footLeft.join(' · '))}</span><span>${esc(footRight)}</span></div>` : ''}
   </article>`;
+}
+
+function computeHairPct(cards) {
+  const livePcts = (cards || []).filter((c) => c.live && c.rawPct != null).map((c) => c.rawPct);
+  const avg = livePcts.length ? Math.round(livePcts.reduce((s, n) => s + n, 0) / livePcts.length) : 100;
+  const sitMins = ui.store.sitAt ? Math.floor((Date.now() - ui.store.sitAt) / 60000) : 0;
+  return Math.max(0, Math.min(avg, Math.round(100 - (sitMins / 120) * 100)));
 }
 
 function renderQuotasView() {
@@ -295,31 +489,35 @@ function renderQuotasView() {
 
   let mascotHtml = '';
   if (ui.store.showHair !== false) {
-    const livePcts = cards.filter((c) => c.live && c.rawPct != null).map((c) => c.rawPct);
-    const avg = livePcts.length ? Math.round(livePcts.reduce((s, n) => s + n, 0) / livePcts.length) : 100;
-    const sitMins = ui.store.sitAt ? Math.floor((Date.now() - ui.store.sitAt) / 60000) : 0;
-    const hairPct = Math.max(0, Math.min(avg, Math.round(100 - (sitMins / 120) * 100)));
+    const hairPct = computeHairPct(cards);
+    const hairColor = hairPct >= 50 ? 'var(--good)' : hairPct >= 20 ? 'var(--warn)' : 'var(--bad)';
     mascotHtml = `<div class="mascot-strip">
-      <span>🙂 <strong>${esc(t('hairLabel'))}</strong>: ${hairPct}%</span>
+      <div class="mascot-left">
+        <div class="mascot-mini mascot">${hairHead(hairPct)}</div>
+        <div>
+          <div style="font-size:12px;font-weight:650">${esc(t('hairLabel'))} <span style="color:${hairColor}">${hairPct}%</span></div>
+          <small>${esc(t('actHint'))}</small>
+        </div>
+      </div>
       <button type="button" class="smallbtn" data-act="openRest">${esc(t('moveReminder'))}</button>
     </div>`;
   }
 
-  return `
+  return `<div class="quotas-shell">
     <div class="heading">
-      <h2>${esc(t('navQuotas'))}</h2>
+      <div>
+        <h2 style="display:inline-block;margin-right:8px">${esc(t('navQuotas'))}</h2>
+        <small>${esc(t('tightestHint'))}</small>
+      </div>
       <button type="button" id="analytics-open" class="quiet smallbtn" data-act="openAnalytics">${esc(t('analyticsLink'))}</button>
-    </div>
-    <div class="row between" style="margin-bottom:8px">
-      <small>${esc(t('tightestHint'))}</small>
-      <small>${esc(paused ? t('recordingOff') : t('recordingOn'))}</small>
     </div>
     <div id="grid" class="quota-grid">${cards.map(renderQuotaCard).join('')}</div>
     ${mascotHtml}
     <div class="ver-foot">
-      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t('upToDate'))}</span>
+      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t('upToDate'))} · ${esc(paused ? t('recordingOff') : t('recordingOn'))}</span>
       <a href="${esc(SHARE_URLS[currentLang()] || SHARE_URLS.en)}" target="_blank" rel="noopener">token-police.philosophie.ai ↗</a>
-    </div>`;
+    </div>
+  </div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -517,9 +715,12 @@ function renderAskView() {
   const targetChips = opts.map((c) => {
     const selected = tk.targets.includes(c.id);
     const tag = c.failed ? ' · cached' : c.partial ? ' · partial' : '';
+    const ep = dispatchById(c.id) || {};
+    const ag = ep.quotaId ? agentById(ep.quotaId) : null;
+    const chipColor = (ag && ag.color) || ep.color || '#6fe0bc';
     return `<button type="button" class="chip ${selected ? 'on' : ''}" data-act="pickTaskTarget" data-id="${esc(c.id)}" ${c.blockedZero ? 'disabled' : ''}>
-      <span>${esc(c.name)}</span>
-      <small>${esc(c.displayPct + tag)}</small>
+      ${brandLogo(c.id, chipColor, 16)}
+      <div><span>${esc(c.name)}</span><small>${esc(c.displayPct + tag)}</small></div>
     </button>`;
   }).join('');
 
@@ -973,7 +1174,7 @@ function renderAuditView() {
 function renderSettingsView() {
   const en = ui.store.enabledAgents || {};
   const interval = resolveAutoRefreshMinutes(ui.store);
-  const theme = ui.store.uiTheme || 'system';
+  const theme = ui.store.uiTheme || 'dark';
 
   return `<div id="settings" class="stack">
     <div class="heading">
@@ -1096,6 +1297,10 @@ function openRestOverlay() {
   const ov = document.getElementById('rest-overlay');
   if (!ov) return;
   const lang = currentLang();
+  const cards = evaluateAllQuotas(ui.store).filter((c) => c.enabled !== false);
+  const hairPct = computeHairPct(cards);
+  const masc = document.getElementById('rest-mascot');
+  if (masc) masc.innerHTML = `${hairHead(hairPct)}<small style="margin-top:2px;font-weight:700">${esc(t('hairLabel'))} ${hairPct}%</small>`;
   document.getElementById('rest-title').textContent = t('moveReminder');
   document.getElementById('rest-sub').textContent = t('actHint');
   document.getElementById('rest-done').textContent = t('actDone');
@@ -1286,6 +1491,12 @@ function wireStaticListeners() {
   document.getElementById('rest-done')?.addEventListener('click', () => {
     document.getElementById('rest-overlay').hidden = true;
     chrome.storage.local.set({ sitAt: Date.now() });
+  });
+  document.getElementById('rest-close')?.addEventListener('click', () => {
+    document.getElementById('rest-overlay').hidden = true;
+  });
+  document.getElementById('rest-overlay')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) e.currentTarget.hidden = true;
   });
   document.getElementById('gear')?.addEventListener('click', () => {
     ui.view = ui.view === 'settings' ? 'quotas' : 'settings';
@@ -1554,7 +1765,7 @@ function bootPanel() {
       ui.store.sitAt = Date.now();
       chrome.storage.local.set({ sitAt: ui.store.sitAt });
     }
-    if (typeof applyTheme === 'function') applyTheme(ui.store.uiTheme || 'system');
+    if (typeof applyTheme === 'function') applyTheme(ui.store.uiTheme || 'dark');
     applyStoredLang(ui.store.uiLang || 'en');
     renderActiveView();
 
@@ -1569,7 +1780,7 @@ function bootPanel() {
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== 'local' || !ch) return;
       Object.keys(ch).forEach((k) => { ui.store[k] = ch[k].newValue; });
-      if (ch.uiTheme && typeof applyTheme === 'function') applyTheme(ch.uiTheme.newValue || 'system');
+      if (ch.uiTheme && typeof applyTheme === 'function') applyTheme(ch.uiTheme.newValue || 'dark');
       if (ch.uiLang) applyStoredLang(ch.uiLang.newValue || 'en');
       // Refreshing quota NEVER overwrites ui.task.targets!
       renderActiveView();

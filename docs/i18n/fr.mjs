@@ -10,14 +10,14 @@
 // drift apart silently.
 
 export default {
-  'meta.title': 'Token Police — extension quota Claude Code, Codex, Cursor',
+  'meta.title': 'Chief Token Officer — extension quota Claude Code, Codex, Cursor',
   'meta.description': 'Extension Chrome gratuite et open source : le quota restant de Claude Code, Codex, Cursor, Grok et Gemini — resets, cadence, alertes. Rien ne quitte le navigateur. Pas un guide pour raccourcir les prompts.',
-  'meta.ogTitle': 'Token Police — extension quota Claude Code, Codex, Cursor',
+  'meta.ogTitle': 'Chief Token Officer — extension quota Claude Code, Codex, Cursor',
   'meta.ogDescription': 'Extension Chrome gratuite : le quota restant de Claude Code, Codex, Cursor, Grok et Gemini, dans un seul panneau. Pas un guide de prompts.',
-  'brand': 'Token Police',
+  'brand': 'Chief Token Officer',
   'nav.features': 'Fonctionnalités', 'nav.install': 'Installer', 'nav.faq': 'FAQ', 'nav.share': 'Partager',
   'hero.eyebrow': 'Gratuit · Open source · Extension Chrome',
-  'hero.h1': 'Ton quota de coding IA, <span class="hl">d’un coup d’œil</span>.',
+  'hero.h1': 'Le <span class="hl">CTO</span> de ton équipe IA.',
   'hero.lead': 'Un panneau latéral affiche ce qu’il te reste sur Claude Code, Codex, Cursor, Grok, Grok Bot et Gemini — resets, cadence de conso, alertes quota bas. Pas de compte à lier, pas d’API key, rien ne quitte ton navigateur.',
   'hero.download': 'Télécharger l’extension Chrome',
   'hero.downloadSub': '.zip · dernière version',
@@ -106,7 +106,7 @@ export default {
   'bottom.lead': 'Télécharge, décompresse, charge le dossier. Dans deux minutes, tu sauras exactement ce qu’il te reste.',
   'bottom.how': 'Comment installer',
   'share.label': 'Ça t’aide ? Passe-le.',
-  'share.text': 'Token Police : le quota de coding IA restant, dans un panneau Chrome. Gratuit, open source, rien ne quitte le navigateur.',
+  'share.text': 'Chief Token Officer : le quota de coding IA restant, dans un panneau Chrome. Gratuit, open source, rien ne quitte le navigateur.',
   'share.copied': 'Copié',
   'share.x': 'X',
   'share.linkedin': 'LinkedIn',
@@ -114,6 +114,6 @@ export default {
   'share.copy': 'Copier le lien',
   'foot.built': 'Fait par <a href="https://x.com/jjl13579" target="_blank" rel="noopener">Junjie Liu</a> chez <a href="https://philosophie.ai" target="_blank" rel="noopener">Philosophie AI</a> · Licence MIT · <a href="https://github.com/jjliu6/token-police" target="_blank" rel="noopener">Code sur GitHub</a>',
   'foot.disclaimer': 'Non officiel. Aucun lien avec Anthropic, OpenAI, xAI, Cursor ou Google. L’extension ne lit que les chiffres déjà affichés sur la page d’usage de chaque produit.',
-  'seo.disambiguation': 'Token Police est une extension Chrome pour le quota Claude Code, Codex et Cursor. Ce n’est pas un guide pour raccourcir les prompts.',
+  'seo.disambiguation': 'Anciennement Token Police. Pour la mise à jour, remplace les fichiers dans le dossier existant et recharge l’extension dans Chrome.',
   'seo.sameAs': 'Aussi sur <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> et <a href="https://philosophie.ai">Philosophie AI</a>. Page canonique : <a href="https://token-police.philosophie.ai/fr/">token-police.philosophie.ai/fr/</a>.',
 };

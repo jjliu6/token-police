@@ -184,6 +184,11 @@ export async function build(outDir) {
     'fr/index.html': render(template, { lang: 'fr', dict: fr }),
     'zh/index.html': render(template, { lang: 'zh', dict: zh }),
   };
+  // Older README links included an extra /en/ prefix.
+  for (const lang of Object.keys(LANGS)) {
+    const path = LANGS[lang].path;
+    pages[`en/${lang}/index.html`] = `<!doctype html><meta charset="utf-8"><link rel="canonical" href="${SITE}${path}"><script>location.replace('${path}' + location.search + location.hash)</script><meta http-equiv="refresh" content="0;url=${path}"><a href="${path}">Chief Token Officer</a>`;
+  }
   for (const [rel, html] of Object.entries(pages)) {
     const abs = join(outDir, rel);
     mkdirSync(dirname(abs), { recursive: true });

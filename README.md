@@ -1,13 +1,17 @@
-# Token Police
+# Chief Token Officer
+
+**Your AI team’s CTO.** Formerly Token Police.
+
+Already installed? Replace the contents of your existing extension folder and reload it in Chrome. Keep the same folder and do not uninstall the extension.
 
 Chrome extension for remaining **Claude Code, Codex, Cursor, Grok and Gemini quota** — reset times, burn rate and low-quota alerts in one side panel. No API keys, nothing leaves the browser.
 
-This is the product, not a prompt-shortening guide. Canonical page: <https://token-police.philosophie.ai/en/en/> · 中文 <https://token-police.philosophie.ai/en/zh/> · français <https://token-police.philosophie.ai/en/fr/>.
+Canonical page: <https://token-police.philosophie.ai/en/> · 中文 <https://token-police.philosophie.ai/zh/> · français <https://token-police.philosophie.ai/fr/>.
 
 A Chrome (Manifest V3) browser extension that shows your remaining usage for
 **Claude Code, Codex, Grok, Cursor, Grok Bot and Gemini** at a glance — in one popup.
 
-![The Token Police popup showing quota, resets, and burn-rate for Claude Code, Codex, Grok, Cursor, Grok Bot, and Gemini](docs/dashboard.webp)
+![The Chief Token Officer popup showing quota, resets, and burn-rate for Claude Code, Codex, Grok, Cursor, Grok Bot, and Gemini](docs/dashboard.webp)
 
 <sub>Example popup with sample data.</sub>
 
@@ -19,12 +23,12 @@ A Chrome (Manifest V3) browser extension that shows your remaining usage for
 The version on the button is the one you get. No GitHub account, no git, no build step —
 [download the latest release](https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip),
 unzip it, and load the folder in Chrome. See [Install](#install) below. Every release also ships a
-versioned copy (`token_police-<version>.zip`) on the
+versioned copy (`chief-token-officer-<version>.zip`) on the
 [releases page](https://github.com/jjliu6/token-police/releases) if you want to keep
 several versions around.
 
 **Not a GitHub person?** The same download plus step-by-step install instructions live on the
-[product landing page](https://token-police.philosophie.ai/en/) — send that link to
+[product landing page](https://token-police.philosophie.ai/) — send that link to
 anyone who just wants the extension. It shows the same latest version as the button above.
 
 <sub>Want the newest unreleased code instead? Grab the
@@ -51,7 +55,7 @@ it installs the same way, just with a few extra development files in the folder.
 - If a refresh can't read a page (usually because you're signed out), the card says so and links straight to that product's usage page.
 - The bottom of the panel shows the **installed version** (e.g. `v1.2.1`). Once a day it asks GitHub which
   release is the newest; when there is a newer one, that line turns into a **"New version vX.Y.Z available — download ↗"**
-  link to the [landing page](https://token-police.philosophie.ai/en/). That check is the only network request
+  link to the [landing page](https://token-police.philosophie.ai/). That check is the only network request
   the extension makes — it carries no account or usage data — and you can turn it off in ⚙.
 - No API and no account linking — it reads the numbers straight off each tool's own usage page that you're already logged into.
 - Everything stays local in your browser (`chrome.storage.local`). Your usage data is never sent to any server.
@@ -102,7 +106,7 @@ The extension is zero-dependency vanilla JS. The only tooling is dev-time
 helpers for validating and packaging it (installed with `npm install`).
 
 - `npm run validate` — check the manifest is valid MV3 and every referenced script parses.
-- `npm run build` — package the extension into `dist/token_police-<version>.zip`.
+- `npm run build` — package the extension into `dist/chief-token-officer-<version>.zip`.
 - `npm start` — launch Chrome with the extension loaded for interactive testing (uses `web-ext run -t chromium`).
 - After editing `icons/token-police.svg`, run `python3 scripts/render-icons.py`. If the mark changed, also run `python3 scripts/build-og-image.py` (both need Pillow; the icon script also needs cairosvg).
 

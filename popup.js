@@ -1,4 +1,4 @@
-// Token Police Side Panel Controller (Recovery R1 Rebuild)
+// Chief Token Officer Side Panel Controller (Recovery R1 Rebuild)
 // Single unified controller for Quotas, Ask AIs, Playbooks, Insights, Audit V1, Settings, Logs, and Share.
 
 const SHARE_URLS = {
@@ -162,7 +162,7 @@ function formatTokensCompact(n) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Quotas Cockpit View (Classic Token Police Visual Craft + quota-core.js)
+// 1. Quotas Cockpit View (Classic Chief Token Officer Visual Craft + quota-core.js)
 // ---------------------------------------------------------------------------
 
 const BD_COLOR = {
@@ -292,7 +292,7 @@ function buildSparkline(card, series) {
   </div>`;
 }
 
-// Authentic 24-lock balding/regrowing Hair Mascot SVG (from classic Token Police)
+// Authentic 24-lock balding/regrowing Hair Mascot SVG (from classic Chief Token Officer)
 const HAIR_LOCKS = [
   [29, 41, 27, 49, 27, 55, 4.0], [33, 39, 32, 49, 31, 56, 4.2], [37, 38, 37, 49, 36, 57, 4.4],
   [43, 38, 43, 49, 44, 57, 4.4], [47, 39, 48, 49, 49, 56, 4.2], [51, 41, 53, 49, 53, 55, 4.0],
@@ -1643,7 +1643,7 @@ function wireStaticListeners() {
       return;
     }
     if (act === 'clearActivity') { chrome.runtime.sendMessage({ type: 'clearFeatureLogs' }); return; }
-    if (act === 'exportActivity') { downloadFile('token-police-activity.json', featureLogsJson(ui.store.featureLogs), 'application/json'); return; }
+    if (act === 'exportActivity') { downloadFile('chief-token-officer-activity.json', featureLogsJson(ui.store.featureLogs), 'application/json'); return; }
     if (act === 'auditTarget') {
       ui.audit.targets = ui.audit.targets.includes(id)
         ? ui.audit.targets.filter((x) => x !== id)
@@ -1660,8 +1660,8 @@ function wireStaticListeners() {
     if (act === 'retryAuditTarget') { await runAuditAction(id); return; }
     if (act === 'restoreBadge') { chrome.storage.local.set({ floatBadge: true, floatPos: { right: 20, bottom: 88 } }); toast(t('restoreBadge')); return; }
     if (act === 'logFilter') { ui.logFilter = id; renderActiveView(); return; }
-    if (act === 'exportCaptureJson') { downloadFile('token-police-logs.json', captureLogsJson(ui.store.captureLogs), 'application/json'); return; }
-    if (act === 'exportCaptureCsv') { downloadFile('token-police-logs.csv', captureLogsCsv(ui.store.captureLogs), 'text/csv;charset=utf-8'); return; }
+    if (act === 'exportCaptureJson') { downloadFile('chief-token-officer-logs.json', captureLogsJson(ui.store.captureLogs), 'application/json'); return; }
+    if (act === 'exportCaptureCsv') { downloadFile('chief-token-officer-logs.csv', captureLogsCsv(ui.store.captureLogs), 'text/csv;charset=utf-8'); return; }
     if (act === 'clearCaptureLogs') { chrome.runtime.sendMessage({ type: 'clearCaptureLogs' }); return; }
   });
 

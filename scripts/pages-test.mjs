@@ -12,6 +12,10 @@ import { build } from './build-pages.mjs';
 const out = mkdtempSync(join(tmpdir(), 'pages-'));
 try {
   await build(out);
+  for (const lang of ['en', 'zh', 'fr']) {
+    const redirect = readFileSync(join(out, 'en', lang, 'index.html'), 'utf8');
+    assert.ok(redirect.includes(`location.replace('/${lang}/' + location.search + location.hash)`));
+  }
   const page = (rel) => readFileSync(join(out, rel), 'utf8');
   const root = page('index.html');
   const en = page('en/index.html');
@@ -50,7 +54,7 @@ try {
   // English pages.
   assert.ok(en.includes('<html lang="en">'));
   assert.ok(en.includes('<link rel="canonical" href="https://token-police.philosophie.ai/en/">'));
-  assert.ok(en.includes('<title>Token Police —'));
+  assert.ok(en.includes('<title>Chief Token Officer —'));
   assert.ok(en.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'en page links to /zh/');
   assert.ok(en.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'en page links to /fr/');
   assert.ok(en.includes('src="/shot-panel-en.png"') && en.includes('src="/install-demo-en.webm"'), 'en assets');
@@ -66,14 +70,14 @@ try {
   // Chinese page.
   assert.ok(zh.includes('<html lang="zh-CN">'));
   assert.ok(zh.includes('<link rel="canonical" href="https://token-police.philosophie.ai/zh/">'));
-  assert.ok(zh.includes('<title>Token Police'));
+  assert.ok(zh.includes('<title>Chief Token Officer'));
   assert.ok(zh.includes('<meta name="description" content="免费开源的 Chrome 扩展'), 'meta description translated');
   assert.ok(zh.includes('<meta property="og:locale" content="zh_CN">'));
   assert.ok(zh.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'zh page links to /en/');
   assert.ok(zh.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'zh page links to /fr/');
   assert.ok(zh.includes('src="/shot-panel-zh.png"') && zh.includes('src="/install-demo-zh.webm"'), 'zh assets');
   assert.ok(zh.includes('<h2>准备好了？完全免费。</h2>'), 'body text translated');
-  assert.ok(zh.includes('<span class="hl">还剩多少</span>'), 'inline HTML translations kept their tags');
+  assert.ok(zh.includes('<span class="hl">CTO。</span>'), 'inline HTML translations kept their tags');
   assert.ok(!zh.includes('Ready? It\'s free.'), 'no English body text left on /zh/');
   assert.ok(en.includes('New in v1.5'), 'en dispatch section');
   assert.ok(en.includes('Filled in, not sent.'), 'en dispatch prefill promise');
@@ -87,14 +91,14 @@ try {
   // French page.
   assert.ok(fr.includes('<html lang="fr">'));
   assert.ok(fr.includes('<link rel="canonical" href="https://token-police.philosophie.ai/fr/">'));
-  assert.ok(fr.includes('<title>Token Police'));
+  assert.ok(fr.includes('<title>Chief Token Officer'));
   assert.ok(fr.includes('<meta name="description" content="Extension Chrome gratuite'), 'fr meta description translated');
   assert.ok(fr.includes('<meta property="og:locale" content="fr_FR">'));
   assert.ok(fr.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'fr page links to /en/');
   assert.ok(fr.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'fr page links to /zh/');
   assert.ok(fr.includes('src="/shot-panel-en.png"') && fr.includes('src="/install-demo-en.webm"'), 'fr reuses English screenshots');
   assert.ok(fr.includes('<h2>Prêt ? C’est gratuit.</h2>') || fr.includes('<h2>Prêt ? C&rsquo;est gratuit.</h2>') || fr.includes("Prêt ? C’est gratuit."), 'fr body text translated');
-  assert.ok(fr.includes('<span class="hl">d’un coup d’œil</span>') || fr.includes('d’un coup d’œil'), 'fr inline HTML translations kept their tags');
+  assert.ok(fr.includes('<span class="hl">CTO</span> de ton équipe IA.'), 'fr inline HTML translations kept their tags');
   assert.ok(!fr.includes('Ready? It\'s free.'), 'no English body text left on /fr/');
   assert.ok(fr.includes('Nouveau en v1.5'), 'fr dispatch eyebrow');
   assert.ok(fr.includes('Collé, pas envoyé'), 'fr dispatch prefill promise');
@@ -103,7 +107,7 @@ try {
   assert.ok(!fr.includes('One prompt, opened in'), 'fr has no English dispatch headline');
 
   // English body text is untouched on /en/ (spot checks: first and last translatable strings).
-  assert.ok(en.includes('<span>Token Police</span>'), 'first English string kept');
+  assert.ok(en.includes('<span>Chief Token Officer</span>'), 'first English string kept');
   assert.ok(en.includes("<p>Unofficial. Not affiliated with Anthropic, OpenAI, xAI, Cursor or Google."), 'last English string kept');
 
   // Social share: header shortcut + bottom buttons, both languages.

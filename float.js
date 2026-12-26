@@ -1,4 +1,4 @@
-// Token Police Floating Badge (Recovery R1 Rebuild)
+// Chief Token Officer Floating Badge (Recovery R1 Rebuild)
 // Runs in closed Shadow DOM on supported AI hosts (all_frames: false).
 // Uses the exact same quota-core.js & router-core.js contracts as the side panel.
 
@@ -107,7 +107,7 @@ const FLOAT_STRINGS = {
     reloadBtn: 'Reload tab',
     moveDone: 'Done',
     moveLater: 'In 15 min',
-    badgeLabel: 'Token Police floating badge',
+    badgeLabel: 'Chief Token Officer floating badge',
   },
   zh: {
     quotas: '剩余额度',
@@ -135,7 +135,7 @@ const FLOAT_STRINGS = {
     reloadBtn: '刷新标签页',
     moveDone: '已完成',
     moveLater: '15 分钟后',
-    badgeLabel: 'Token Police 悬浮徽标',
+    badgeLabel: 'Chief Token Officer 悬浮徽标',
   },
   fr: {
     quotas: 'Quotas restants',
@@ -163,7 +163,7 @@ const FLOAT_STRINGS = {
     reloadBtn: 'Recharger',
     moveDone: 'Fait',
     moveLater: 'Dans 15 min',
-    badgeLabel: 'Badge flottant Token Police',
+    badgeLabel: 'Badge flottant Chief Token Officer',
   },
 };
 

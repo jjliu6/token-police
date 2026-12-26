@@ -247,7 +247,7 @@ const problems = [];
 
 if (ctx.currentLang() !== 'en') problems.push(`default language should be en, got ${ctx.currentLang()}`);
 if (uiLanguageCalls !== 0) problems.push('dashboard language must not follow chrome.i18n.getUILanguage');
-if (els['brand-name'].textContent !== 'TOKEN POLICE') {
+if (els['brand-name'].textContent !== 'Chief Token Officer') {
   problems.push(`default brand should be English, got ${JSON.stringify(els['brand-name'].textContent)}`);
 }
 if (els.legend.textContent !== 'number = remaining') {
@@ -432,7 +432,7 @@ if (/github\.com/i.test(decodeURIComponent(intent.split('text=')[1] || ''))) {
 if (!els['share-overlay'].hidden) shareProblems.push('share overlay should start hidden');
 ctx.openShare();
 if (els['share-overlay'].hidden) shareProblems.push('openShare should show the overlay');
-if (els['share-title'].textContent !== 'Share Token Police') {
+if (els['share-title'].textContent !== 'Share Chief Token Officer') {
   shareProblems.push(`share title should be English, got ${JSON.stringify(els['share-title'].textContent)}`);
 }
 if (!els['share-pitch'].textContent.includes('side panel')) {
@@ -447,7 +447,7 @@ if (els['share-url'].textContent !== 'https://token-police.philosophie.ai/') {
 if (els['share-shot'].src !== 'icons/share-preview-en.webp') {
   shareProblems.push(`English share card should show the panel screenshot, got ${JSON.stringify(els['share-shot'].src)}`);
 }
-if (els['share-shot'].alt !== 'Token Police dashboard preview') {
+if (els['share-shot'].alt !== 'Chief Token Officer dashboard preview') {
   shareProblems.push(`share screenshot alt, got ${JSON.stringify(els['share-shot'].alt)}`);
 }
 if (!existsSync(resolve(root, 'icons/share-preview-en.webp')) || !existsSync(resolve(root, 'icons/share-preview-zh.webp'))) {
@@ -1458,7 +1458,7 @@ if (els.refresh.textContent !== '刷新') zhProblems.push(`Chinese refresh label
 zhProblems.push(...assertLangPills(langSwitch, 'zh', 'zh'));
 if (els.share.textContent !== '分享') zhProblems.push(`Chinese share label should be 分享, got ${JSON.stringify(els.share.textContent)}`);
 if (els.logs.textContent !== '日志') zhProblems.push(`Chinese logs label should be 日志, got ${JSON.stringify(els.logs.textContent)}`);
-if (els['share-title'].textContent !== '推荐 Token Police') {
+if (els['share-title'].textContent !== '推荐 Chief Token Officer') {
   zhProblems.push(`Chinese share title, got ${JSON.stringify(els['share-title'].textContent)}`);
 }
 if (!els['share-pitch'].textContent.includes('侧边栏')) {
@@ -1477,7 +1477,7 @@ if (!ctx.shareTweetText().includes('侧边栏') || !ctx.shareTweetText().include
 if (els['share-shot'].src !== 'icons/share-preview-zh.webp') {
   zhProblems.push(`Chinese share card should show the zh panel screenshot, got ${JSON.stringify(els['share-shot'].src)}`);
 }
-if (els['brand-name'].textContent !== 'TOKEN POLICE') {
+if (els['brand-name'].textContent !== 'Chief Token Officer') {
   zhProblems.push(`Chinese brand, got ${JSON.stringify(els['brand-name'].textContent)}`);
 }
 if (popupCtx.document.documentElement.lang !== 'zh') {
@@ -1532,9 +1532,9 @@ console.log('ok  EN toggle restores English');
 // Cross-check status must follow uiLang on every paint. A frozen t() snapshot
 // from a previous language (the EN-panel / Chinese-error-line bug) is wrong.
 {
-  const zhErr = '读不了这个标签。请刷新页面，并保持 Token Police 开着。';
-  const enErr = 'Could not read this tab. Reload the page and keep Token Police open.';
-  const frErr = 'Impossible de lire cet onglet. Recharge la page et garde Token Police ouvert.';
+  const zhErr = '读不了这个标签。请刷新页面，并保持 Chief Token Officer 开着。';
+  const enErr = 'Could not read this tab. Reload the page and keep Chief Token Officer open.';
+  const frErr = 'Impossible de lire cet onglet. Recharge la page et garde Chief Token Officer ouvert.';
   ctx.crosscheckStatusKind = 'error';
   ctx.setLang('zh');
   if (els['crosscheck-status'].textContent !== zhErr) {
@@ -1558,7 +1558,7 @@ console.log('ok  EN toggle restores English');
   ctx.crosscheckStatusKind = 'unsupported';
   ctx.setLang('en');
   const unsupportedEn = els['crosscheck-status'].textContent;
-  if (!unsupportedEn.includes('conversation Token Police can read')) {
+  if (!unsupportedEn.includes('conversation Chief Token Officer can read')) {
     console.error('EN unsupported status, got', JSON.stringify(unsupportedEn));
     process.exit(1);
   }

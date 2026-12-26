@@ -418,7 +418,7 @@ function buildTaskPayload(taskState, lang, customs) {
     ? (taskState.maxChars || TP_WHOLE_THREAD_MAX_CHARS)
     : (taskState.maxChars || TP_PAIR_MAX_CHARS);
   const oversize = text.length > maxChars;
-  const markdown = `# Token Police Conversation Context\n\n${trimmed}\n`;
+  const markdown = `# Chief Token Officer Conversation Context\n\n${trimmed}\n`;
   return {
     ok: true,
     reason: null,

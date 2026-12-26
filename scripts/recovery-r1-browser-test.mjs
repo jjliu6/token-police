@@ -1,5 +1,5 @@
-// Token Police Recovery R1 — Real Extension Browser E2E & Visual Preview Test
-// Loads the actual packaged dist/token_police-<version>.zip in isolated Chromium,
+// Chief Token Officer Recovery R1 — Real Extension Browser E2E & Visual Preview Test
+// Loads the actual packaged dist/chief-token-officer-<version>.zip in isolated Chromium,
 // routes synthetic provider pages with DNS blocked (zero network traffic), verifies
 // real DOM composer text for A1/A2/B1/C1/C2/R01-R02, layout sweeps, Share, Analytics,
 // Floating Badge, and generates real extension screenshots in dist/previews/.
@@ -17,7 +17,7 @@ assert.equal(json('package.json').version, version);
 assert.equal(lock.version, version);
 assert.equal(lock.packages[''].version, version);
 
-const zipPath = resolve('dist', `token_police-${version}.zip`);
+const zipPath = resolve('dist', `chief-token-officer-${version}.zip`);
 assert(existsSync(zipPath), `Missing built ZIP: ${zipPath}`);
 const root = mkdtempSync(resolve('dist', 'unpacked-'));
 const outDir = resolve('dist', 'previews');
@@ -31,10 +31,10 @@ for (const f of files) {
   assert.match(name, /^(?:_locales\/|icons\/|LICENSE$|manifest\.json$|[^/]+\.(?:html|css|js)$)/, `Unexpected file in ZIP: ${name}`);
   assert(readFileSync(join(root, name)).equals(readFileSync(name)), `ZIP mismatch: ${name}`);
 }
-console.log(`ok  Verified ${files.length} packaged files in token_police-${version}.zip`);
+console.log(`ok  Verified ${files.length} packaged files in chief-token-officer-${version}.zip`);
 
 const pwBase = '/opt/ms-playwright';
-let chromePath;
+let chromePath = process.env.CHROMIUM_PATH;
 if (existsSync(pwBase)) {
   const dirs = readdirSync(pwBase).filter((d) => d.startsWith('chromium-')).sort().reverse();
   for (const d of dirs) {
@@ -193,6 +193,7 @@ try {
   await panel.goto(extUrl('popup.html'));
   await panel.waitForSelector('#grid .card');
 
+  assert.equal(await panel.locator('[data-i18n="brand"]').innerText(), 'Chief Token Officer');
   const checkLayout = async (label, width, height = 860) => {
     await panel.setViewportSize({ width, height });
     const res = await panel.evaluate(() => {
@@ -235,6 +236,10 @@ try {
   const gridTextEn = await panel.innerText('#grid');
   assert(gridTextEn.includes('Chat 38% used'), 'Grok breakdown in EN must say used');
   await shot(panel, 'quotas-en-dark-420');
+  await panel.click('[data-act="openRest"]');
+  await panel.waitForSelector('#rest-overlay:not([hidden])');
+  await shot(panel, 'rest-mascot-en-420');
+  await panel.click('#rest-close');
 
   // Light ZH normal
   await setStore({ uiLang: 'zh', uiTheme: 'light' });

@@ -1222,7 +1222,7 @@ function analyticsExportCsv(data) {
 
 // A prompt to paste into any assistant together with the JSON export.
 const ANALYTICS_AI_PROMPT = [
-  'Please analyze my attached Token Police data export and help me understand how I use AI.',
+  'Please analyze my attached Chief Token Officer data export and help me understand how I use AI.',
   '',
   'Before anything else, read "read_this_first", "data_dictionary", "rules" and "product_definitions" in the file, and tell me in two or three sentences what this data can and cannot show.',
   '',

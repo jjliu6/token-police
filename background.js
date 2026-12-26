@@ -1,4 +1,4 @@
-// Token Police Service Worker (Recovery R1 Rebuild)
+// Chief Token Officer Service Worker (Recovery R1 Rebuild)
 // Coordinates:
 // 1. Quiet & manual quota refresh (quiet NEVER steals foreground focus)
 // 2. IndexedDB Analytics recording (tracking periods, gaps, health)

@@ -142,7 +142,7 @@ export default {
     "stretch": "Je me suis étiré !",
     "reminder": "Voir le rappel ↗",
     "watch": "Les étapes 3 et 4 dans Chrome",
-    "video": "Dans cette vidéo en anglais, active « Developer mode », puis clique sur « Load unpacked ». L’extension portait alors le nom de Token Police.",
+    "video": "Active « Developer mode », puis clique sur « Load unpacked ». La vidéo en anglais est sous-titrée en français. Le nom et l’icône ont changé depuis cet enregistrement.",
     "faqLabel": "FAQ",
     "subQ": "Faut-il un abonnement supplémentaire ?",
     "subA": "L’extension est gratuite. Tu gardes tes comptes, avec les tarifs et limites propres à chaque service.",

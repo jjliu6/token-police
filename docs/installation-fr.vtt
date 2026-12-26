@@ -1,12 +1,15 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.000
-Ouvre chrome://extensions
-et active le mode développeur.
+00:00:00.000 --> 00:00:03.000
+Active le mode développeur en haut à droite.
 
-00:00:04.000 --> 00:00:08.000
-Clique sur « Load unpacked »
-pour charger le dossier décompressé.
+00:00:03.000 --> 00:00:05.000
+Clique sur « Load unpacked ».
 
-00:00:08.000 --> 00:00:12.500
-Sélectionne le dossier qui contient manifest.json.
+00:00:05.000 --> 00:00:08.250
+Choisis le dossier décompressé
+qui contient manifest.json.
+
+00:00:08.250 --> 00:00:12.500
+L’extension est installée.
+Clique sur son icône pour ouvrir le panneau.

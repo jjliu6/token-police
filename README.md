@@ -17,14 +17,14 @@ A Chrome (Manifest V3) browser extension that shows your remaining usage for
 
 ## Download
 
-[![Download the latest release (.zip)](https://img.shields.io/github/v/release/jjliu6/token-police?style=for-the-badge&label=%E2%AC%87%EF%B8%8F%20Download%20Chrome%20extension%20(.zip)&color=1a73e8)](https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip)
-[![Total downloads](https://img.shields.io/github/downloads/jjliu6/token-police/total?style=for-the-badge&label=downloads&color=1f9d7c)](https://github.com/jjliu6/token-police/releases)
+[![Download the latest release (.zip)](https://img.shields.io/github/v/release/Philosophie-Lab/chief-token-officer?style=for-the-badge&label=%E2%AC%87%EF%B8%8F%20Download%20Chrome%20extension%20(.zip)&color=1a73e8)](https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip)
+[![Total downloads](https://img.shields.io/github/downloads/Philosophie-Lab/chief-token-officer/total?style=for-the-badge&label=downloads&color=1f9d7c)](https://github.com/Philosophie-Lab/chief-token-officer/releases)
 
 The version on the button is the one you get. No GitHub account, no git, no build step —
-[download the latest release](https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip),
+[download chief-token-officer.zip](https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip),
 unzip it, and load the folder in Chrome. See [Install](#install) below. Every release also ships a
 versioned copy (`chief-token-officer-<version>.zip`) on the
-[releases page](https://github.com/jjliu6/token-police/releases) if you want to keep
+[releases page](https://github.com/Philosophie-Lab/chief-token-officer/releases) if you want to keep
 several versions around.
 
 **Not a GitHub person?** The same download plus step-by-step install instructions live on the
@@ -32,7 +32,7 @@ several versions around.
 anyone who just wants the extension. It shows the same latest version as the button above.
 
 <sub>Want the newest unreleased code instead? Grab the
-[source zip of `main`](https://github.com/jjliu6/token-police/archive/refs/heads/main.zip) —
+[source zip of `main`](https://github.com/Philosophie-Lab/chief-token-officer/archive/refs/heads/main.zip) —
 it installs the same way, just with a few extra development files in the folder.</sub>
 
 ## What it does
@@ -66,7 +66,7 @@ it installs the same way, just with a few extra development files in the folder.
 
 ## Install
 
-1. **[Download the extension as a .zip](https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip)**
+1. **[Download chief-token-officer.zip](https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip)**
    (or clone this repository, if you prefer git).
 2. **Unzip** the file (double-click on macOS, right-click → **Extract All…** on Windows).
    You'll get a folder with `manifest.json` inside — keep it somewhere permanent
@@ -118,7 +118,7 @@ Releases are automatic — just merge to `main`. The Release workflow
 (`.github/workflows/release.yml`) runs on every push to `main` that touches the
 extension (docs-only changes are skipped): it validates, tests, and builds the
 zip with `npm run build`, then publishes it as a GitHub Release with a
-stable-named asset `token-police.zip` — which is what the Download button
+stable-named asset `chief-token-officer.zip` — which is what the Download button
 at the top of this README points to.
 
 Versioning is automatic too: if `manifest.json`'s current version is already
@@ -159,7 +159,7 @@ The Landing page workflow (`.github/workflows/pages.yml`) renders and publishes
 the site on every push to `main` that touches `docs/` or the build script, and
 again after every successful Release so the version baked into the page is
 current. The page's Download button uses the same
-`releases/latest/download/token-police.zip` link as the README, and it
+`releases/latest/download/chief-token-officer.zip` link as the README, and it
 fetches the latest version number from GitHub's API when it loads, so it never
 needs a manual update. One-time setup: **Settings → Pages → Source: GitHub Actions**.
 

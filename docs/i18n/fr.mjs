@@ -113,5 +113,5 @@ export default {
   'foot.built': 'Fait par <a href="https://x.com/jjl13579" target="_blank" rel="noopener">Junjie Liu</a> chez <a href="https://philosophie.ai" target="_blank" rel="noopener">Philosophie AI</a> · Licence MIT · <a href="https://github.com/jjliu6/token-police" target="_blank" rel="noopener">Code sur GitHub</a>',
   'foot.disclaimer': 'Non officiel. Aucun lien avec Anthropic, OpenAI, xAI, Cursor ou Google. L’extension ne lit que les chiffres déjà affichés sur la page d’usage de chaque produit.',
   'seo.disambiguation': 'Anciennement Token Police. Pour la mise à jour, remplace les fichiers dans le dossier existant et recharge l’extension dans Chrome.',
-  'seo.sameAs': 'Aussi sur <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> et <a href="https://philosophie.ai">Philosophie AI</a>. Page canonique : <a href="https://token-police.philosophie.ai/fr/">token-police.philosophie.ai/fr/</a>.',
+  'seo.sameAs': 'Aussi sur <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> et <a href="https://philosophie.ai">Philosophie AI</a>. Page canonique : <a href="https://chief-token-officer.philosophie.ai/fr/">chief-token-officer.philosophie.ai/fr/</a>.',
 };

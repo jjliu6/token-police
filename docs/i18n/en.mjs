@@ -50,7 +50,7 @@ export default {
     "stretch": "I stretched!",
     "reminder": "See reminder ↗",
     "watch": "Watch steps 3 and 4 in Chrome",
-    "video": "Turn on Developer mode, then select Load unpacked. This earlier recording uses the Token Police name. The folder picker may look different on your computer.",
+    "video": "Turn on Developer mode, then select Load unpacked. This recording shows an earlier version with a different name and icon.",
     "faqLabel": "FAQ",
     "subQ": "Do I need another subscription?",
     "subA": "No. The extension is free. You use your existing accounts, with each AI provider’s own limits and charges.",

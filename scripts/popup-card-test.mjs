@@ -1226,6 +1226,12 @@ if (!/\.share-overlay\{[^}]*z-index:\s*60/.test(htmlCss)) {
 if (!/\.ver\{[^}]*overflow-wrap:\s*anywhere/.test(htmlCss)) {
   layoutProblems.push('version line should wrap instead of overflowing the panel');
 }
+if (/\.l0 span:first-child\{[^}]*text-overflow:\s*ellipsis/.test(htmlCss) || /\.barwrap \.t span:first-child\{[^}]*text-overflow:\s*ellipsis/.test(htmlCss)) {
+  layoutProblems.push('period labels must wrap instead of ellipsizing to a stub');
+}
+if (!/\.l0 span:first-child\{[^}]*white-space:\s*normal/.test(htmlCss) || !/\.barwrap \.t span:first-child\{[^}]*white-space:\s*normal/.test(htmlCss)) {
+  layoutProblems.push('period labels should stay fully readable');
+}
 if (layoutProblems.length) {
   console.error(layoutProblems.join('\n'));
   process.exit(1);

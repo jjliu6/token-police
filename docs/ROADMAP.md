@@ -15,9 +15,9 @@ Chief Token Officer (formerly Token Police). Retain the legacy download alias, I
 
 ## Current baseline and workstreams
 
-- main: v1.8.2 at `ac386647039555f796798b76d1485c8b6cb1ea0f` (checked 2026-12-21).
+- main: v1.9.2 at `5e2c6cb6ee139b8403267189676cbc7662c80d32` (checked 2026-12-24).
 - [#89](https://github.com/jjliu6/token-police/pull/89): v1.9.0 Analytics draft and integration base, `d3fd4f228283177af67bd0c68e52aa71da0b06f1`.
-- [#94](https://github.com/jjliu6/token-police/pull/94): v1.8.4 visual integration reference (direct Share), `c9796fe1352197154589a9cacddb84e41d9c4a24`. Port relevant changes rather than wholesale merge.
+- [#94](https://github.com/jjliu6/token-police/pull/94): UI polish branch, now merged with main v1.9.2. The rounded badge, quota colours, and wrapping period labels are already on main. This PR keeps the wrap regression check and refreshed previews. Do not merge without owner approval.
 - [#95](https://github.com/jjliu6/token-police/pull/95): design/roadmap/Agent rules draft, no merge.
 - [#96](https://github.com/jjliu6/token-police/pull/96): quota selection foundation draft stacked on #89, `9c151de0c1b7fd2e6a59b2cf988c885c7525d2a9`. No UI changes; targeted Node tests passed, full QA pending.
 
@@ -95,7 +95,7 @@ Two independent read-only reviews (Cursor, Grok) of main `26f3026`, #101 `41d44c
 - The owner authorised merging this branch into main. That brings #97 (account-aware dashboard and Analytics) and #101 (review-and-return) to main together with TP-UX43, and the release workflow publishes v1.9.2.
 - State at merge: `npm run validate`, `npm test`, `npm run test:preview` (122 / 37 / 14 existing browser checks, 43 new) and `npm run build` pass on `205e5ce`. Every one of those runs is on synthetic sites with invented text. **Nothing has been run against a real account or a real site.** P0-08 (owner-assisted real-account QA) is the next step and now happens after release, by the owner's decision.
 - What to watch first on real accounts: quota refresh for all five products (readings are now accepted only from the agent's own site); whole-conversation reading on long threads per site (the page is taken to the top to load earlier messages; "earlier messages may not be loaded" is expected on Grok); whether a target's editor keeps pasted text as written; Bring back, including with a draft in the original box.
-- Open after the merge: #101 and #100 are based on #97's branch and stay open although their content is on main; #94 conflicts with main in `float.js`, `popup.html`, `popup.js` and one test; the failure screenshot does not work under the current permissions; `docs/AI-USAGE-AUDIT.md` carries a note for the one placement change.
+- Open after the merge: #101 and #100 are based on #97's branch and stay open although their content is on main; #94 was brought up to date with main on 2026-12-24 and is waiting for review, not merged; the failure screenshot does not work under the current permissions; `docs/AI-USAGE-AUDIT.md` carries a note for the one placement change.
 
 ### Isolated Rebuild (2026-12-24) — TP-R1 (`rebuild/gemini-recovery-r1`)
 - Branched from `v1.8.3` (`26f30264aecde1b2348b4f7581eaa3a06174879d`) in an isolated local worktree.

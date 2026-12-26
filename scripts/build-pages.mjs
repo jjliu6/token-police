@@ -38,7 +38,7 @@ const SITE = 'https://chief-token-officer.philosophie.ai';
 
 export const LANGS = {
   en: { htmlLang: 'en', ogLocale: 'en_US', path: '/en/', label: 'EN', switchTitle: 'Switch to English', shareTitle: 'Share this page', assetLang: 'en' },
-  fr: { htmlLang: 'fr', ogLocale: 'fr_FR', path: '/fr/', label: 'FR', switchTitle: 'Passer en français', shareTitle: 'Partager cette page', assetLang: 'en' },
+  fr: { htmlLang: 'fr', ogLocale: 'fr_FR', path: '/fr/', label: 'FR', switchTitle: 'Passer en français', shareTitle: 'Partager cette page', assetLang: 'fr' },
   zh: { htmlLang: 'zh-CN', ogLocale: 'zh_CN', path: '/zh/', label: '中文', switchTitle: '切换到中文', shareTitle: '分享这个页面', assetLang: 'zh' },
 };
 

@@ -480,6 +480,13 @@ function computeHairPct(cards) {
   return Math.max(0, Math.min(avg, Math.round(100 - (sitMins / 120) * 100)));
 }
 
+// Older installs can retain the previous site URL through a failed update check.
+// Match only its HTTPS authority and keep the path, query and fragment intact.
+function updateNoticeUrl(url) {
+  if (!url) return SHARE_URLS.en;
+  return String(url).replace(/^https:\/\/token-police\.philosophie\.ai(?::443)?(?:\/|(?=[?#]|$))/i, UPDATE_PAGE);
+}
+
 function renderQuotasView() {
   const cards = evaluateAllQuotas(ui.store).filter((c) => c.enabled !== false);
   const paused = !!(ui.store.analyticsCtl && ui.store.analyticsCtl.paused);
@@ -516,7 +523,7 @@ function renderQuotasView() {
     <div id="grid" class="quota-grid">${cards.map(renderQuotaCard).join('')}</div>
     ${mascotHtml}
     <div class="ver-foot">
-      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t(updateLabel))} · ${esc(paused ? t('recordingOff') : t('recordingOn'))}</span>
+      <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(updateNoticeUrl(upd.url))}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t(updateLabel))} · ${esc(paused ? t('recordingOff') : t('recordingOn'))}</span>
       <a href="${esc(SHARE_URLS[currentLang()] || SHARE_URLS.en)}" target="_blank" rel="noopener">chief-token-officer.philosophie.ai ↗</a>
     </div>
   </div>`;

@@ -1,4 +1,4 @@
-// update.js 的纯函数测试：版本号解析、比较、"有没有新版"的判断（不需要浏览器）。
+// update.js 和面板更新链接测试：版本号解析、比较、"有没有新版"的判断（不需要浏览器）。
 
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -60,6 +60,47 @@ const API = vm.runInContext('UPDATE_API', ctx);
 const PAGE = vm.runInContext('UPDATE_PAGE', ctx);
 if (!API.startsWith('https://api.github.com/repos/jjliu6/token-police/')) problems.push(`UPDATE_API wrong: ${API}`);
 if (PAGE !== 'https://chief-token-officer.philosophie.ai/') problems.push(`UPDATE_PAGE should be the landing page, got ${PAGE}`);
+
+// Exercise the actual popup markup. The update notice and localized footer are separate links.
+const panel = vm.createContext({
+  chrome: ctxObj.chrome, evaluateAllQuotas: () => [], t: key => key,
+});
+for (const file of ['update.js', 'popup.js']) {
+  vm.runInContext(readFileSync(resolve(root, file), 'utf8'), panel, { filename: file });
+}
+const store = vm.runInContext('ui.store', panel);
+store.showHair = false;
+const share = {};
+panel.document = { getElementById: id => id === 'share-url' ? share : null };
+const old = 'https://token-police.philosophie.ai';
+const now = Date.now();
+function notice(url, extra = {}) {
+  store.updateCheck = Object.freeze({ latest: '999.0.0', checkedAt: now, url, ...extra });
+  const html = panel.renderQuotasView();
+  return html.match(/<span>v[^<]*<a href="([^"]+)"/)?.[1];
+}
+for (const lang of ['en', 'zh', 'fr']) {
+  panel.currentLang = () => lang;
+  const localized = PAGE + lang + '/';
+  eq(lang + ' cached root', notice(old + '/'), PAGE);
+  eq(lang + ' failed refresh', notice(old + '/' + lang + '/?a=1&b=2#install',
+    { checkedAt: now - 86400001, failedAt: now }), localized + '?a=1&amp;b=2#install');
+  eq(lang + ' footer', panel.renderQuotasView().match(/<\/span>\s*<a href="([^"]+)"/)?.[1], localized);
+  panel.fillShareCard();
+  eq(lang + ' share', share.textContent, localized);
+}
+eq('missing URL retains English fallback', notice(undefined), PAGE + 'en/');
+eq('no trailing slash', notice(old), PAGE);
+eq('explicit HTTPS port', notice(old.toUpperCase() + ':443/fr/'), PAGE + 'fr/');
+store.checkUpdates = false;
+eq('disabled checks', notice(old), undefined);
+store.checkUpdates = true;
+eq('already installed', notice(old, { latest: manifest.version }), undefined);
+for (const url of [
+  PAGE + 'zh/', 'https://github.com/Philosophie-Lab/chief-token-officer/releases/latest',
+  old + '.example.org/fr/', old + '@example.org/', old + ':8443/',
+  'https://example.org/?next=' + old + '/en/',
+]) eq('preserve ' + url, notice(url), url);
 
 if (problems.length) {
   console.error(problems.join('\n'));

@@ -16,26 +16,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- build:root-redirect -->
-<title data-i18n="meta.title">Chief Token Officer — Claude Code, Codex and Cursor quota extension</title>
-<meta name="description" data-i18n-content="meta.description" content="Free Chrome extension for remaining Claude Code, Codex, Cursor, Grok and Gemini quota — reset times, burn rate, low-quota alerts. Local only, no API keys. Not a prompt-shortening guide.">
+<title data-i18n="meta.title">Chief Token Officer — AI quotas, second opinions and usage insights</title>
+<meta name="description" data-i18n-content="meta.description" content="Track limits, coordinate AI agents and get recommendations based on your work habits. A free, open-source Chrome extension.">
 <link rel="icon" href="/icon-128.png">
 <link rel="canonical" href="{{canonical}}">
 {{hreflangLinks}}
-<meta property="og:title" data-i18n-content="meta.ogTitle" content="Chief Token Officer — Claude Code, Codex and Cursor quota extension">
-<meta property="og:description" data-i18n-content="meta.ogDescription" content="Free Chrome extension: remaining Claude Code, Codex, Cursor, Grok and Gemini quota in one side panel. Not a prompt-cost guide.">
+<meta property="og:title" data-i18n-content="meta.ogTitle" content="Chief Token Officer — AI quotas, second opinions and usage insights">
+<meta property="og:description" data-i18n-content="meta.ogDescription" content="Track limits, coordinate AI agents and get recommendations based on your work habits. A free, open-source Chrome extension.">
 <!-- 1200×630. X / Slack drop the preview if this is the 128px favicon. -->
 <meta property="og:image" content="https://chief-token-officer.philosophie.ai/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" data-i18n-content="meta.ogTitle" content="Chief Token Officer — Claude Code, Codex and Cursor quota extension">
+<meta property="og:image:alt" data-i18n-content="meta.ogTitle" content="Chief Token Officer — AI quotas, second opinions and usage insights">
 <meta property="og:site_name" data-i18n-content="brand" content="Chief Token Officer">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{canonical}}">
 <meta property="og:locale" content="{{ogLocale}}">
 {{ogLocaleAlternates}}
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" data-i18n-content="meta.ogTitle" content="Chief Token Officer — Claude Code, Codex and Cursor quota extension">
-<meta name="twitter:description" data-i18n-content="meta.ogDescription" content="Free Chrome extension: remaining Claude Code, Codex, Cursor, Grok and Gemini quota in one side panel. Not a prompt-cost guide.">
+<meta name="twitter:title" data-i18n-content="meta.ogTitle" content="Chief Token Officer — AI quotas, second opinions and usage insights">
+<meta name="twitter:description" data-i18n-content="meta.ogDescription" content="Track limits, coordinate AI agents and get recommendations based on your work habits. A free, open-source Chrome extension.">
 <meta name="twitter:image" content="https://chief-token-officer.philosophie.ai/og-image.png">
 <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml">
 <script type="application/ld+json">
@@ -47,13 +47,13 @@
   "applicationCategory": "BrowserApplication",
   "operatingSystem": "Chrome",
   "url": "{{canonical}}",
-  "description": "Free Chrome extension that shows remaining Claude Code, Codex, Cursor, Grok and Gemini quota, with reset times and burn rate. Not a prompt-shortening guide.",
+  "description": {{descriptionJson}},
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "author": { "@type": "Person", "name": "Junjie Liu", "url": "https://philosophie.ai" },
-  "downloadUrl": "https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip",
-  "codeRepository": "https://github.com/jjliu6/token-police",
+  "downloadUrl": "https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip",
+  "codeRepository": "https://github.com/Philosophie-Lab/chief-token-officer",
   "sameAs": [
-    "https://github.com/jjliu6/token-police",
+    "https://github.com/Philosophie-Lab/chief-token-officer",
     "https://www.producthunt.com/products/token-police",
     "https://philosophie.ai"
   ]
@@ -248,6 +248,85 @@
   .share-btn[data-network="reddit"] { order: 3; }
   .share-btn[data-network="copy"] { order: 4; }
 @media (max-width: 540px) { header.top .wrap { flex-wrap: wrap; height: auto; padding-block: 10px; gap: 8px; } .brand { white-space: nowrap; font-size: 15px; } }
+/* Landing page layout */
+html{scroll-padding-top:78px}
+:root{--fg-faint:#556375}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--fg-faint:#aeb9c9}}
+.hero{padding:43px 0 36px}.hero .shot{max-width:298px;box-shadow:0 16px 40px -12px #0b2f2745}.hero .sample{margin:16px 0 0}.hero .lead{font-size:19px;line-height:1.55;letter-spacing:-.012em}.hero .compat{color:var(--fg-muted);margin-top:13px}.hero .formerly{margin:14px 0 0}.hero h1{letter-spacing:-.04em}.hero .eyebrow{font-size:12px}.quick{display:flex;gap:8px 19px;flex-wrap:wrap;font-weight:600;font-size:14px;margin-top:15px}.textBtn{display:inline;padding:0;border:0;cursor:pointer;background:none;font:inherit;font-weight:600;color:var(--accent-strong)}.textBtn:hover{text-decoration:underline}.quick>a,.textBtn{ text-underline-offset:3px}.strip{padding:24px 0}.strip .label{margin:0}.strip .chip{padding:6px 12px}.strip .chip[data-key]{cursor:pointer;font-family:inherit}.strip .chip:hover{border-color:var(--accent)}.strip .chip[data-key]:focus-visible{outline-offset:3px}
+#openNav{display:none}header.top .wrap{gap:16px}.links a{white-space:nowrap}nav.links{gap:17px}.links a[aria-current]{color:var(--accent-strong)}.brand{white-space:nowrap}.btn-primary{background:var(--accent-strong)}@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .btn-primary{background:var(--accent)}}
+section{padding:64px 0}.lead{max-width:790px;line-height:1.58;text-wrap:pretty}#why{padding:54px 0}#why .lead{max-width:835px;margin-bottom:12px}#why .quick{margin-top:21px}.micro{font-size:12px;line-height:1.5;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent-strong)}.row,.picks{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.row{justify-content:space-between}small{font-size:13px;color:var(--fg-muted)}.picks{margin:26px 0 24px}.picks button{font:inherit;font-size:14.5px;font-weight:600;cursor:pointer;padding:10px 17px;color:var(--fg-muted);background:var(--bg-elev);border:1px solid var(--line);border-radius:999px;transition:.15s}.picks button:hover{border-color:var(--accent)}.picks button[aria-pressed=true]{color:var(--accent-strong);background:var(--accent-soft);border-color:var(--accent)}.monitorTry{padding:20px 23px;background:var(--bg-elev);border:1px solid var(--line);border-radius:var(--radius);margin-top:25px}.monitorTry .picks{margin:12px 0 14px}.monitorTry .picks button{font-size:13px;padding:7px 13px}.monitorTry .picks button b{margin-left:7px}.readout{font-size:15px;color:var(--fg-muted)}.readout b{color:var(--fg)}.grid3{margin-top:18px}.feat{box-shadow:0 2px 7px #18312806}.feat .ico{margin-bottom:15px}
+.showcase{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.97fr);gap:44px;align-items:center;margin:18px 0 28px}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.pair figure,.widePic{margin:0}.photo{display:block;background:var(--panel);border:0;padding:0;cursor:zoom-in;box-shadow:0 10px 26px -11px #111d3080;width:100%;border-radius:14px;overflow:hidden;transition:transform .18s}.photo:hover{transform:translateY(-3px)}.photo img{display:block;width:100%;height:auto}.pair img{max-height:434px;object-fit:contain;object-position:top center}.pair figure{width:100%;max-width:225px;justify-self:center}.pair figcaption,.widePic figcaption,.demo figcaption{margin-top:11px;text-align:center;line-height:1.45;font-size:13px;color:var(--fg-muted)}.pair .photo{width:fit-content;max-width:100%;margin:auto}.pair .photo img{width:auto;max-width:100%}.example{background:var(--bg-elev);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:27px;min-width:0}.example h3{font-size:24px;line-height:1.23;margin:12px 0}.example p{font-size:15.5px;color:var(--fg-muted);margin-bottom:13px}.example .note{margin:18px 0;font-size:15px;padding:14px 17px}.example .btn{font-size:14px;padding:11px 17px}.example>small{display:block;margin-top:13px;font-size:12px}.example .textBtn{font-size:14px}.example button:disabled{opacity:.45;cursor:default}.example .row small{font-size:12px}.howAsk ul.checks{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:36px}.howAsk ul.checks li{gap:8px}.review{grid-template-columns:minmax(0,.81fr) minmax(0,1.19fr);gap:38px}.review .example{box-shadow:none;padding:0;background:none;border:0}.review .pair figure{max-width:222px}.review .pair img{max-height:408px}.review .example .note{margin-bottom:5px}.widePic .photo{border-radius:11px}.review h3{font-size:26px}.builder{margin-top:8px;border:0!important;padding:5px 0}.builder summary{font-size:15px;color:var(--accent-strong);padding-top:4px}.builder[open] .row{justify-content:flex-start;gap:10px 20px;margin:15px 0 10px}.builder select{color:var(--fg);background:var(--bg-elev);padding:8px;max-width:100%;font:inherit;border:1px solid var(--line);border-radius:8px}.builder label{display:flex;align-items:center;gap:8px;max-width:100%;flex-wrap:wrap}.builder p{color:var(--fg);margin-bottom:14px}.builder small{margin-left:6px}
+.shot{cursor:zoom-in}.hero .shot{max-width:295px}.mascot-grid{align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);margin-top:25px}.mascot-shots{grid-template-columns:repeat(2,minmax(0,1fr))}.mascot-shots .shot{max-width:174px;box-shadow:var(--shadow)}.mascot-shots .shot img{height:auto}.demo video{width:100%;height:auto;display:block;border:1px solid var(--line);box-shadow:var(--shadow);border-radius:13px;background:white;margin-top:15px}.demo figcaption{text-align:left}.demo .note p{margin-bottom:0}.step p{overflow-wrap:anywhere}.step h3{overflow-wrap:anywhere}#install .steps{gap:12px}.step{padding:17px}.install-main,.install-main .step>div{min-width:0}.faq{max-width:830px}footer p{overflow-wrap:anywhere}.btn:focus-visible,.textBtn:focus-visible,.photo:focus-visible{outline-offset:4px}.release-meta .pill{white-space:nowrap}
+dialog{background:var(--bg-elev);color:var(--fg);border:1px solid var(--line);border-radius:16px;max-width:95vw;max-height:94dvh;padding:0;box-shadow:0 24px 60px #0004}dialog::backdrop{background:#071614b8;backdrop-filter:blur(4px)}#viewer>.row{position:sticky;top:0;background:var(--bg-elev);padding:12px 15px;flex-wrap:nowrap;font-size:14px}#viewer .share-btn{white-space:nowrap}#viewer img{display:block;width:min(92vw,520px);height:auto;margin:auto}#viewer.wide img{width:min(92vw,1220px)}#manual{padding:20px}#manual input{padding:10px;width:min(78vw,400px);margin-bottom:18px}button{touch-action:manipulation}
+@media(max-width:1080px){nav.links{gap:12px;font-size:13.5px}.header-tools .lang{padding:5px 9px}.hero .wrap{gap:24px}.hero .btn{font-size:15px;padding:14px 16px}.hero .lead{font-size:18px}.hero h1{font-size:4.4vw}.showcase{gap:27px}.brand{font-size:15px}.example{padding:21px}}
+@media(max-width:955px){#openNav{display:inline-flex}nav.links{display:none}.header-tools{margin-left:auto}nav.links.open{display:flex;position:absolute;top:100%;left:0;right:0;flex-wrap:wrap;padding:18px;background:var(--bg-elev);border-block:1px solid var(--line);box-shadow:var(--shadow);gap:19px;font-size:15px}.mascot-grid{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:24px}.install-grid{gap:24px}}
+@media(max-width:880px){.hero .wrap{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:28px}.hero h1{font-size:4.5vw}.hero .lead{font-size:17px}.hero .btn{padding:11px 13px;font-size:14px}.hero .btn svg{width:17px}.hero .shot{max-width:270px}.hero .compat{font-size:13px}.howAsk ul.checks{grid-template-columns:1fr;gap:12px}.showcase{grid-template-columns:minmax(0,1fr);gap:24px}.showcase .pair{max-width:510px;width:100%;margin:auto}.showcase .example{grid-row:1}.showcase .pair img{max-height:380px}.mascot-grid{grid-template-columns:1fr}.mascot-shots{max-width:405px;width:100%;margin:auto}.install-grid .demo{position:static}.demo video{max-width:670px}.picks{gap:8px}}
+@media(max-width:700px){.hero .wrap{grid-template-columns:minmax(0,1fr)}.hero{padding:42px 0 27px}.hero h1{font-size:clamp(28px,7.7vw,45px)}.hero .lead{font-size:17px}.hero .shot{max-width:260px}.hero .btn{font-size:14px}.hero .cta{gap:9px;margin-top:21px}.hero .compat{margin-bottom:0}.hero .sample{margin:13px 0 0}.hero .btn{padding:12px 14px}.strip .wrap{gap:7px}.strip .chip{font-size:12px;padding:6px 11px}.quick{gap:8px 15px;font-size:13px}.lead{font-size:16px}.grid3{gap:12px}.feat{padding:17px}.feat .ico{float:left;margin-right:14px}.feat h3,.feat p{margin-left:52px}.feat h3{font-size:16px}.feat p{font-size:14px}.picks button{font-size:13px;padding:9px 12px}.picks{margin:20px 0 15px}.monitorTry{padding:16px}.monitorTry .picks{display:grid;grid-template-columns:1fr 1fr}.monitorTry .picks button{padding:8px 6px;font-size:12px}.readout{font-size:14px}section,#why{padding:44px 0}.showcase{gap:22px}.example{padding:18px}.example h3{font-size:21px}.example p,.example .note{font-size:14.5px}.example .btn{font-size:13px;padding:10px 12px}.example .micro{font-size:10px}.pair{gap:12px}.pair figcaption{font-size:12px}.howAsk ul.checks{margin-top:18px}.builder small{display:block;margin:9px 0 0}.builder select{font-size:13px}.step{grid-template-columns:30px minmax(0,1fr);gap:10px;padding:14px}.step::before{width:28px;height:28px;font-size:13px}.step h3,.step p{font-size:15px}.step code{font-size:12px;overflow-wrap:anywhere;word-break:break-word}.install-grid{margin-top:22px}.share-btn{padding:9px 12px}.bottom .btn{font-size:15px;padding:12px 16px}.release-meta{font-size:12px;gap:5px 9px}.release-meta .dot{display:none}.header-tools .lang{padding:5px 8px}.brand{font-size:14px;gap:7px}.header-tools{gap:5px}.header-tools .langs{gap:4px}.hero .eyebrow{font-size:11px}}
+@media(max-width:540px){html{scroll-padding-top:104px}header.top .wrap{padding-block:8px;gap:5px}.header-tools{display:contents}.langs{order:4;margin-left:auto;flex-basis:100%;justify-content:flex-end}.langs .lang{font-size:11px;padding:3px 11px}#openNav{margin-left:auto}#header-share{padding:5px 9px}#openNav,#header-share{font-size:12px}.brand img{width:26px;height:26px}.hero .btn .sub{font-size:11px}.hero .btn{padding:12px;font-size:13.5px;gap:7px}.hero .btn-secondary svg{display:none}.hero .btn-secondary{flex-grow:0}.hero .cta{gap:8px}.picks{display:grid;grid-template-columns:repeat(3,1fr);align-items:stretch;gap:5px}.picks button{padding:8px 4px;line-height:1.35;font-size:12px;border-radius:10px}.faq summary{font-size:15px}.note{padding:14px}.hero{padding-top:32px}}
+@media(max-width:360px){.hero .btn{font-size:13px;padding:12px 9px}.hero .btn-primary svg,#header-share svg{display:none}.brand{font-size:13px}.hero .cta{gap:6px}.hero .quick{font-size:12px}.monitorTry .picks button b{margin-left:1px}.header-tools .lang{padding:5px 6px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+/* Local adjustments to the three product sections */
+.quotaPreview{margin:26px 0 12px}
+#quotaImage{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;border:none;background:#0c1119;border-radius:16px;padding:10px;width:100%;cursor:zoom-in}
+#quotaImage span{display:block;position:relative;aspect-ratio:390/260;overflow:hidden;outline:3px solid transparent;border-radius:8%/12%;background:#181f29}
+#quotaImage span:after{content:"";position:absolute;inset:84.5% 1% 0;background:#181f29}
+#quotaImage span:nth-child(2):after{top:80%}
+#quotaImage span:nth-child(3):after{top:96.5%}
+#quotaImage span:nth-child(5):after{top:79%}
+#quotaImage span:nth-child(6):after{top:84%}
+#quotaImage img{position:absolute;width:215.3846154%;max-width:none;height:auto;display:block}
+.quotaPreview figcaption{display:flex;justify-content:space-between;margin-top:7px;font-size:13px;color:var(--fg-muted)}
+@media(max-width:1040px){#quotaImage{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:615px){#quotaImage{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:7px}}
+#mascot{padding:0}#mascot details{border:0;padding:23px 0}#mascot summary{font-size:16px}#mascot .breakDetail{font-weight:400;color:var(--fg-muted)}#mascot .mascot-shots{margin:18px auto 0;max-width:370px}
+#dispatch .showcase{margin-bottom:0}
+.habitTabs{display:flex;flex-wrap:wrap;gap:5px 14px;margin:14px 0 18px}
+.habitTabs button{padding:3px 0;background:none;font:inherit;font-size:14px;font-weight:550;cursor:pointer;border:0;border-bottom:2px solid transparent;color:var(--fg-muted)}
+.habitTabs button[aria-pressed=true],.habitTabs button:hover{color:var(--accent-strong);border-color:var(--accent)}
+.pattern b{color:var(--fg)}
+#finding .note{margin-top:10px}
+#showAudit{margin-top:14px;font-size:14px;padding:4px 0}
+#showAudit span{display:inline-block;margin-left:3px}
+#analyze .showcase{margin-bottom:0}
+#analyze #auditDialog{padding:clamp(18px,4vw,30px);width:min(570px,92vw);margin:auto;border:1px solid var(--line)!important;text-align:left;max-height:90dvh}
+#auditDialog[open] .row{justify-content:space-between;margin:0;gap:10px}#auditDialog h3{margin:0;font-size:22px;letter-spacing:-.035em}
+#auditDialog .dismissAudit{color:var(--fg-muted);background:var(--bg);border:1px solid var(--line);border-radius:50%;height:32px;width:32px;line-height:1;font:inherit;font-size:22px;cursor:pointer}
+#auditDialog>p{font-size:15px;line-height:1.55;margin:8px 0 18px;color:var(--fg-muted)}
+#auditDialog .auditInputs{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#auditDialog label{display:grid;min-width:0;font-size:14px;color:var(--fg);font-weight:600}
+#auditDialog select{width:100%;min-width:0;font-weight:450}
+#auditDialog #prompt{font-size:15px;margin:18px 0;padding:16px;background:var(--bg);border:1px solid var(--line);border-radius:12px;color:var(--fg);max-height:36dvh;overflow:auto}
+#auditDialog small{font-size:13px;margin:0}
+#copyPrompt{padding:11px 17px;font-size:14px}
+body:has(#auditDialog[open]){overflow:hidden}
+#mascot .mascot-shots[hidden]{display:none}
+#mascot{background:var(--bg-elev)}
+.breakLine{display:flex;align-items:center;gap:17px;padding-block:20px}
+.buddy{width:76px;height:76px;border-radius:50%;background:var(--accent-soft);display:flex;align-items:end;justify-content:center;flex:none;overflow:hidden}
+.buddy svg{width:72px;flex:none;transform:translateY(2px)}
+.buddy .off{opacity:0}
+.asideWords{flex:1}
+.asideWords h3{font-size:19px;letter-spacing:-.025em;margin:0 0 3px;line-height:1.3}
+.asideWords p{color:var(--fg-muted);font-size:15px;margin:0;line-height:1.5}
+.buddyActions{display:flex;align-items:center;gap:20px}
+.buddyActions button{font-size:14px;white-space:nowrap}
+#stretch{background:var(--accent-soft);border-color:transparent;color:var(--accent-strong);font-weight:650;justify-content:center;min-width:114px;cursor:pointer}
+#stretch:hover{border-color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+.buddy.fresh .h{animation:regrow .38s cubic-bezier(.19,1.6,.55,1) backwards;animation-delay:calc(var(--i)*19ms);transform-origin:40px 43px}
+@keyframes regrow{from{opacity:0;transform:scale(.18)}to{opacity:1;transform:scale(1)}}}
+@media(max-width:780px){.breakLine{display:grid;grid-template-columns:60px minmax(0,1fr);gap:12px;align-items:center}.buddy{width:60px;height:60px}.buddy svg{width:56px}.buddyActions{grid-column:2;gap:14px;flex-wrap:wrap}.asideWords h3{font-size:17px}.asideWords p{font-size:14px}.buddyActions button{font-size:13px}#stretch{min-width:auto;padding:8px 12px}}
+@media(max-width:480px){#auditDialog .auditInputs{grid-template-columns:1fr;gap:10px}#auditDialog #prompt{max-height:28dvh}#auditDialog .row small{display:none}#copyPrompt{width:100%}}
+
+@media(max-width:700px){#dispatch .showcase{display:flex;flex-direction:column-reverse;align-items:stretch}#workPics{max-width:375px;margin:auto}#reviews,#jobs{gap:7px}#reviews button,#jobs button{font-size:14px;padding:8px 12px}}
+/* Keep longer French navigation and mobile actions within the viewport. */
+html:lang(fr) .links{gap:12px;font-size:13px}
+html:lang(fr) .cta .btn{padding-inline:15px;font-size:15px}
+html:lang(fr) .buddyActions{flex-wrap:wrap;gap:12px}
+html:lang(fr) #quotaImage span:nth-child(3):after{top:87%}
+@media(max-width:1100px){html:lang(fr) #openNav{display:inline-flex}html:lang(fr) nav.links{display:none}html:lang(fr) .header-tools{margin-left:auto}html:lang(fr) nav.links.open{display:flex;position:absolute;top:100%;left:0;right:0;flex-wrap:wrap;padding:18px;background:var(--bg-elev);border-block:1px solid var(--line);box-shadow:var(--shadow);gap:16px}}
+@media(max-width:540px){html:lang(fr) .cta .btn{font-size:14px}html:lang(fr) .header-tools .lang{padding-inline:7px}.example .row button{max-width:100%;white-space:normal}#auditDialog label{display:flex;flex-direction:column;align-items:stretch}.buddyActions{flex-wrap:wrap}}
+@media(max-width:420px){html:lang(fr) #reviews{grid-template-columns:1fr}html:lang(fr) #reviews button{padding:8px 5px}}
 </style>
 </head>
 <body>
@@ -255,18 +334,18 @@
 <header class="top">
   <div class="wrap">
     <a class="brand" href="#"><img src="/icon-128.png" alt=""><span data-i18n="brand">Chief Token Officer</span></a>
-    <nav class="links">
-      <a href="#features" data-i18n="nav.features">Features</a>
+    <nav class="links" id="links"><a href="#why">{{text:navWhy}}</a>
+      <a href="#features">{{text:navMonitor}}</a><a href="#dispatch">{{text:navOrchestrate}}</a><a href="#analyze">{{text:navAnalyze}}</a>
       <a href="#install" data-i18n="nav.install">Install</a>
-      <a href="#faq" data-i18n="nav.faq">FAQ</a>
-      <a href="https://github.com/jjliu6/token-police" target="_blank" rel="noopener">GitHub ↗</a>
+      <a href="#faq" data-i18n="nav.faq">{{text:faqLabel}}</a>
+      <a href="https://github.com/Philosophie-Lab/chief-token-officer" target="_blank" rel="noopener">GitHub ↗</a>
     </nav>
-    <div class="header-tools">
+    <div class="header-tools"><button id="openNav" class="lang" aria-expanded="false" aria-controls="links">{{text:menu}}</button>
       <button type="button" class="lang" id="header-share" title="{{shareTitle}}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
         <span data-i18n="nav.share">Share</span>
       </button>
-      <nav class="langs" aria-label="Language">{{langLinks}}</nav>
+      <nav class="langs" aria-label="{{text:language}}">{{langLinks}}</nav>
     </div>
   </div>
 </header>
@@ -277,18 +356,18 @@
     <div>
       <span class="eyebrow" data-i18n="hero.eyebrow">Free · Open source · Chrome extension</span>
       <h1 data-i18n-html="hero.h1">Your AI team’s <span class="hl">CTO.</span></h1>
-      <p class="lead" data-i18n="hero.lead">One side panel shows your remaining usage for Claude Code, Codex, Cursor, Grok, Grok Bot and Gemini — with reset times, burn rate and low-quota alerts. No account linking, no API keys, and nothing leaves your browser.</p>
-      <p class="compat" data-i18n="seo.disambiguation">Formerly Token Police. To upgrade, replace the files in your existing extension folder and reload it in Chrome.</p>
+      <p class="lead" data-i18n="hero.lead">Track your limits, coordinate AI agents and discover better ways to work with them.</p>
+      <p class="compat formerly" data-i18n-html="seo.disambiguation">Formerly Token Police. <a href="#upgrade">Already installed? See how to update.</a></p>
 
       <div class="cta">
-        <a class="btn btn-primary" id="download" href="https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip">
+        <a class="btn btn-primary" id="download" href="https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
           <span class="stack">
             <span data-i18n="hero.download">Download for Chrome</span>
             <span class="sub" id="dl-sub" data-i18n="hero.downloadSub">.zip · latest release</span>
           </span>
         </a>
-        <a class="btn btn-secondary" href="https://github.com/jjliu6/token-police" target="_blank" rel="noopener">
+        <a class="btn btn-secondary" href="https://github.com/Philosophie-Lab/chief-token-officer" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2.17c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.05.78 2.12v3.14c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
           <span data-i18n="hero.github">View on GitHub</span>
         </a>
@@ -302,12 +381,12 @@
         <span class="dot" id="rel-dot2" hidden>·</span>
         <span id="rel-downloads" hidden></span>
       </div>
-      <p class="compat" data-i18n="hero.compat">Works in Chrome and other Chromium browsers (Edge, Brave, Arc). The button always points to the newest version on GitHub.</p>
+      <div class="quick"><a href="#install">{{text:how}}</a><a href="#dispatch">{{text:tryReview}}</a><a href="https://github.com/Philosophie-Lab/chief-token-officer/releases" target="_blank" rel="noopener">{{text:releases}}</a></div><p class="compat" data-i18n-html="hero.compat">Use your existing subscriptions in Chrome. No terminal, API key or desktop app. <a href="#browsers">Browser support</a></p>
     </div>
 
     <div class="shot-frame">
-      <div class="shot"><img src="/shot-panel-{{assetLang}}.png" width="840" height="2100" alt="The side panel showing remaining quota for six coding agents, with the hair mascot floating over the cards" loading="eager"></div>
-      <p class="sample" data-i18n="hero.sample">The real panel, with sample data.</p>
+      <div class="shot"><img src="/shot-mini-{{lang}}.webp" width="630" height="{{miniHeight}}" alt="{{text:altMini}}" loading="eager"></div>
+      <p class="sample" data-i18n-html="hero.sample">Extension preview with sample data. <button class="textBtn" data-photo="panel">View all six cards ↗</button></p>
     </div>
   </div>
 </section>
@@ -315,7 +394,7 @@
 <!-- ============ AGENTS ============ -->
 <div class="strip">
   <div class="wrap">
-    <div class="label" data-i18n="strip.label">Tracks the usage pages you already use</div>
+    <div class="label" data-i18n="strip.label">Track remaining quota across six tools</div>
     <span class="chip"><i style="background:#D97757"></i>Claude Code</span>
     <span class="chip"><i style="background:#5CD6B3"></i>Codex</span>
     <span class="chip"><i style="background:#B78CF0"></i>Grok</span>
@@ -325,43 +404,50 @@
   </div>
 </div>
 
-<!-- ============ FEATURES ============ -->
+<section id="why"><div class="wrap">
+<span class="eyebrow">{{text:whyCaption}}</span>
+<h2>{{text:whyTitle}}</h2>
+<p class="lead">{{text:whyLead}}</p>
+<div class="quick"><a href="#features">{{text:limits}}</a><a href="#dispatch">{{text:team}}</a><a href="#analyze">{{text:habits}}</a></div></div></section>
 <section id="features">
   <div class="wrap">
-    <span class="eyebrow" data-i18n="feat.eyebrow">What it does</span>
-    <h2 data-i18n="feat.h2">Stop tab-hopping to check six different usage pages.</h2>
-    <p class="lead" data-i18n="feat.lead">Every AI coding tool hides its quota in a different place. This extension reads them all and puts the numbers where you can see them.</p>
+    <span class="eyebrow" data-i18n="feat.eyebrow">01 &nbsp;·&nbsp; Monitor</span>
+    <h2 data-i18n="feat.h2">Know your resources.</h2>
+    <p class="lead" data-i18n="feat.lead">See what’s left, what resets soon and which AI can take the next task.</p>
 
-    <div class="grid3">
+    <figure class="quotaPreview" id="quotas">
+<button id="quotaImage" data-photo="panel" aria-label="{{text:zoomQuota}}"></button>
+<figcaption id="now">{{text:sample}} <button class="textBtn" data-photo="panel">{{text:viewAll}}</button></figcaption>
+</figure><div class="grid3">
       <div class="feat">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
-        <h3 data-i18n="feat.1h">All quotas, one click</h3>
-        <p data-i18n="feat.1p">Weekly and short-term limits for all six agents, plus exactly when each one resets. Pick which agents to track in ⚙.</p>
+        <h3 data-i18n="feat.1h">All your quotas in one place</h3>
+        <p data-i18n="feat.1p">Choose the tools you use. See the most restrictive limit first, with other available limits alongside it.</p>
       </div>
       <div class="feat">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 3 5-8 4 5"/></svg></div>
-        <h3 data-i18n="feat.2h">Burn rate &amp; 7-day trend</h3>
-        <p data-i18n="feat.2p">Once it has a few hours of data, it estimates how fast you're spending and warns when you'll run out before the next reset. Each card draws a sparkline.</p>
+        <h3 data-i18n="feat.2h">Will it last until reset?</h3>
+        <p data-i18n="feat.2p">Once there are enough readings, the burn rate and seven-day sparkline help you tell whether you’re likely to run out early.</p>
       </div>
       <div class="feat">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></div>
-        <h3 data-i18n="feat.3h">Stays in the side panel</h3>
-        <p data-i18n="feat.3p">Click the toolbar icon to open the side panel. Quotas stay visible while Refresh runs — no extra windows stacked on top.</p>
+        <h3 data-i18n="feat.3h">A quick check in any tab</h3>
+        <p data-i18n="feat.3p">Keep the Chrome side panel open as you work. On supported AI pages, the floating badge puts your current quota within reach.</p>
       </div>
       <div class="feat">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg></div>
         <h3 data-i18n="feat.4h">Low-quota alerts</h3>
-        <p data-i18n="feat.4p">Desktop notification when any tracked agent drops below 15%, and again below 5%. Turn it off in settings if you'd rather not.</p>
+        <p data-i18n="feat.4p">Get a desktop notification when your quota drops below 15%, then again below 5%. You can switch alerts off in Settings.</p>
       </div>
       <div class="feat">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></div>
-        <h3 data-i18n="feat.5h">Auto-check, in the background</h3>
-        <p data-i18n="feat.5p">On the interval you pick (default once an hour) it re-reads your usage pages in background tabs without stealing focus. Or hit Refresh for a fresh read.</p>
+        <h3 data-i18n="feat.5h">Automatic checks</h3>
+        <p data-i18n="feat.5p">Choose how often to check usage in the background. For a fresh reading, press Refresh and check the time of the last successful update.</p>
       </div>
       <div class="feat">
         <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
         <h3 data-i18n="feat.6h">Private by design</h3>
-        <p data-i18n="feat.6p">No API keys, no account linking. It reads the numbers off pages you're already signed into and keeps everything in your browser's local storage.</p>
+        <p data-i18n="feat.6p">Use the accounts you’re already signed into. Quota readings stay in your browser. No extra account or API key required.</p>
       </div>
     </div>
   </div>
@@ -370,58 +456,58 @@
 <!-- ============ DISPATCH ============ -->
 <section id="dispatch">
   <div class="wrap">
-    <span class="eyebrow" data-i18n="dispatch.eyebrow">New in v1.5 · Dispatch</span>
-    <h2 data-i18n="dispatch.h2">One prompt, opened in all of them.</h2>
-    <p class="lead" data-i18n="dispatch.lead">Open Ask AIs and choose the first task. Select Chat or Code, pick destinations and enter your prompt. Review it before sending. Optional auto-send uses quota.</p>
-    <div>
-      <div>
-        <ul class="checks">
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="dispatch.1"><b>Filled in, not sent.</b> Each tab opens with the prompt in the composer. You confirm Send or Start task on that site. Chat can opt into auto-send; Code always stays fill-only.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="dispatch.2"><b>Chat vs Code.</b> Chat opens Claude, ChatGPT, Grok and Gemini. Code opens Claude Code, Codex Cloud and Cursor Agents. Grok Bot stays on the quota cards — it has no public web composer.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="dispatch.3"><b>A tab list so you can jump back.</b> After opening, the panel keeps a tab list. Click a card to focus that tab. Live output stays on their page.</span></li>
-        </ul>
-        <div class="note" data-i18n-html="dispatch.note"><b>Auto-dispatch</b> picks the agent with the most leftover and skips anyone under 15%.</div>
-      </div>
-    </div>
-  </div>
-</section>
+    <span class="eyebrow" data-i18n="dispatch.eyebrow">02 &nbsp;·&nbsp; Orchestrate</span>
+    <h2 data-i18n="dispatch.h2">Put your AI team to work.</h2>
+    <p class="lead" data-i18n="dispatch.lead">ChatGPT suggests charging $49. Claude asks, “Did anyone say they’d pay?” Bring that question back before you book the venue.</p>
+    <div class="picks" id="jobs" role="group" aria-label="{{text:chooseJob}}"><button>{{text:cross}}</button><button>{{text:research}}</button><button>{{text:write}}</button><button>{{text:handoff}}</button></div>
+<div class="showcase"><div id="workPics" class="pair"></div>
+<div class="example"><div class="row"><span class="micro" id="taskTitle"></span><small id="stepN"></small></div>
+<div id="workStory" aria-live="polite"></div><div class="row"><button class="textBtn" id="backStep">{{text:back}}</button><button class="btn btn-primary" id="goStep"></button></div>
+<small>{{text:demo}}</small></div></div>
+</div></section>
 
-<!-- ============ HAIR MASCOT ============ -->
-<section id="mascot">
-  <div class="wrap">
-    <span class="eyebrow" data-i18n="mascot.eyebrow">Take breaks too</span>
-    <h2 data-i18n="mascot.h2">A hair mascot that thins while you sit, and makes you stretch.</h2>
-    <p class="lead" data-i18n="mascot.lead">Quota isn't the only thing that runs out while you vibe-code. The panel comes with a small companion that keeps an eye on you as well.</p>
-    <div class="mascot-grid">
-      <div class="mascot-shots">
+<section id="analyze"><div class="wrap">
+<span class="eyebrow">{{text:analyze}}</span>
+<h2>{{text:analyzeTitle}}</h2>
+<p class="lead">{{text:analyzeLead}}</p>
+<div class="picks" id="reviews" role="group" aria-label="{{text:chooseReview}}"><button>{{text:usage}}</button><button>{{text:behavior}}</button><button>{{text:human}}</button></div>
+<div class="showcase review"><div class="example reviewCopy"><div id="finding" aria-live="polite"></div>
+<button type="button" class="textBtn" id="showAudit" aria-haspopup="dialog" aria-controls="auditDialog">{{text:prompt}} <span aria-hidden="true">→</span></button></div><div id="results"></div></div>
+<dialog id="auditDialog" aria-labelledby="auditHeading" class="builder">
+<div class="row"><h3 id="auditHeading">{{text:audit}}</h3><button class="dismissAudit" id="closeAudit" aria-label="{{text:closeAudit}}" autofocus>×</button></div>
+<p>{{text:hint}}</p>
+<div class="auditInputs">
+<label>{{text:period}} <select id="period" aria-label="{{text:period}}"><option>{{text:week}}</option><option>{{text:month}}</option><option>{{text:conversation}}</option></select></label>
+<label>{{text:focus}} <select id="focus" aria-label="{{text:focus}}"><option>{{text:independent}}</option><option>{{text:facts}}</option><option>{{text:repetition}}</option><option>{{text:brief}}</option><option>{{text:decisions}}</option><option>{{text:history}}</option></select></label></div>
+<p id="prompt" aria-live="polite" tabindex="0"></p><div class="row"><small>{{text:only}}</small><button class="btn btn-primary" id="copyPrompt">{{text:copy}}</button></div>
+</dialog></div></section>
+
+<section id="mascot" aria-label="{{text:reminders}}">
+<div class="wrap breakLine">
+<div class="buddy" id="buddy" aria-hidden="true"></div>
+<div class="asideWords" aria-live="polite">
+<h3 id="quip">{{text:quip}}</h3>
+<p id="punch">{{text:hair}}</p>
+</div>
+<div class="buddyActions"><button class="share-btn" id="stretch">{{text:stretch}}</button>
+<button class="textBtn" data-photo="break" aria-label="{{text:showBreak}}">{{text:reminder}}</button></div>
+</div>
+<div class="mascot-shots" hidden inert><div class="mascot-shots">
         <figure>
-          <div class="shot"><img src="/shot-panel-{{assetLang}}.png" width="840" height="2100" alt="The panel with the hair mascot floating over the quota cards, showing 51% hair left" loading="lazy"></div>
-          <figcaption data-i18n="mascot.cap1">Hair falls the longer you sit. Leftover quota is the cap.</figcaption>
+          <div class="shot"><img src="/shot-panel-{{lang}}.webp" width="840" height="2200" alt="{{text:altPanel}}" loading="lazy"></div>
+          <figcaption data-i18n="mascot.cap1">Side panel</figcaption>
         </figure>
         <figure>
-          <div class="shot"><img src="/shot-break-{{assetLang}}.png" width="840" height="2100" alt="Break time: the quota cards are frosted over and the mascot offers three short activities with a Done button" loading="lazy"></div>
-          <figcaption data-i18n="mascot.cap2">Break time: cards frost over until you finish one activity.</figcaption>
-        </figure>
-      </div>
-      <div>
-        <ul class="checks">
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="mascot.1"><b>Hair falls while you sit.</b> After a stretch it grows back to full, then thins over 2 hours — or 1 hour if you are burning hard. Leftover quota is the cap. Drag it anywhere, or let it wander.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="mascot.2"><b>Every 2 hours it asks you to move</b> (every hour if an agent burned more than 10% in that window). A frosted veil covers the cards and 2–3 random stretch or rest activities appear, drawn from a pool of 100.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="mascot.3"><b>Pick one, go do it, tap Done.</b> The veil lifts, the hair grows back, and the numbers are readable again.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="mascot.4"><b>Move reminder</b> (on by default, switch in ⚙): a desktop nudge when an agent burns more than 10% of its quota within 2 hours, at most once every 2 hours per agent. It's a nudge, not a lock — an extension can't stop your terminal.</span></li>
-        </ul>
-        <div class="note" data-i18n-html="mascot.note"><b>Not your thing?</b> Both the mascot and the move reminder are switches in ⚙. Turn them off and the panel is back to plain numbers.</div>
-      </div>
-    </div>
-  </div>
-</section>
+          <div class="shot"><img src="/shot-break-{{lang}}.webp" width="840" height="2200" alt="{{text:altBreak}}" loading="lazy"></div>
+          <figcaption data-i18n="mascot.cap2">Break reminder</figcaption>
+        </figure></div></section>
 
 <!-- ============ INSTALL ============ -->
 <section id="install">
   <div class="wrap">
-    <span class="eyebrow" data-i18n="install.eyebrow">Install in 2 minutes</span>
-    <h2 data-i18n="install.h2">No store listing — just a folder.</h2>
-    <p class="lead" data-i18n="install.lead">The extension ships as a plain .zip. You unzip it once and tell Chrome where the folder is.</p>
+    <span class="eyebrow" data-i18n="install.eyebrow">Install in about 2 minutes</span>
+    <h2 data-i18n="install.h2">How to install Chief Token Officer in Chrome</h2>
+    <p class="lead" data-i18n="install.lead">You’ll download a ZIP file and load the unzipped folder into desktop Chrome. No coding or command line needed.</p>
 
     <div class="install-grid">
     <div class="install-main">
@@ -429,7 +515,7 @@
       <div class="step">
         <div>
           <h3 data-i18n="install.s1h">Download the .zip</h3>
-          <p data-i18n-html="install.s1p">Use the <a href="https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip">Download</a> button on this page. It is always the newest release.</p>
+          <p data-i18n-html="install.s1p">Use the <a href="https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip">Download</a> button on this page. It is always the newest release.</p>
         </div>
       </div>
       <div class="step">
@@ -441,7 +527,7 @@
       <div class="step">
         <div>
           <h3 data-i18n-html="install.s3h">Open <code>chrome://extensions</code> and turn on Developer mode</h3>
-          <p data-i18n="install.s3p">Paste the address into Chrome's address bar. The Developer mode toggle is in the top-right corner.</p>
+          <p data-i18n-html="install.s3p">Copy the address, paste it into Chrome’s address bar and press Enter. Find the switch at the top right. <button class="textBtn" data-copy="chrome://extensions">Copy address</button></p>
         </div>
       </div>
       <div class="step">
@@ -453,17 +539,19 @@
       <div class="step">
         <div>
           <h3 data-i18n="install.s5h">Click the icon, then Refresh</h3>
-          <p data-i18n="install.s5p">The dashboard opens in Chrome's side panel. Press Refresh to fetch your numbers — a few tabs may flash open and close while it reads each usage page.</p>
+          <p data-i18n="install.s5p">Pin Chief Token Officer in the Extensions menu. Open the side panel and press Refresh. A few tabs may briefly open while it checks your usage.</p>
         </div>
       </div>
     </div>
 
     <div class="note" data-i18n-html="install.note"><b>Why “Developer mode”?</b> Chrome calls any extension loaded from a folder a “developer” extension. Nothing here needs coding — it's just how Chrome installs extensions outside its store.</div>
     </div>
-      <figure class="demo">
+      <figure class="demo"><h3>{{text:watch}}</h3>
+<video id="demo-video" muted playsinline controls loop preload="metadata" poster="/install-demo-{{assetLang}}-poster.png" width="1600" height="650"><source src="/install-demo-{{assetLang}}.webm" type="video/webm">{{demoCaptions}}</video>
+<figcaption>{{text:video}}</figcaption><div id="upgrade" class="note">
         <h3 data-i18n="install.demoLead">Already using Token Police?</h3>
         <p data-i18n="install.demoCap">Keep your Chrome profile and original extension folder. Replace the files inside it, then click Reload on the existing extension at chrome://extensions. Do not uninstall. Older versions may incorrectly say they are up to date.</p>
-      </figure>
+      </div></figure>
     </div>
   </div>
 </section>
@@ -473,7 +561,7 @@
   <div class="wrap split">
     <div>
       <span class="eyebrow" data-i18n="upd.eyebrow">Staying up to date</span>
-      <h2 data-i18n="upd.h2">The panel tells you when there's a newer version.</h2>
+      <h2 data-i18n="upd.h2">Keep your history when you update.</h2>
       <ul class="checks">
         <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="upd.1">Once a day the extension asks GitHub what the newest release is. When there is one, the version line at the bottom of the panel turns into a <b>“New version available — download”</b> link.</span></li>
         <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg><span data-i18n-html="upd.2">To update: download the .zip again, replace the contents of your extension folder, then press the ↻ reload button on the extension's card in <code>chrome://extensions</code>. Your settings and history stay.</span></li>
@@ -481,11 +569,11 @@
     </div>
     <div>
       <span class="eyebrow" data-i18n="priv.eyebrow">Privacy</span>
-      <h2 data-i18n="priv.h2">Your usage data never leaves your browser.</h2>
+      <h2 data-i18n="priv.h2">What stays local? What gets shared?</h2>
       <ul class="checks">
-        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/></svg><span data-i18n-html="priv.1"><b>No server.</b> Numbers are read from each product's own usage page and stored in <code>chrome.storage.local</code>.</span></li>
-        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/></svg><span data-i18n-html="priv.2"><b>No accounts, no keys.</b> It only works on pages you're already logged into. If you're signed out, the card says so and links you to that page.</span></li>
-        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/></svg><span data-i18n-html="priv.3"><b>One optional request.</b> The daily update check asks GitHub for the latest version number and sends nothing about you. You can turn it off in ⚙.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/></svg><span data-i18n-html="priv.1"><b>Local history.</b> Your browser stores quota readings and extension activity. The activity log excludes the text of your chats. You can pause or clear it.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/></svg><span data-i18n-html="priv.2"><b>Handoffs.</b> Review the text before opening the destination. The other AI’s website can read a draft as soon as it’s filled in, even before you send it.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/></svg><span data-i18n-html="priv.3"><b>Network access.</b> Usage checks contact the providers you use. An optional daily update check contacts GitHub. You can turn it off in Settings.</span></li>
       </ul>
     </div>
   </div>
@@ -494,24 +582,22 @@
 <!-- ============ FAQ ============ -->
 <section id="faq">
   <div class="wrap">
-    <span class="eyebrow">FAQ</span>
+    <span class="eyebrow">{{text:faqLabel}}</span>
     <h2 data-i18n="faq.h2">Questions people ask</h2>
     <div class="faq">
+<details><summary>{{text:subQ}}</summary><p>{{text:subA}}</p></details>
+<details><summary>{{text:autoQ}}</summary><p>{{text:autoA}}</p></details>
       <details>
         <summary data-i18n="faq.1q">Why isn't it on the Chrome Web Store?</summary>
-        <p data-i18n="faq.1a">It's a small open-source side project that reads other products' pages, and store review for that kind of extension is slow and unpredictable. Shipping a .zip from GitHub means every fix reaches you the same day. You can inspect every file in the folder — it's plain JavaScript.</p>
+        <p data-i18n-html="faq.1a">The extension is distributed through GitHub Releases. You can inspect the open-source code and install the ZIP using Chrome’s Developer mode. <a href="#install">See all five steps.</a></p>
       </details>
       <details>
-        <summary data-i18n="faq.2q">Is it safe? What can it access?</summary>
-        <p data-i18n="faq.2a">It only has permission for five domains (claude.ai, chatgpt.com, grok.com, cursor.com, gemini.google.com). It reads the usage numbers shown there. It cannot see other sites, and it makes no network requests apart from the optional daily version check.</p>
+        <summary data-i18n="faq.2q">What can the extension access?</summary>
+        <p data-i18n="faq.2a">It has site access on claude.ai, chatgpt.com, grok.com, cursor.com and gemini.google.com. It can read usage information and work with conversation text on supported pages for tasks like second opinions. It also uses Chrome’s tab, storage, side panel, alarm and notification features.</p>
       </details>
-      <details>
+      <details id="browsers">
         <summary data-i18n="faq.3q">Which browsers work?</summary>
-        <p data-i18n="faq.3a">Google Chrome, plus any Chromium-based browser with a side panel: Edge, Brave, Arc, Vivaldi. Firefox and Safari are not supported.</p>
-      </details>
-      <details>
-        <summary data-i18n="faq.4q">A card says it couldn't read the page.</summary>
-        <p data-i18n="faq.4a">Almost always you're signed out of that product. Click the link on the card, sign in, then press Refresh. Some pages (Cursor, Grok) won't render in a background tab, so the automatic check keeps their last value — Refresh briefly brings them to the front for a guaranteed read.</p>
+        <p data-i18n-html="faq.3a">Use desktop Google Chrome. Edge, Brave, Arc and Vivaldi may also work if they support Chrome’s side panel and unpacked extensions. Browser features can vary. Firefox, Safari and mobile Chrome are not supported. <button class="textBtn" data-copy="{{canonical}}">Copy the link for your computer</button></p>
       </details>
       <details>
         <summary data-i18n="faq.5q">I don't use one of the agents.</summary>
@@ -522,12 +608,12 @@
         <p data-i18n="faq.7a">Yes. Open ⚙ in the panel and untick "Hair mascot". The break-time veil goes with it. The move reminder is a separate switch in the same menu, on by default.</p>
       </details>
       <details>
-        <summary data-i18n="faq.8q">Does Dispatch send the prompt for me?</summary>
-        <p data-i18n="faq.8a">Not by default. It opens real Chrome tabs and fills the composer — you confirm Send or Start task on each site. Turn on Auto-send and Chat will be submitted for you (that does spend quota); Code always stays fill-only. Grok Bot has no public web composer, so it stays on the quota cards.</p>
+        <summary data-i18n="faq.8q">Will Ask AIs send prompts automatically?</summary>
+        <p data-i18n="faq.8a">By default, you review and send. Optional auto-send is available for new chat tasks. Second opinions, code tasks and usage audits require you to send the draft yourself.</p>
       </details>
       <details>
         <summary data-i18n="faq.6q">Can I get the very latest unreleased code?</summary>
-        <p data-i18n-html="faq.6a">Yes — grab the <a href="https://github.com/jjliu6/token-police/archive/refs/heads/main.zip">source zip of the main branch</a>. It installs the same way, just with a few extra development files in the folder.</p>
+        <p data-i18n-html="faq.6a">Yes. The <a target="_blank" rel="noopener" href="https://github.com/Philosophie-Lab/chief-token-officer/archive/refs/heads/main.zip">source ZIP from the main branch</a> may contain untested changes. For everyday use, choose the latest release.</p>
       </details>
     </div>
   </div>
@@ -536,18 +622,18 @@
 <!-- ============ BOTTOM CTA ============ -->
 <section class="bottom">
   <div class="wrap">
-    <h2 data-i18n="bottom.h2">Ready? It's free.</h2>
-    <p class="lead" style="margin: 0 auto" data-i18n="bottom.lead">Download, unzip, load the folder. Two minutes from now you'll know exactly how much quota you have left.</p>
+    <h2 data-i18n="bottom.h2">Ready to try it? It’s free.</h2>
+    <p class="lead" style="margin: 0 auto" data-i18n="bottom.lead">Check your limits, put two AIs to work on the same task, then review what helped you get a better result.</p>
     <div class="cta">
-      <a class="btn btn-primary" href="https://github.com/jjliu6/token-police/releases/latest/download/token-police.zip">
+      <a class="btn btn-primary" href="https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
         <span class="stack"><span data-i18n="hero.download">Download for Chrome</span><span class="sub" id="dl-sub2" data-i18n="hero.downloadSub">.zip · latest release</span></span>
       </a>
-      <a class="btn btn-secondary" href="#install" data-i18n="bottom.how">How to install</a>
+      <a class="btn btn-secondary" href="#install" data-i18n="bottom.how">{{text:how}}</a>
     </div>
     <div class="share-block" id="share">
       <p class="share-label" data-i18n="share.label">Useful? Send it to a friend.</p>
-      <p id="share-text" hidden data-i18n="share.text">Chief Token Officer: remaining AI coding quota in one Chrome side panel. Free, open source, nothing leaves your browser.</p>
+      <p id="share-text" hidden data-i18n="share.text">Manage your AI limits, coordinate a team of agents and learn from your own work with Chief Token Officer. Free and open source.</p>
       <span id="share-copied" hidden data-i18n="share.copied">Copied</span>
       <div class="share-row">
         <a class="share-btn" data-network="x" target="_blank" rel="noopener noreferrer" href="https://x.com/intent/post">
@@ -573,9 +659,9 @@
 
 <footer>
   <div class="wrap">
-    <p data-i18n-html="foot.built">Built by <a href="https://x.com/jjl13579" target="_blank" rel="noopener">Junjie Liu</a> at <a href="https://philosophie.ai" target="_blank" rel="noopener">Philosophie AI</a> · MIT License · <a href="https://github.com/jjliu6/token-police" target="_blank" rel="noopener">Source on GitHub</a></p>
-    <p data-i18n="foot.disclaimer">Unofficial. Not affiliated with Anthropic, OpenAI, xAI, Cursor or Google. It only reads usage numbers already shown on each product's own page.</p>
-    <p data-i18n-html="seo.sameAs">Also on <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> and <a href="https://philosophie.ai">Philosophie AI</a>. Canonical page: <a href="https://chief-token-officer.philosophie.ai/en/">chief-token-officer.philosophie.ai/en/</a>.</p>
+    <p data-i18n-html="foot.built">Built by <a href="https://x.com/jjl13579" target="_blank" rel="noopener">Junjie Liu</a> at <a href="https://philosophie.ai" target="_blank" rel="noopener">Philosophie AI</a> · MIT License · <a href="https://github.com/Philosophie-Lab/chief-token-officer" target="_blank" rel="noopener">Source on GitHub</a></p>
+    <p data-i18n="foot.disclaimer">Unofficial. Not affiliated with Anthropic, OpenAI, xAI, Cursor or Google.</p>
+    <p data-i18n-html="seo.sameAs">Also on <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> and <a href="https://philosophie.ai">Philosophie AI</a>. Canonical page: <a href="{{canonical}}">chief-token-officer.philosophie.ai/{{lang}}/</a>.</p>
   </div>
 </footer>
 
@@ -608,8 +694,8 @@ document.querySelectorAll('.langs a').forEach((a) => {
       Order: GitHub API (always fresh) → version.json baked at deploy
       time (fallback if the API is rate-limited) → generic label.
    ===================================================================== */
-const REPO = 'jjliu6/token-police';
-const ASSET = 'token-police.zip';
+const REPO = 'Philosophie-Lab/chief-token-officer';
+const ASSET = 'chief-token-officer.zip';
 let release = null; // { version, publishedAt, size, downloads }
 
 function parseVersionTag(tag) {
@@ -710,7 +796,7 @@ document.querySelectorAll('.share-btn[data-network]').forEach((el) => {
 });
 function scrollToShare() {
   const target = document.getElementById('share');
-  if (target) target.scrollIntoView({ behavior: 'smooth' });
+  if(target){ target.scrollIntoView({behavior:'auto'});target.querySelector('a').focus({preventScroll:true}); }
 }
 const headerShare = document.getElementById('header-share');
 if (headerShare) headerShare.addEventListener('click', scrollToShare);
@@ -730,26 +816,169 @@ function markCopied() {
     copyBtn.classList.remove('copied');
   }, 2000);
 }
-function copyShareLink() {
-  const { url } = sharePayload();
-  markCopied();
-  // Prefer the async Clipboard API so a blocked execCommand cannot freeze
-  // this click (and the Copied paint) behind a permission prompt.
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(url).catch(() => {});
-    return;
-  }
-  const ta = document.createElement('textarea');
-  ta.value = url;
-  ta.setAttribute('readonly', '');
-  ta.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;padding:0;border:0;opacity:0';
-  document.body.appendChild(ta);
-  ta.focus();
-  ta.select();
-  try { document.execCommand('copy'); } catch (e) { /* ignore */ }
-  document.body.removeChild(ta);
-}
-if (copyBtn) copyBtn.addEventListener('click', copyShareLink);
+async function copyShareLink(){if(await copyValue(sharePayload().url))markCopied();}
+if(copyBtn)copyBtn.addEventListener('click',copyShareLink);
 </script>
-</body>
+<dialog id="viewer" aria-labelledby="photoTitle"><div class="row"><strong id="photoTitle"></strong><button class="share-btn" id="dismiss" aria-label="{{text:closeImage}}">{{text:dismiss}}</button></div><img id="large" alt=""></dialog>
+<dialog id="manual"><p>{{text:manual}}</p><input readonly id="copytext"><form method="dialog"><button class="share-btn">{{text:close}}</button></form></dialog>
+<script>
+const copy = {{demoCopy}};
+const $=id=>document.getElementById(id);
+const labels={writing:copy.briefTheLeadAgent,'panel':copy.allSixQuotaCards,'break':copy.moveReminder,mini:copy.quotaSidePanel,second:copy.secondOpinion,ask:copy.askMultipleAis,board:copy.openTasks,continue:copy.continueElsewhere,books:copy.playbooks,analytics:copy.quotaHistory,insights:copy.aiActivity,audit:copy.aiUsageAudit};
+function source(n){return '/shot-'+n+'-'+LANG+'.webp'}
+function zoom(n){$('viewer').classList.toggle('wide',n==='analytics');$('large').src=source(n);$('large').alt=labels[n];$('photoTitle').textContent=labels[n]+copy.sampleData;$('viewer').showModal();$('viewer').scrollTop=0}
+$('dismiss').onclick=()=>$('viewer').close();
+$('viewer').addEventListener('click',e=>{if(e.target===$('viewer'))$('viewer').close()});
+document.querySelectorAll('.shot').forEach((el,i)=>{let k=['mini','panel','break'][i];el.querySelector('img').dataset.file=k;el.role='button';el.tabIndex=0;el.setAttribute('aria-label',copy.enlarge+labels[k]);el.dataset.photo=k;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();zoom(k)}}});
+document.addEventListener('click',e=>{let t=e.target.closest('[data-photo]');if(t)zoom(t.dataset.photo)});
+function photo(n,caption){return `<figure class="${n==='analytics'?'widePic':''}"><button data-photo="${n}" class="photo" aria-label="${copy.enlarge}${labels[n]}"><img src="/shot-${n}-${LANG}.webp" alt="${labels[n]}${copy.sampleData}"></button><figcaption>${caption} ↗</figcaption></figure>`}
+function setOptions(id,i,fn){[...$(id).children].forEach((button,k)=>{button.setAttribute('aria-pressed',i===k);button.onclick=()=>fn(k)})}
+const resources=[copy.quota1,copy.quota2,copy.quota3,copy.quota4,copy.quota5,copy.quota6];
+const panel=source('panel');
+resources.forEach((desc,i)=>{
+ const tile=document.createElement('span'),img=new Image();
+ img.src=panel;img.alt=desc;tile.title=desc;img.style.left=(-100*(22+406*(i%2))/390)+'%';img.style.top=(-100*((LANG==='fr'?[258,792,1328]:[226,782,1338])[Math.floor(i/2)])/260)+'%';tile.append(img);$('quotaImage').append(tile);
+});
+$('quotaImage').setAttribute('aria-label',resources.join('. ')+'. '+copy.allSixQuotaCards);
+document.querySelectorAll('.strip .chip').forEach((chip,i)=>{chip.tabIndex=0;chip.role='button';chip.dataset.key=i;chip.title=resources[i];chip.onclick=()=>{$('features').scrollIntoView();const card=$('quotaImage').children[i];if(!matchMedia('(prefers-reduced-motion: reduce)').matches)card.animate([{outlineColor:'transparent'},{outlineColor:'var(--accent)'},{outlineColor:'transparent'}],{duration:2000})};chip.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chip.click()}}});
+let job=0,step=0;
+const journeys=[
+[[copy.wouldAnyoneActuallyPay,copy.eightPeopleLikedYourWorkshop,copy.youClaude,copy.whatDoesTheFeedbackActually,copy.seeClaudesReview],
+[copy.interestIsntABooking,copy.nobodyAskedThoseEightPeople,copy.claudesReview,copy.testPaidReservationsBeforeYou,copy.bringBackToChatgpt],
+[copy.youChangeTheLaunchPlan,copy.bringTheReviewIntoThe,copy.yourDraftInChatgpt,copy.keepAsATestDraft,copy.seeMyContribution]],
+[[copy.giveBothAgentsTheSame,copy.letThemResearchSeparatelySo,copy.youClaudeAndGemini,copy.howCouldITestWhether,copy.compareApproaches],
+[copy.whatDoesEachTestProve,copy.claudeProposesTakingRefundableDeposits,copy.yourCall,copy.checkTheSourcesThenDecide,copy.reuseThisApproach]],
+[[copy.oneBriefThreeRoles,copy.askChatgptToLeadIt,copy.yourBriefToChatgpt,copy.planAWorkshopInvitationGive,copy.seeTheAssignments],
+[copy.workInParallel,copy.openASeparateTaskFor,copy.chatgptsAssignments,copy.roles,copy.compareReplies],
+[copy.theWriterMissedTheReader,copy.bringBothRepliesBackTo,copy.twoReplies,copy.responses,copy.addMyContext],
+[copy.youSupplyTheMissingDetail,copy.youExplainThatFirsttimeManagers,copy.chatgptsRevisedInvitation,copy.newToManagingATeam,copy.reviewMyHabits]],
+[[copy.aLimitInterruptsYourDraft,copy.theAudienceAndPriceAre,copy.chatgptClaude,copy.checkThatTheDraftIncludes,copy.seeTheHandoff],
+[copy.pickUpWhereYouLeft,copy.reviewTheContextAndSend,copy.yourDraftInClaude,copy.useThePlanAboveTo,copy.replayExample]]
+];
+function startJob(i){job=i;step=0;setOptions('jobs',i,startJob);$('taskTitle').textContent=[copy.secondOpinion,copy.independentResearch,copy.teamWriting,copy.continueADraft][i]+copy.demo;const pair=[['second',copy.askForAReview,'board',copy.trackOpenTasks],['ask',copy.askTheSameQuestion,'board',copy.compareInSeparateTabs],['writing',copy.briefTheLeadAgent,'board',copy.trackOpenTasks],['continue',copy.carryOverTheContext,'books',copy.chooseAPlaybook]][i];$('workPics').innerHTML=photo(pair[0],pair[1])+photo(pair[2],pair[3]);renderJob()}
+function renderJob(){
+ const seq=journeys[job],a=seq[step];
+ $('stepN').textContent=`${step+1} / ${seq.length}`;
+ $('workStory').innerHTML=`<h3>${a[0]}</h3><p>${a[1]}</p><div class="note"><b>${a[2]}</b><br>${a[3]}</div>`;
+ $('backStep').disabled=step===0;$('goStep').textContent=a[4];
+}
+$('goStep').onclick=()=>{if(step<journeys[job].length-1){step++;renderJob()}else if(job<3){selectReview(job===0?2:1,job===2?3:0);$('analyze').scrollIntoView()}else{startJob(job)}};
+$('backStep').onclick=()=>{if(step>0){step--;renderJob()}};
+startJob(0);
+const habits=[
+[copy.keepReuse,copy.youAskedForIndependentAnswers,copy.claudeSuggestedDepositsGeminiSuggested,copy.saveThisAsAPlaybook,copy.tryItWhenChoosingA,'audit',copy.chooseAReview,'books',copy.saveAPlaybook],
+[copy.change,copy.youCheckedTheWordingBut,copy.youAskedTheSameAi,copy.addAnIndependentFactcheck,copy.askAnotherAgentToFind,'second',copy.getASecondOpinion,'audit',copy.reviewYourProcess],
+[copy.automate,copy.youKeepPastingTheSame,copy.everyProposalGoesThroughThe,copy.setUpTheReviewOnce,copy.saveTheQuestionsAsA,'books',copy.reuseATemplate,'ask',copy.openParallelDrafts],
+[copy.strengthen,copy.youBroughtInTheBuyers,copy.geminiAskedWhoTheWorkshop,copy.makeItPartOfEvery,copy.addAReadersQuestionTo,'insights',copy.reviewYourActivity,'books',copy.keepThisStep]];
+const questions=[copy.howDidIUseMy,copy.howDoIWorkWith,copy.whatChangedBecauseIStepped];
+const habitTabs=[copy.crosschecks,copy.factchecks,copy.repetition,copy.briefs];
+const audits=[
+copy.findADecisionWhereI,
+copy.findAClaimIAccepted,
+copy.lookForABriefOr,
+copy.findAnEffectiveChangeI,
+copy.traceADecisionFromThe,
+copy.useOnlyQuotaReadingsI];
+const HAIR_LOCKS = [
+  [29, 41, 27, 49, 27, 55, 4.0], [33, 39, 32, 49, 31, 56, 4.2], [37, 38, 37, 49, 36, 57, 4.4],
+  [43, 38, 43, 49, 44, 57, 4.4], [47, 39, 48, 49, 49, 56, 4.2], [51, 41, 53, 49, 53, 55, 4.0],
+  [35, 40, 34, 48, 33, 54, 3.6], [45, 40, 46, 48, 47, 54, 3.6], [22, 44, 18, 48, 17, 56, 3.8],
+  [20, 40, 15, 42, 14, 50, 3.8], [21, 35, 16, 34, 14, 40, 4.0], [25, 32, 20, 30, 17, 34, 4.0],
+  [58, 44, 62, 48, 63, 56, 3.8], [60, 40, 65, 42, 66, 50, 3.8], [59, 35, 64, 34, 66, 40, 4.0],
+  [55, 32, 60, 30, 63, 34, 4.0], [30, 30, 28, 22, 26, 18, 5.2], [35, 28, 34, 20, 33, 16, 5.4],
+  [40, 27, 40, 19, 40, 15, 5.6], [45, 28, 46, 20, 47, 16, 5.4], [50, 30, 52, 22, 54, 18, 5.2],
+  [33, 31, 31, 24, 29, 20, 4.8], [40, 30, 40, 22, 40, 18, 5.0], [47, 31, 49, 24, 51, 20, 4.8],
+];
+
+function hairHead(pct) {
+  const n = Math.max(0, Math.min(HAIR_LOCKS.length, Math.round((Math.max(0, Math.min(100, pct == null ? 100 : pct)) / 100) * HAIR_LOCKS.length)));
+  const lockEl = (i, on) => {
+    const [x0, y0, cx, cy, x1, y1, w] = HAIR_LOCKS[i];
+    const d = `M${x0} ${y0} Q${cx} ${cy} ${x1} ${y1}`;
+    return `<g class="h${on ? '' : ' off'}" style="--i:${i}"><path d="${d}" fill="none" stroke="#7a4a14" stroke-width="${(w + 1.6).toFixed(1)}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="#c9842c" stroke-width="${w.toFixed(1)}" stroke-linecap="round"/></g>`;
+  };
+  let locks = '';
+  for (let i = 16; i < HAIR_LOCKS.length; i++) locks += lockEl(i, i < n);
+  for (let i = 8; i < 16; i++) locks += lockEl(i, i < n);
+  for (let i = 0; i < 8; i++) locks += lockEl(i, i < n);
+  const mouth = pct >= 60 ? 'M33 61.5 Q40 67.2 47 61.5' : pct >= 20 ? 'M34 63 H46' : 'M33 64.2 Q40 60.2 47 64.2';
+  return `<svg viewBox="0 0 80 96" aria-hidden="true">
+    <path d="M26 76 C26 70 31 68 40 72 C49 68 54 70 54 76 L52 96 H28 Z" fill="#3a4c68" stroke="#2a3548" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M28.5 77.5 C31 72.5 34.5 70.5 40 74 C45.5 70.5 49 72.5 51.5 77.5" fill="none" stroke="#5CD6B3" stroke-width="2.3" stroke-linecap="round"/>
+    <circle cx="40" cy="86" r="5.2" fill="#101218"/><circle cx="40" cy="86" r="4.15" fill="#5CD6B3"/>
+    <path fill="#101218" d="M40 82.4l1.5 3.3 3.3 1.5-3.3 1.5-1.5 3.3-1.5-3.3-3.3-1.5 3.3-1.5z"/>
+    <path d="M35 71 h10 v9 H35 Z" fill="#f3c29a"/>
+    <ellipse cx="20" cy="52" rx="5.2" ry="7.2" fill="#f3c29a" stroke="#c47a4a" stroke-width="1.8"/>
+    <ellipse cx="60" cy="52" rx="5.2" ry="7.2" fill="#f3c29a" stroke="#c47a4a" stroke-width="1.8"/>
+    <ellipse cx="40" cy="52" rx="22" ry="23" fill="#f3c29a" stroke="#c47a4a" stroke-width="2.15"/>
+    <ellipse cx="40" cy="40" rx="9" ry="4.2" fill="#fff" opacity=".22"/>
+    <g class="locks">${locks}</g>
+    <g class="face">
+      <path d="M27 48 Q31 46.4 35 48.2" fill="none" stroke="#3a2a20" stroke-width="1.55" stroke-linecap="round"/>
+      <path d="M53 48 Q49 46.4 45 48.2" fill="none" stroke="#3a2a20" stroke-width="1.55" stroke-linecap="round"/>
+      <ellipse cx="31" cy="53.2" rx="4.1" ry="4.8" fill="#fff"/><ellipse cx="49" cy="53.2" rx="4.1" ry="4.8" fill="#fff"/>
+      <ellipse cx="31.4" cy="53.6" rx="2.3" ry="2.7" fill="#3a2416"/><ellipse cx="49.4" cy="53.6" rx="2.3" ry="2.7" fill="#3a2416"/>
+      <circle cx="30.4" cy="52.2" r="1" fill="#fff"/><circle cx="48.4" cy="52.2" r="1" fill="#fff"/>
+      <ellipse cx="24.5" cy="58.5" rx="4.2" ry="2.1" fill="#f0a090" opacity=".45"/>
+      <ellipse cx="55.5" cy="58.5" rx="4.2" ry="2.1" fill="#f0a090" opacity=".45"/>
+      <path d="${mouth}" fill="none" stroke="#3a2a20" stroke-width="2.1" stroke-linecap="round"/>
+    </g>
+  </svg>`;
+}
+
+
+$('showAudit').onclick=()=>{$('auditDialog').showModal()};
+$('closeAudit').onclick=()=>$('auditDialog').close();
+$('auditDialog').addEventListener('click',e=>{
+ if(e.target!==$('auditDialog'))return;
+ const b=e.target.getBoundingClientRect();
+ if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)$('auditDialog').close()
+});
+function refreshBuddy(happy){
+ $('buddy').innerHTML=hairHead(happy?100:28);
+ $('buddy').classList.toggle('fresh',happy);
+ $('quip').textContent=happy?copy.myHairItsBack:copy.quip;
+ $('punch').textContent=happy?copy.thanksForTheStretchHow:copy.hair;
+ $('stretch').textContent=happy?copy.replay:copy.stretch;
+}
+refreshBuddy(false);
+$('stretch').onclick=()=>refreshBuddy(!$('buddy').classList.contains('fresh'));
+function selectReview(i,h=0){
+ setOptions('reviews',i,n=>selectReview(n)); const v=habits[h];
+ const head='<div class="micro">'+copy.sampleReview+'</div><h3>'+questions[i]+'</h3>';
+ const note=(title,body)=>'<div class="note"><b>'+title+'</b><br>'+body+'</div>';
+ const pair=(a,b,c,d)=>'<div class="pair">'+photo(a,b)+photo(c,d)+'</div>';
+ if(i===1){
+ $('finding').innerHTML=head+'<div class="habitTabs" id="habits" role="group" aria-label="'+copy.habitExamples+'">'+habitTabs.map(t=>'<button>'+t+'</button>').join('')+'</div><p class="pattern"><b>'+v[1]+'</b> '+v[2]+'</p>'+note(v[0]+' · '+v[3],v[4]);
+ setOptions('habits',h,n=>{selectReview(1,n);$('habits').children[n].focus({preventScroll:true})});
+ $('results').innerHTML=pair(...v.slice(5));
+ }else if(i===0){
+ $('finding').innerHTML=head+'<p>'+copy.quotaExample+'</p>'+note(copy.beforeUpgrading,copy.checkWhichLimitRanOut);
+ $('results').innerHTML=photo('analytics',copy.quotaHistory);
+ }else{
+ $('finding').innerHTML=head+'<p>'+copy.decisionExample+'</p>'+note(copy.yourDecision,copy.youKeptThePriceAs);
+ $('results').innerHTML=pair('insights',copy.myContribution,'audit',copy.reviewADecision);
+ }
+ $('focus').selectedIndex=i===1?h:i===0?5:4;buildPrompt()
+}
+function buildPrompt(){
+ const scope=$('period').value;
+ $('prompt').textContent=($('period').selectedIndex===2?copy.useOnlyThisConversation:$('focus').selectedIndex===5?copy.review+scope+(LANG==='zh'?'。':'. '):copy.tellMeWhichChatsYou+scope+copy.andWaitForMyConfirmation)+audits[$('focus').selectedIndex]+copy.citeASpecificExampleAnd;
+}
+$('period').onchange=$('focus').onchange=buildPrompt;selectReview(1);
+async function copyValue(value){try{await navigator.clipboard.writeText(value);return true}catch(e){$('copytext').value=value;$('manual').showModal();$('copytext').select();return false}}
+function copyTarget(b,fn){const label=b.textContent;b.onclick=async()=>{if(await copyValue(fn())){b.textContent=copiedText;setTimeout(()=>b.textContent=label,2000)}}}
+document.querySelectorAll('[data-copy]').forEach(b=>copyTarget(b,()=>b.dataset.copy));copyTarget($('copyPrompt'),()=>$('prompt').textContent);
+const menu=$('openNav'),nav=$('links');menu.onclick=()=>{const on=nav.classList.toggle('open');menu.setAttribute('aria-expanded',on)};
+function closeMenu(){nav.classList.remove('open');menu.setAttribute('aria-expanded',false)}
+document.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
+function linkFAQ(){if(location.hash==='#browsers')$('browsers').open=true}
+window.addEventListener('hashchange',linkFAQ);linkFAQ();
+document.querySelector('a[href="#browsers"]').addEventListener('click',()=>$('browsers').open=true);
+const video=$('demo-video');
+if('IntersectionObserver' in window&&!matchMedia('(prefers-reduced-motion: reduce)').matches){let started=false;new IntersectionObserver(entries=>{if(entries[0].isIntersecting&&!started){started=true;video.play().catch(()=>{})}else if(!entries[0].isIntersecting&&started)video.pause()},{threshold:.5}).observe(video)}
+
+</script></body>
 </html>
+

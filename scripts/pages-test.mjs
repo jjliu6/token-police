@@ -32,6 +32,15 @@ try {
     assert.equal(new URL(href).origin, site);
   }
 
+  for (const [lang, html] of [['en', root], ['en', en], ['zh', zh], ['fr', fr]]) {
+    for (const kind of ['panel', 'break']) {
+      const file = `shot-${kind}-${lang}.png`;
+      const png = readFileSync(join(out, file));
+      const size = `width="${png.readUInt32BE(16)}" height="${png.readUInt32BE(20)}"`;
+      assert.equal(html.split(`src="/${file}" ${size}`).length - 1, kind === 'panel' ? 2 : 1, file);
+    }
+  }
+
   // Assets copied, build inputs left out.
   assert.ok(existsSync(join(out, 'icon-128.png')), 'assets are copied to the site root');
   assert.ok(existsSync(join(out, 'og-image.png')), 'social card image is copied to the site root');
@@ -106,7 +115,7 @@ try {
   assert.ok(fr.includes('<meta property="og:locale" content="fr_FR">'));
   assert.ok(fr.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'fr page links to /en/');
   assert.ok(fr.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'fr page links to /zh/');
-  assert.ok(fr.includes('src="/shot-panel-en.png"') && !fr.includes('install-demo-'), 'fr reuses English screenshots');
+  assert.ok(fr.includes('src="/shot-panel-fr.png"') && !fr.includes('install-demo-'), 'fr uses French screenshots');
   assert.ok(fr.includes('<h2>Prêt ? C’est gratuit.</h2>') || fr.includes('<h2>Prêt ? C&rsquo;est gratuit.</h2>') || fr.includes("Prêt ? C’est gratuit."), 'fr body text translated');
   assert.ok(fr.includes('<span class="hl">CTO</span> de ton équipe IA.'), 'fr inline HTML translations kept their tags');
   assert.ok(!fr.includes('Ready? It\'s free.'), 'no English body text left on /fr/');

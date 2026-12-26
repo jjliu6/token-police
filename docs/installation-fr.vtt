@@ -1,0 +1,12 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.000
+Ouvre chrome://extensions
+et active le mode développeur.
+
+00:00:04.000 --> 00:00:08.000
+Clique sur « Load unpacked »
+pour charger le dossier décompressé.
+
+00:00:08.000 --> 00:00:12.500
+Sélectionne le dossier qui contient manifest.json.

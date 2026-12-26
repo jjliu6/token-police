@@ -58,7 +58,8 @@ try {
     assert.ok(html.includes('name="twitter:image" content="https://chief-token-officer.philosophie.ai/og-image.png"'), `${name}: twitter:image matches og:image`);
     assert.ok(!html.includes('Coding Agents Usage'), `${name}: old brand name is gone`);
     assert.ok(!html.includes('coding-agent-usage-tracking'), `${name}: old GitHub repo path is gone`);
-    assert.ok(html.includes('github.com/jjliu6/token-police'), `${name}: GitHub links use the renamed repo`);
+    assert.ok(html.includes('github.com/Philosophie-Lab/chief-token-officer'), `${name}: GitHub links use the renamed repo`);
+    assert.ok(html.includes('href="https://github.com/Philosophie-Lab/chief-token-officer/releases/latest/download/chief-token-officer.zip"'), name + ' download link');
   }
 
   // English pages.
@@ -67,7 +68,6 @@ try {
   assert.ok(en.includes('<title>Chief Token Officer —'));
   assert.ok(en.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'en page links to /zh/');
   assert.ok(en.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'en page links to /fr/');
-  assert.ok(en.includes('src="/shot-panel-en.png"') && !en.includes('install-demo-'), 'en assets');
   assert.ok(!en.includes('location.replace'), '/en/ has no redirect script');
 
   // Root = English + redirect script.
@@ -85,18 +85,32 @@ try {
   assert.ok(zh.includes('<meta property="og:locale" content="zh_CN">'));
   assert.ok(zh.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'zh page links to /en/');
   assert.ok(zh.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'zh page links to /fr/');
-  assert.ok(zh.includes('src="/shot-panel-zh.png"') && !zh.includes('install-demo-'), 'zh assets');
   assert.ok(zh.includes('<h2>准备好了？完全免费。</h2>'), 'body text translated');
   assert.ok(zh.includes('<span class="hl">CTO。</span>'), 'inline HTML translations kept their tags');
   assert.ok(!zh.includes('Ready? It\'s free.'), 'no English body text left on /zh/');
-  assert.ok(en.includes('New in v1.5'), 'en dispatch section');
-  assert.ok(en.includes('Filled in, not sent.'), 'en dispatch prefill promise');
-  for (const page of [en, zh]) assert.doesNotMatch(page, /dispatch-(composer|board)[.]png|demo-video/);
-  assert.ok(zh.includes('v1.5 新增'), 'zh dispatch eyebrow');
-  assert.ok(zh.includes('只填进去，不替你发出去'), 'zh dispatch prefill promise');
-  assert.ok(zh.includes('「指派」会替我发出去吗？'), 'zh dispatch FAQ');
-  assert.ok(!zh.includes('New in v1.5'), 'zh has no English dispatch eyebrow');
-  assert.ok(!zh.includes('One prompt, opened in'), 'zh has no English dispatch headline');
+  assert.ok(en.includes('Your AI team’s <span class="hl">CTO.</span>'));
+  assert.ok(en.includes('Track your limits, coordinate AI agents and discover better ways to work with them.'));
+  for (const [lang, html, headline, analysis, prompt] of [
+    ['en', en, 'Put your AI team to work.', 'Human Contribution', 'Use only'],
+    ['zh', zh, '让你的 AI 团队分工协作。', '人的贡献', '仅使用'],
+    ['fr', fr, 'Fais travailler tes IA en équipe.', 'Contribution humaine', 'Utilise uniquement'],
+  ]) {
+    assert.ok(html.includes(headline) && html.includes(analysis) && html.includes(prompt), lang + ' interactive examples');
+    for (const id of ['why', 'features', 'dispatch', 'analyze', 'jobs', 'reviews', 'auditDialog', 'install', 'browsers']) {
+      assert.equal(html.split('id="' + id + '"').length, 2, lang + ' unique section ' + id);
+    }
+    assert.equal((html.match(/<details\b/g) || []).length, 9, lang + ' FAQ count');
+    assert.doesNotMatch(html, /New in v1[.]5|dispatch-(composer|board)[.]png|github[.]com\/jjliu6\/token-police/);
+    for (const shot of ['mini', 'panel', 'break', 'writing', 'ask', 'board', 'second', 'continue', 'analytics', 'books', 'audit', 'insights']) {
+      const name = 'shot-' + shot + '-' + lang + '.webp';
+      assert.equal(readFileSync(join(out, name)).toString('ascii', 8, 12), 'WEBP', name);
+      if (['mini', 'panel', 'break'].includes(shot)) assert.ok(html.includes('src="/' + name + '"'), name);
+    }
+    const video = 'install-demo-' + (lang === 'fr' ? 'en' : lang) + '.webm';
+    assert.ok(html.includes('src="/' + video + '"') && existsSync(join(out, video)), video);
+    assert.equal(html.includes('src="/installation-fr.vtt"'), lang === 'fr');
+  }
+  assert.ok(page('installation-fr.vtt').startsWith('WEBVTT'));
 
   // French page.
   assert.ok(fr.includes('<html lang="fr">'));
@@ -106,15 +120,10 @@ try {
   assert.ok(fr.includes('<meta property="og:locale" content="fr_FR">'));
   assert.ok(fr.includes('href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>'), 'fr page links to /en/');
   assert.ok(fr.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'fr page links to /zh/');
-  assert.ok(fr.includes('src="/shot-panel-en.png"') && !fr.includes('install-demo-'), 'fr reuses English screenshots');
   assert.ok(fr.includes('<h2>Prêt ? C’est gratuit.</h2>') || fr.includes('<h2>Prêt ? C&rsquo;est gratuit.</h2>') || fr.includes("Prêt ? C’est gratuit."), 'fr body text translated');
   assert.ok(fr.includes('<span class="hl">CTO</span> de ton équipe IA.'), 'fr inline HTML translations kept their tags');
   assert.ok(!fr.includes('Ready? It\'s free.'), 'no English body text left on /fr/');
-  assert.ok(fr.includes('Nouveau en v1.5'), 'fr dispatch eyebrow');
-  assert.ok(fr.includes('Collé, pas envoyé'), 'fr dispatch prefill promise');
-  assert.ok(fr.includes('Dispatch envoie le prompt à ma place'), 'fr dispatch FAQ');
-  assert.ok(!fr.includes('New in v1.5'), 'fr has no English dispatch eyebrow');
-  assert.ok(!fr.includes('One prompt, opened in'), 'fr has no English dispatch headline');
+  assert.ok(!fr.includes('Put your AI team to work.') && !zh.includes('Put your AI team to work.'));
 
   // English body text is untouched on /en/ (spot checks: first and last translatable strings).
   assert.ok(en.includes('<span>Chief Token Officer</span>'), 'first English string kept');
@@ -135,18 +144,18 @@ try {
   assert.ok(en.includes('Useful? Send it to a friend.'), 'en share prompt');
   assert.ok(en.includes('Copy link'), 'en copy label');
   assert.ok(en.includes('title="Share this page"'), 'en header share title');
-  assert.ok(en.includes('remaining AI coding quota'), 'en share text');
+  assert.ok(en.includes('Manage your AI limits, coordinate a team of agents'), 'en share text');
   assert.ok(zh.includes('觉得有用？发给朋友吧。'), 'zh share prompt');
   assert.ok(zh.includes('复制链接'), 'zh copy label');
   assert.ok(zh.includes('title="分享这个页面"'), 'zh header share title');
-  assert.ok(zh.includes('一眼看清 Claude Code、Codex、Cursor、Grok、Gemini 还剩多少额度'), 'zh share text');
+  assert.ok(zh.includes('查看 AI 额度、调度多个智能体，复盘自己的协作方法'), 'zh share text');
   assert.ok(!zh.includes('Useful? Send it to a friend.'), 'zh has no English share prompt');
   assert.ok(zh.includes('>复制链接</span>') && !zh.includes('>Copy link</span>'), 'zh copy button is translated');
 
   assert.ok(fr.includes('Ça t’aide ? Passe-le.') || fr.includes("Ça t’aide"), 'fr share prompt');
   assert.ok(fr.includes('Copier le lien'), 'fr copy label');
   assert.ok(fr.includes('title="Partager cette page"'), 'fr header share title');
-  assert.ok(fr.includes('quota restant de Claude Code'), 'fr share text');
+  assert.ok(fr.includes('suis tes quotas, coordonne tes agents IA'), 'fr share text');
   assert.ok(!fr.includes('Like it? Spread the word.'), 'fr has no English share prompt');
   assert.ok(fr.includes('>Copier le lien</span>') && !fr.includes('>Copy link</span>'), 'fr copy button is translated');
 
@@ -154,3 +163,4 @@ try {
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
+

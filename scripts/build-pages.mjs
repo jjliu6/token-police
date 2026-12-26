@@ -32,6 +32,8 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFile
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import english from '../docs/i18n/en.mjs';
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const docs = join(root, 'docs');
 const SITE = 'https://chief-token-officer.philosophie.ai';
@@ -42,7 +44,7 @@ export const LANGS = {
   zh: { htmlLang: 'zh-CN', ogLocale: 'zh_CN', path: '/zh/', label: '中文', switchTitle: '切换到中文', shareTitle: '分享这个页面', assetLang: 'zh' },
 };
 
-const SKIP = new Set(['index.html', 'i18n']);
+const SKIP = new Set(['index.html', 'i18n', 'previews']);
 
 function escapeAttr(s) {
   return s.replace(/&/g, '&').replace(/"/g, '"');
@@ -138,7 +140,20 @@ const ROOT_REDIRECT = `<script>
 export function render(template, { lang, dict, root: isRoot = false }) {
   const me = LANGS[lang];
   const canonical = SITE + me.path;
+  // Keep new UI labels and interactive examples in sync in every locale.
+  const { ui, demo, ...page } = dict || english;
+  for (const [name, table] of Object.entries({ ui, demo })) {
+    const keys = Object.keys(english[name]);
+    if (Object.keys(table).length !== keys.length || keys.some(k => !table[k]?.trim())) {
+      throw new Error(lang + ': incomplete translations for ' + name);
+    }
+  }
+  const json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
   const values = {
+    miniHeight: { en: 1217, zh: 1244, fr: 1304 }[lang],
+    demoCopy: json(demo),
+    demoCaptions: lang === 'fr' ? '<track kind="captions" src="/installation-fr.vtt" srclang="fr" label="Français" default>' : '',
+    descriptionJson: json(page['meta.description'] || template.match(/name="description"[^>]* content="([^"]+)"/)[1]),
     lang,
     htmlLang: me.htmlLang,
     ogLocale: me.ogLocale,
@@ -150,7 +165,11 @@ export function render(template, { lang, dict, root: isRoot = false }) {
     ogLocaleAlternates: ogLocaleAlternates(lang),
   };
   let html = template.replace(/<!--\n\s*TEMPLATE[\s\S]*?-->\n/, '');
-  html = translate(html, dict, lang);
+  html = translate(html, dict ? page : null, lang);
+  html = html.replace(/\{\{text:(\w+)\}\}/g, (_, key) => {
+    if (!Object.hasOwn(ui, key)) throw new Error(lang + ': missing UI label ' + key);
+    return escapeAttr(ui[key]);
+  });
   html = html.replace(/\{\{(\w+)\}\}/g, (whole, name) => {
     if (!(name in values)) throw new Error(`unknown placeholder {{${name}}}`);
     return values[name];
@@ -202,3 +221,4 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const pages = await build(outDir);
   console.log(`Landing page rendered to ${outDir}:\n  ${pages.join('\n  ')}`);
 }
+

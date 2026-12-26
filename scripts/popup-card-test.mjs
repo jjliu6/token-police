@@ -355,7 +355,7 @@ delete store.updateCheck;
 delete store.checkUpdates;
 ctx.render();
 if (!els.ver.innerHTML.includes('>v1.2.1<')) verProblems.push(`version line should show the manifest version, got ${els.ver.innerHTML}`);
-if (!els.ver.innerHTML.includes('https://token-police.philosophie.ai/')) verProblems.push('version should link to the landing page');
+if (!els.ver.innerHTML.includes('https://chief-token-officer.philosophie.ai/')) verProblems.push('version should link to the landing page');
 if (els.ver.innerHTML.includes('class="new"')) verProblems.push('no check yet → must not claim a new version');
 if (els.ver.innerHTML.includes('up to date')) verProblems.push('no check yet → must not claim up to date');
 store.updateCheck = { checkedAt: Date.now(), latest: '1.2.1', url: 'https://github.com/jjliu6/token-police/releases/tag/v1.2.1' };
@@ -367,7 +367,7 @@ ctx.render();
 if (!els.ver.innerHTML.includes('class="new"') || !els.ver.innerHTML.includes('New version v1.3.0 available')) {
   verProblems.push(`newer release → orange download link, got ${els.ver.innerHTML}`);
 }
-if (!els.ver.innerHTML.includes('href="https://token-police.philosophie.ai/"')) {
+if (!els.ver.innerHTML.includes('href="https://chief-token-officer.philosophie.ai/"')) {
   verProblems.push('new-version link should point at the landing page');
 }
 if (!els.ver.innerHTML.includes('>v1.2.1<')) verProblems.push('installed version stays visible next to the update notice');
@@ -387,7 +387,7 @@ store.checkUpdates = true;
 store.updateCheck = { checkedAt: Date.now(), latest: '1.3.0', url: '"><img src=x onerror=alert(1)>' };
 ctx.render();
 if (els.ver.innerHTML.includes('<img')) verProblems.push('update url must be escaped');
-if (!els.ver.innerHTML.includes('href="https://token-police.philosophie.ai/"')) {
+if (!els.ver.innerHTML.includes('href="https://chief-token-officer.philosophie.ai/"')) {
   verProblems.push('stale or hostile stored url must still open the landing page');
 }
 if (!els.credits.innerHTML.includes('Built by') || !els.credits.innerHTML.includes('Junjie Liu') || !els.credits.innerHTML.includes('Philosophie AI')) {
@@ -410,20 +410,20 @@ for (const key of ['share', 'shareTitle', 'sharePitch', 'sharePrivacy', 'shareCo
   if (!ctx.t(key) || ctx.t(key) === key) shareProblems.push(`missing English i18n key ${key}`);
 }
 if (ctx.t('share') !== 'Share') shareProblems.push(`share should be Share, got ${ctx.t('share')}`);
-if (ctx.sharePageUrl() !== 'https://token-police.philosophie.ai/') {
+if (ctx.sharePageUrl() !== 'https://chief-token-officer.philosophie.ai/') {
   shareProblems.push(`share URL must be the landing page, got ${ctx.sharePageUrl()}`);
 }
 if (/github\.com/i.test(ctx.sharePageUrl()) || /github\.com\/jjliu6/i.test(ctx.shareTweetText())) {
   shareProblems.push('share URL / tweet must not point at GitHub');
 }
-if (!ctx.shareTweetText().includes('https://token-police.philosophie.ai/')) {
+if (!ctx.shareTweetText().includes('https://chief-token-officer.philosophie.ai/')) {
   shareProblems.push('tweet copy should include the landing URL');
 }
 const intent = ctx.shareIntentUrl();
 if (!intent.startsWith('https://x.com/intent/tweet?text=')) {
   shareProblems.push(`X intent should be x.com tweet intent, got ${intent}`);
 }
-if (!intent.includes(encodeURIComponent('https://token-police.philosophie.ai/'))) {
+if (!intent.includes(encodeURIComponent('https://chief-token-officer.philosophie.ai/'))) {
   shareProblems.push('X intent should encode the landing URL');
 }
 if (/github\.com/i.test(decodeURIComponent(intent.split('text=')[1] || ''))) {
@@ -441,7 +441,7 @@ if (!els['share-pitch'].textContent.includes('side panel')) {
 if (els['share-privacy'].textContent !== 'Only the product link is shared. Your quota, logs, and account data are never included.') {
   shareProblems.push(`share privacy statement mismatch: ${JSON.stringify(els['share-privacy'].textContent)}`);
 }
-if (els['share-url'].textContent !== 'https://token-police.philosophie.ai/') {
+if (els['share-url'].textContent !== 'https://chief-token-officer.philosophie.ai/') {
   shareProblems.push(`share card URL should be the landing page, got ${JSON.stringify(els['share-url'].textContent)}`);
 }
 if (els['share-shot'].src !== 'icons/share-preview-en.webp') {
@@ -460,7 +460,7 @@ if (els['share-copy'].textContent !== 'Copy link') shareProblems.push('copy butt
 if (els['share-x'].textContent !== 'Share on X') shareProblems.push('X button should say Share on X');
 clipboardWrites = [];
 ctx.copyShareLink();
-if (clipboardWrites.join() !== 'https://token-police.philosophie.ai/') {
+if (clipboardWrites.join() !== 'https://chief-token-officer.philosophie.ai/') {
   shareProblems.push(`copy should write the landing URL, got ${JSON.stringify(clipboardWrites)}`);
 }
 if (els['share-copy'].textContent !== 'Copied') {
@@ -1471,7 +1471,7 @@ if (els['share-copy'].textContent !== '复制链接' && els['share-copy'].textCo
   zhProblems.push(`Chinese copy button, got ${JSON.stringify(els['share-copy'].textContent)}`);
 }
 if (els['share-x'].textContent !== '分享到 X') zhProblems.push(`Chinese X button, got ${JSON.stringify(els['share-x'].textContent)}`);
-if (!ctx.shareTweetText().includes('侧边栏') || !ctx.shareTweetText().includes('https://token-police.philosophie.ai/')) {
+if (!ctx.shareTweetText().includes('侧边栏') || !ctx.shareTweetText().includes('https://chief-token-officer.philosophie.ai/')) {
   zhProblems.push('Chinese tweet should keep the landing URL');
 }
 if (els['share-shot'].src !== 'icons/share-preview-zh.webp') {

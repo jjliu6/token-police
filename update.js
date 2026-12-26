@@ -9,7 +9,7 @@ const UPDATE_REPO = 'jjliu6/token-police';
 const UPDATE_API = 'https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest';
 // 用户点「有新版本」时打开落地页：上面有下载按钮和安装步骤。
 // 查版本号仍走 GitHub API；不要把人丢到 Releases 页面。
-const UPDATE_PAGE = 'https://token-police.philosophie.ai/';
+const UPDATE_PAGE = 'https://chief-token-officer.philosophie.ai/';
 // 多久查一次：一天。GitHub 匿名 API 每小时 60 次限额，一天一次绰绰有余，也不打扰用户。
 const UPDATE_INTERVAL_MS = 24 * 60 * 60000;
 // 查失败（断网等）后最少隔多久再试，避免每次唤醒 service worker 都去撞网络

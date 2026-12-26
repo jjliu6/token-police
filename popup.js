@@ -2,9 +2,9 @@
 // Single unified controller for Quotas, Ask AIs, Playbooks, Insights, Audit V1, Settings, Logs, and Share.
 
 const SHARE_URLS = {
-  en: 'https://token-police.philosophie.ai/en/',
-  zh: 'https://token-police.philosophie.ai/zh/',
-  fr: 'https://token-police.philosophie.ai/fr/',
+  en: 'https://chief-token-officer.philosophie.ai/en/',
+  zh: 'https://chief-token-officer.philosophie.ai/zh/',
+  fr: 'https://chief-token-officer.philosophie.ai/fr/',
 };
 
 const ui = {
@@ -517,7 +517,7 @@ function renderQuotasView() {
     ${mascotHtml}
     <div class="ver-foot">
       <span>v${esc(ver)} · ${hasNewer ? `<a href="${esc(upd.url || SHARE_URLS.en)}" target="_blank" rel="noopener">${esc(t('updateAvail', { v: upd.latest }))}</a>` : esc(t(updateLabel))} · ${esc(paused ? t('recordingOff') : t('recordingOn'))}</span>
-      <a href="${esc(SHARE_URLS[currentLang()] || SHARE_URLS.en)}" target="_blank" rel="noopener">token-police.philosophie.ai ↗</a>
+      <a href="${esc(SHARE_URLS[currentLang()] || SHARE_URLS.en)}" target="_blank" rel="noopener">chief-token-officer.philosophie.ai ↗</a>
     </div>
   </div>`;
 }

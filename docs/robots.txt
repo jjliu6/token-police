@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://token-police.philosophie.ai/sitemap.xml
+Sitemap: https://chief-token-officer.philosophie.ai/sitemap.xml

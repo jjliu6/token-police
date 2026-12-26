@@ -309,7 +309,7 @@ try {
   await panel.keyboard.press('Enter');
   await panel.waitForSelector('#share-overlay:not([hidden])');
   assert.equal(await panel.evaluate(() => document.activeElement.id), 'share-close');
-  assert.match(await panel.innerText('#share-url'), /^https:\/\/token-police\.philosophie\.ai\/fr\/$/);
+  assert.match(await panel.innerText('#share-url'), /^https:\/\/chief-token-officer\.philosophie\.ai\/fr\/$/);
   await panel.waitForFunction(() => document.querySelector('#share-shot').naturalWidth > 0);
   assert(await panel.evaluate(() => document.querySelector('#share-copy').getBoundingClientRect().bottom <= innerHeight));
   await panel.keyboard.press('Escape');

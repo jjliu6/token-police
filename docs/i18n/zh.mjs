@@ -113,5 +113,5 @@ export default {
   'foot.built': '由 <a href="https://x.com/jjl13579" target="_blank" rel="noopener">Junjie Liu</a> @ <a href="https://philosophie.ai" target="_blank" rel="noopener">Philosophie AI</a> 构建 · MIT 协议 · <a href="https://github.com/jjliu6/token-police" target="_blank" rel="noopener">GitHub 源码</a>',
   'foot.disclaimer': '非官方项目，与 Anthropic、OpenAI、xAI、Cursor、Google 均无关联。它只读取各产品页面上已经展示的用量数字。',
   'seo.disambiguation': '原名 Token Police。升级时请覆盖原扩展目录中的文件，再到 Chrome 扩展管理页重新加载。',
-  'seo.sameAs': '也发布在 <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> 和 <a href="https://philosophie.ai">Philosophie AI</a>。规范地址：<a href="https://token-police.philosophie.ai/zh/">token-police.philosophie.ai/zh/</a>。',
+  'seo.sameAs': '也发布在 <a href="https://www.producthunt.com/products/token-police">Product Hunt</a> 和 <a href="https://philosophie.ai">Philosophie AI</a>。规范地址：<a href="https://chief-token-officer.philosophie.ai/zh/">chief-token-officer.philosophie.ai/zh/</a>。',
 };

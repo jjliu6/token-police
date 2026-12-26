@@ -22,6 +22,16 @@ try {
   const fr = page('fr/index.html');
   const zh = page('zh/index.html');
 
+  const site = 'https://chief-token-officer.philosophie.ai';
+  assert.ok(page('robots.txt').includes(`Sitemap: ${site}/sitemap.xml`));
+  const sitemap = page('sitemap.xml');
+  for (const lang of ['en', 'fr', 'zh']) {
+    assert.ok(sitemap.includes(`<loc>${site}/${lang}/</loc>`));
+  }
+  for (const [, href] of sitemap.matchAll(/href="([^"]+)"/g)) {
+    assert.equal(new URL(href).origin, site);
+  }
+
   // Assets copied, build inputs left out.
   assert.ok(existsSync(join(out, 'icon-128.png')), 'assets are copied to the site root');
   assert.ok(existsSync(join(out, 'og-image.png')), 'social card image is copied to the site root');
@@ -38,14 +48,14 @@ try {
     assert.ok(!/\sdata-i18n/.test(html), `${name}: data-i18n attributes stripped`);
     assert.ok(!/<html[^>]*>[\s\S]*?\bsrc="[^/h]/.test(html), `${name}: no relative src= paths`);
     assert.ok(!/href="[a-z0-9-]+\.(png|json|webm)"/.test(html), `${name}: no relative href= paths`);
-    assert.ok(html.includes('hreflang="en" href="https://token-police.philosophie.ai/en/"'), `${name}: hreflang en`);
-    assert.ok(html.includes('hreflang="fr" href="https://token-police.philosophie.ai/fr/"'), `${name}: hreflang fr`);
-    assert.ok(html.includes('hreflang="zh-CN" href="https://token-police.philosophie.ai/zh/"'), `${name}: hreflang zh`);
-    assert.ok(html.includes('hreflang="x-default"'), `${name}: hreflang x-default`);
+    assert.ok(html.includes('hreflang="en" href="https://chief-token-officer.philosophie.ai/en/"'), `${name}: hreflang en`);
+    assert.ok(html.includes('hreflang="fr" href="https://chief-token-officer.philosophie.ai/fr/"'), `${name}: hreflang fr`);
+    assert.ok(html.includes('hreflang="zh-CN" href="https://chief-token-officer.philosophie.ai/zh/"'), `${name}: hreflang zh`);
+    assert.ok(html.includes(`hreflang="x-default" href="${site}/en/"`), `${name}: hreflang x-default`);
     assert.ok(html.includes("fetch('/version.json'"), `${name}: version.json fetched from site root`);
-    assert.ok(html.includes('property="og:image" content="https://token-police.philosophie.ai/og-image.png"'), `${name}: og:image is the 1200x630 card, not the 128px icon`);
+    assert.ok(html.includes('property="og:image" content="https://chief-token-officer.philosophie.ai/og-image.png"'), `${name}: og:image is the 1200x630 card, not the 128px icon`);
     assert.ok(html.includes('name="twitter:card" content="summary_large_image"'), `${name}: twitter:card so X renders a large preview`);
-    assert.ok(html.includes('name="twitter:image" content="https://token-police.philosophie.ai/og-image.png"'), `${name}: twitter:image matches og:image`);
+    assert.ok(html.includes('name="twitter:image" content="https://chief-token-officer.philosophie.ai/og-image.png"'), `${name}: twitter:image matches og:image`);
     assert.ok(!html.includes('Coding Agents Usage'), `${name}: old brand name is gone`);
     assert.ok(!html.includes('coding-agent-usage-tracking'), `${name}: old GitHub repo path is gone`);
     assert.ok(html.includes('github.com/jjliu6/token-police'), `${name}: GitHub links use the renamed repo`);
@@ -53,7 +63,7 @@ try {
 
   // English pages.
   assert.ok(en.includes('<html lang="en">'));
-  assert.ok(en.includes('<link rel="canonical" href="https://token-police.philosophie.ai/en/">'));
+  assert.ok(en.includes('<link rel="canonical" href="https://chief-token-officer.philosophie.ai/en/">'));
   assert.ok(en.includes('<title>Chief Token Officer —'));
   assert.ok(en.includes('href="/zh/" hreflang="zh-CN" lang="zh-CN" title="切换到中文">中文</a>'), 'en page links to /zh/');
   assert.ok(en.includes('href="/fr/" hreflang="fr" lang="fr" title="Passer en français">FR</a>'), 'en page links to /fr/');
@@ -69,7 +79,7 @@ try {
 
   // Chinese page.
   assert.ok(zh.includes('<html lang="zh-CN">'));
-  assert.ok(zh.includes('<link rel="canonical" href="https://token-police.philosophie.ai/zh/">'));
+  assert.ok(zh.includes('<link rel="canonical" href="https://chief-token-officer.philosophie.ai/zh/">'));
   assert.ok(zh.includes('<title>Chief Token Officer'));
   assert.ok(zh.includes('<meta name="description" content="免费开源的 Chrome 扩展'), 'meta description translated');
   assert.ok(zh.includes('<meta property="og:locale" content="zh_CN">'));
@@ -90,7 +100,7 @@ try {
 
   // French page.
   assert.ok(fr.includes('<html lang="fr">'));
-  assert.ok(fr.includes('<link rel="canonical" href="https://token-police.philosophie.ai/fr/">'));
+  assert.ok(fr.includes('<link rel="canonical" href="https://chief-token-officer.philosophie.ai/fr/">'));
   assert.ok(fr.includes('<title>Chief Token Officer'));
   assert.ok(fr.includes('<meta name="description" content="Extension Chrome gratuite'), 'fr meta description translated');
   assert.ok(fr.includes('<meta property="og:locale" content="fr_FR">'));

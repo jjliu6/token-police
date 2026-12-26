@@ -2,7 +2,7 @@
 //
 //   node scripts/build-pages.mjs [outDir]      (default: dist/site)
 //
-// Output layout (what GitHub Pages serves at token-police.philosophie.ai):
+// Output layout (what GitHub Pages serves at chief-token-officer.philosophie.ai):
 //
 //   /            English, plus a tiny inline script that sends readers whose
 //                stored choice / browser language is Chinese to /zh/ or
@@ -34,7 +34,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const docs = join(root, 'docs');
-const SITE = 'https://token-police.philosophie.ai';
+const SITE = 'https://chief-token-officer.philosophie.ai';
 
 export const LANGS = {
   en: { htmlLang: 'en', ogLocale: 'en_US', path: '/en/', label: 'EN', switchTitle: 'Switch to English', shareTitle: 'Share this page', assetLang: 'en' },
@@ -57,10 +57,10 @@ function langLinks(current) {
 
 function hreflangLinks() {
   const alts = [
-    '<link rel="alternate" hreflang="en" href="https://token-police.philosophie.ai/en/">',
-    '<link rel="alternate" hreflang="fr" href="https://token-police.philosophie.ai/fr/">',
-    '<link rel="alternate" hreflang="zh-CN" href="https://token-police.philosophie.ai/zh/">',
-    '<link rel="alternate" hreflang="x-default" href="https://token-police.philosophie.ai/en/">',
+    `<link rel="alternate" hreflang="en" href="${SITE}/en/">`,
+    `<link rel="alternate" hreflang="fr" href="${SITE}/fr/">`,
+    `<link rel="alternate" hreflang="zh-CN" href="${SITE}/zh/">`,
+    `<link rel="alternate" hreflang="x-default" href="${SITE}/en/">`,
   ];
   return alts.join('\n');
 }

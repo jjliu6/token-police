@@ -164,6 +164,10 @@ export default {
     "closeImage": "Fermer l’aperçu"
   },
   "demo": {
+    "flowPlay": "Lire",
+    "flowPause": "Pause",
+    "flowResume": "Reprendre",
+    "flowReplay": "Rejouer",
     "person": "Toi",
     "priceRole": "Propose 49 $",
     "criticRole": "Vérifie la demande",

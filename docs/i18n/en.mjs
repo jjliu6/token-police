@@ -72,6 +72,10 @@ export default {
     "closeImage": "Close preview"
   },
   "demo": {
+    "flowPlay": "Play",
+    "flowPause": "Pause",
+    "flowResume": "Resume",
+    "flowReplay": "Replay",
     "person": "You",
     "priceRole": "Proposes $49",
     "criticRole": "Questions demand",

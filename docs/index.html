@@ -394,6 +394,38 @@ html:lang(fr) #quotaImage span:nth-child(3):after{top:87%}
 #workStory>div[aria-hidden=true]{visibility:hidden}
 #workStory h3{margin-top:12px}
 @media(pointer:coarse){.route-label:after{position:absolute;content:"";inset:-6px -3px}}
+/* Motion is confined to the existing task paths. */
+.flow-toolbar{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:24px 0}
+.flow-toolbar #jobs{margin:0}
+#flowPlay{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  margin-left:auto;padding:8px 13px;border-radius:99px;font:inherit;
+  font-size:14px;font-weight:600;border:1px solid var(--line);
+  background:var(--bg-elev);color:var(--accent-strong);cursor:pointer
+}
+#flowPlay svg{width:16px;height:16px;fill:currentColor}
+#flowPlay:hover{border-color:var(--accent)}
+#flowPlay:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#teamFlow{--flow-color:var(--accent);--flow-ink:var(--accent-strong);--flow-tint:var(--accent-soft)}
+#teamFlow.returning{--flow-color:#3872d4;--flow-ink:#2355a8;--flow-tint:#e5efff}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme=light]) #teamFlow.returning{--flow-color:#80b5ff;--flow-ink:#b0cfff;--flow-tint:#203755}
+}
+#teamFlow .route-wire.on{stroke:var(--flow-color);opacity:.55}
+#teamFlow .route-stop.active{border-color:var(--flow-color);box-shadow:0 0 0 3px var(--flow-tint),0 5px 14px #12765914}
+#teamFlow .route-label[aria-pressed=true]{border-color:var(--flow-color);background:var(--flow-tint);color:var(--flow-ink)}
+#teamFlow .route-label[aria-pressed=true] b{background:var(--flow-ink)}
+.route-trace{fill:none;stroke-width:3;stroke:var(--flow-color);stroke-linecap:round;vector-effect:non-scaling-stroke}
+.flow-parcel{position:absolute;pointer-events:none;width:21px;height:21px;transform:translate(-50%,-50%);color:var(--bg-elev);border-radius:50%;background:var(--flow-ink);box-shadow:0 0 0 4px var(--flow-tint),0 2px 6px #11223336;display:grid;place-items:center}
+.flow-parcel svg{width:14px;height:14px}
+.route-label{z-index:1}
+@media(max-width:700px){
+  .flow-toolbar{margin:16px 0 10px}
+  #flowPlay{font-size:13px;margin:0 auto;padding:6px 11px}
+  .flow-parcel{width:16px;height:16px;box-shadow:0 0 0 2px var(--flow-tint)}
+  .flow-parcel svg{width:12px;height:12px}
+}
+@media(prefers-reduced-motion:reduce){.route-stop{transition:none}}
 </style>
 </head>
 <body>
@@ -526,7 +558,7 @@ html:lang(fr) #quotaImage span:nth-child(3):after{top:87%}
     <span class="eyebrow" data-i18n="dispatch.eyebrow">02 &nbsp;·&nbsp; Orchestrate</span>
     <h2 data-i18n="dispatch.h2">Put your AI team to work.</h2>
     <p class="lead" data-i18n="dispatch.lead">One AI drafts, another spots gaps. You bring the answers together and decide what to use.</p>
-    <div class="picks" id="jobs" role="group" aria-label="{{text:chooseJob}}"><button>{{text:write}}</button><button>{{text:cross}}</button><button>{{text:research}}</button><button>{{text:handoff}}</button></div>
+    <div class="flow-toolbar"><div class="picks" id="jobs" role="group" aria-label="{{text:chooseJob}}"><button>{{text:write}}</button><button>{{text:cross}}</button><button>{{text:research}}</button><button>{{text:handoff}}</button></div><button id="flowPlay" type="button" aria-controls="teamFlow workStory"></button></div>
 <div class="showcase">
   <figure class="team-map">
     <div class="route-board" id="teamFlow" role="group" aria-labelledby="taskTitle"></div>
@@ -953,15 +985,15 @@ const flows = [
   {
     nodes: [['you',copy.askRole,250,46],['claude',copy.depositRole,115,170],['gemini',copy.ticketRole,385,170],['you',copy.compareRole,250,294]],
     routes: [
-      [copy.sameBrief,250,106,[1,2], 'M250 82 V106 H132 Q115 106 115 123 V129','M250 106 H368 Q385 106 385 123 V129'],
-      [copy.twoFindings,250,234,[3], 'M115 206 V217 Q115 234 132 234 H250 V253','M385 206 V217 Q385 234 368 234 H250']
+      [copy.sameBrief,250,106,[1,2], 'M250 82 V106 H132 Q115 106 115 123 V129','M250 82 V106 H368 Q385 106 385 123 V129'],
+      [copy.twoFindings,250,234,[3], 'M115 206 V217 Q115 234 132 234 H250 V253','M385 206 V217 Q385 234 368 234 H250 V253']
     ]
   },
   {
     nodes: [['you',copy.briefRole,250,46],['chat',copy.leadRole,250,170],['claude',copy.writerRole,115,294],['gemini',copy.buyerRole,385,294]],
     routes: [
-      [copy.briefEdge,250,108,[1], 'M250 82 V129'],
-      [copy.assignEdge,250,232,[2,3], 'M215 206 V213 Q215 232 196 232 H169 Q150 232 150 249 V253','M285 206 V213 Q285 232 304 232 H331 Q350 232 350 249 V253'],
+      [copy.briefEdge,295,108,[1], 'M205 82 V129'],
+      [copy.assignEdge,250,232,[2,3], 'M194 206 V213 Q194 232 175 232 H139 Q120 232 120 248 V253','M306 206 V213 Q306 232 325 232 H361 Q380 232 380 248 V253'],
       [copy.reportEdge,69,213,[1], 'M69 258 V189 Q69 170 88 170 H145','M431 258 V189 Q431 170 412 170 H355'],
       [copy.contextEdge,65,108,[1], 'M150 46 H84 Q65 46 65 65 V122 Q65 146 89 146 H145']
     ]
@@ -984,7 +1016,7 @@ function buildTeamMap(i) {
   const wires = routes.map((route,k)=>route.slice(4).map(d=>
     '<path class="route-wire" data-route="'+k+'" d="'+d+'"/>').join('')).join('');
   board.innerHTML = '<svg viewBox="0 0 500 340" preserveAspectRatio="none" aria-hidden="true"><defs>'+
-    tip('flowTip','var(--fg-faint)')+tip('flowActive','var(--accent)')+'</defs>'+wires+'</svg>';
+    tip('flowTip','var(--fg-faint)')+tip('flowActive','var(--flow-color)')+'</defs>'+wires+'</svg>';
   for (const [id,role,x,y] of nodes) {
     const node = document.createElement('div');
     node.className = 'route-stop '+id;
@@ -1026,8 +1058,137 @@ function showRoute() {
   board.querySelectorAll('.route-wire').forEach(path=>path.classList.toggle('on',Number(path.dataset.route)===step));
   board.querySelectorAll('.route-label').forEach((btn,k)=>btn.setAttribute('aria-pressed',k===step));
 }
+// One pass on first view. A visitor can pause, replay, or take over at any step.
+const motionPref = matchMedia('(prefers-reduced-motion: reduce)');
+const routeBoard = $('teamFlow');
+const playback = $('flowPlay');
+const returnSteps = [[1],[1],[2],[]];
+let legs = [], frame = 0, previousTime = null, elapsed = 0;
+let state = 'idle', inView = false;
+const stepTime = 3800;
+function setPlayback(next) {
+  state = next;
+  const [title,glyph] = next==='playing' ? [copy.flowPause,'M5 4h5v16H5zm9 0h5v16h-5z']
+    : next==='paused' ? [copy.flowResume,'M6 3L21 12 6 21Z']
+    : next==='ended' ? [copy.flowReplay,'M4 3v7h7L8 7a6 6 0 1 1-2 7H3a9 9 0 1 0 3-9Z']
+    : [copy.flowPlay,'M6 3L21 12 6 21Z'];
+  playback.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+glyph+'"/></svg>';
+  playback.append(title);
+}
+function prepareLegs() {
+  routeBoard.querySelector('.final-draft')?.remove();
+  makeLegs(returnSteps[job].includes(step));
+}
+function makeLegs(reply) {
+  routeBoard.classList.toggle('returning',reply);
+  routeBoard.querySelectorAll('.flow-parcel,.route-trace').forEach(el=>el.remove());
+  legs = [...routeBoard.querySelectorAll('.route-wire.on')].map(path=>{
+    const trace = path.cloneNode();
+    trace.setAttribute('class','route-trace');
+    trace.setAttribute('pathLength','1');
+    trace.setAttribute('stroke-dasharray','1 1');
+    path.after(trace);
+    const parcel = document.createElement('span');
+    parcel.className = 'flow-parcel';
+    parcel.setAttribute('aria-hidden','true');
+    parcel.innerHTML = icon(reply ? '<path d="M5 12l5 5L20 7" stroke-width="3"/>'
+      : '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M3 6l9 7 9-7"/>');
+    routeBoard.append(parcel);
+    return {path,trace,parcel,length:path.getTotalLength()};
+  });
+  paintLegs(1);
+}
+// Once both agents have replied and the audience is clarified, return the draft.
+function deliverDraft() {
+  const path = routeBoard.querySelector('.route-wire.on').cloneNode();
+  path.setAttribute('d','M355 146 H413 Q434 146 434 125 V67 Q434 46 413 46 H355');
+  path.classList.add('final-draft');
+  routeBoard.querySelector('.route-wire.on').classList.remove('on');
+  routeBoard.querySelector('svg').append(path);
+  const nodes = routeBoard.querySelectorAll('.route-stop');
+  nodes.forEach((node,k)=>node.classList.toggle('active',k===0));
+  makeLegs(true);
+}
+function paintLegs(t) {
+  const progress = t*t*(3-2*t);
+  for (const {path,trace,parcel,length} of legs) {
+    trace.setAttribute('stroke-dashoffset',1-progress);
+    parcel.style.opacity = Math.min(1,t*8,(1-t)*8);
+    if (t===1) continue;
+    const pt = path.getPointAtLength(length*progress);
+    parcel.style.left = pt.x/5+'%';
+    parcel.style.top = pt.y/3.4+'%';
+  }
+  const bump = t>.8 ? Math.sin(Math.PI*(t-.8)*5)*.035 : 0;
+  routeBoard.querySelectorAll('.route-stop.active').forEach(node=>{
+    node.style.transform = bump ? 'translate(-50%,-50%) scale('+(1+bump)+')' : '';
+  });
+}
+function cancelFlow() {
+  cancelAnimationFrame(frame);
+  previousTime = null;
+  elapsed = 0;
+  paintLegs(1);
+  setPlayback('idle');
+}
+function animateFlow(now) {
+  if (state!=='playing') return;
+  if (previousTime!==null) elapsed += Math.min(100,now-previousTime);
+  previousTime = now;
+  if (elapsed>=stepTime) {
+    if (step===journeys[job].length-1) {
+      setPlayback('ended');
+      return;
+    }
+    step++;
+    elapsed = 0;
+    renderJob();
+  }
+  if (!motionPref.matches) {
+    const returningDraft = job===2 && step===3 && elapsed>=1950;
+    if (returningDraft && !routeBoard.classList.contains('returning')) deliverDraft();
+    const phase = returningDraft ? elapsed-1950 : elapsed;
+    if (phase<1750) paintLegs(Math.min(1,phase/1550));
+  }
+  frame = requestAnimationFrame(animateFlow);
+}
+function pauseFlow() {
+  if (state!=='playing') return;
+  cancelAnimationFrame(frame);
+  previousTime=null;
+  setPlayback('paused');
+}
+function playFlow() {
+  if (state==='playing') return;
+  if (state!=='paused') {
+    if (state==='ended') step=0;
+    elapsed=0;
+    renderJob();
+  }
+  previousTime=null;
+  setPlayback('playing');
+  frame=requestAnimationFrame(animateFlow);
+}
+playback.onclick=()=>state==='playing'?pauseFlow():playFlow();
+$('dispatch').addEventListener('click',e=>{
+  if (e.target.closest('#workPics')) pauseFlow();
+  if (e.target.closest('#goStep,#backStep,.route-label')) cancelFlow();
+},true);
+motionPref.addEventListener('change',cancelFlow);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseFlow()});
+let firstView=true;
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver(([entry])=>{
+    inView=entry.intersectionRatio>=.55;
+    if (!inView) { pauseFlow();return; }
+    if (firstView && !motionPref.matches && !document.hidden) playFlow();
+    firstView=false;
+  },{threshold:[0,.55]}).observe(routeBoard);
+}
+
 const jobOrder = [2,0,1,3];
 function startJob(i) {
+  cancelFlow();
   job=i; step=0;
   setOptions('jobs',jobOrder.indexOf(i),k=>startJob(jobOrder[k]));
   $('taskTitle').textContent=[copy.secondOpinion,copy.independentResearch,copy.teamWriting,copy.continueADraft][i]+copy.demo;
@@ -1036,9 +1197,11 @@ function startJob(i) {
   ).join('');
   buildTeamMap(i);
   renderJob();
+  if (inView && !motionPref.matches) playFlow();
 }
 function renderJob(){
  showRoute();
+ prepareLegs();
  const seq=journeys[job],a=seq[step];
  $('stepN').textContent=`${step+1} / ${seq.length}`;
  [...$('workStory').children].forEach((el,k)=>el.setAttribute('aria-hidden',k!==step));

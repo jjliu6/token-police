@@ -318,7 +318,7 @@ body:has(#auditDialog[open]){overflow:hidden}
 @media(max-width:780px){.breakLine{display:grid;grid-template-columns:60px minmax(0,1fr);gap:12px;align-items:center}.buddy{width:60px;height:60px}.buddy svg{width:56px}.buddyActions{grid-column:2;gap:14px;flex-wrap:wrap}.asideWords h3{font-size:17px}.asideWords p{font-size:14px}.buddyActions button{font-size:13px}#stretch{min-width:auto;padding:8px 12px}}
 @media(max-width:480px){#auditDialog .auditInputs{grid-template-columns:1fr;gap:10px}#auditDialog #prompt{max-height:28dvh}#auditDialog .row small{display:none}#copyPrompt{width:100%}}
 
-@media(max-width:700px){#dispatch .showcase{display:flex;flex-direction:column-reverse;align-items:stretch}#workPics{max-width:375px;margin:auto}#reviews,#jobs{gap:7px}#reviews button,#jobs button{font-size:14px;padding:8px 12px}}
+@media(max-width:700px){#reviews,#jobs{gap:7px}#reviews button,#jobs button{font-size:14px;padding:8px 12px}}
 /* Keep longer French navigation and mobile actions within the viewport. */
 html:lang(fr) .links{gap:12px;font-size:13px}
 html:lang(fr) .cta .btn{padding-inline:15px;font-size:15px}
@@ -327,6 +327,73 @@ html:lang(fr) #quotaImage span:nth-child(3):after{top:87%}
 @media(max-width:1100px){html:lang(fr) #openNav{display:inline-flex}html:lang(fr) nav.links{display:none}html:lang(fr) .header-tools{margin-left:auto}html:lang(fr) nav.links.open{display:flex;position:absolute;top:100%;left:0;right:0;flex-wrap:wrap;padding:18px;background:var(--bg-elev);border-block:1px solid var(--line);box-shadow:var(--shadow);gap:16px}}
 @media(max-width:540px){html:lang(fr) .cta .btn{font-size:14px}html:lang(fr) .header-tools .lang{padding-inline:7px}.example .row button{max-width:100%;white-space:normal}#auditDialog label{display:flex;flex-direction:column;align-items:stretch}.buddyActions{flex-wrap:wrap}}
 @media(max-width:420px){html:lang(fr) #reviews{grid-template-columns:1fr}html:lang(fr) #reviews button{padding:8px 5px}}
+/* Orchestrate. Keep the HTML role cards anchored to the SVG endpoints. */
+#dispatch .showcase{gap:clamp(22px,3vw,40px)}
+.team-map{min-width:0;container-type:inline-size;margin:0}
+.route-board{
+  position:relative;height:clamp(290px,67cqw,360px);
+  border-radius:var(--radius);isolation:isolate;
+  background:radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--fg-muted) 15%,transparent) 1px, transparent 1.3px) center / 16px 16px;
+}
+.route-board>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.route-wire{fill:none;stroke:var(--fg-faint);stroke-width:1.6;opacity:.53;vector-effect:non-scaling-stroke;marker-end:url(#flowTip)}
+.route-wire.on{stroke:var(--accent);stroke-width:2.6;opacity:1;marker-end:url(#flowActive)}
+.route-stop,.route-label{position:absolute;transform:translate(-50%,-50%);text-align:center;line-height:1.22}
+.route-stop{
+  width:40%;height:21%;border:1px solid var(--line);border-radius:13px;
+  background:var(--bg-elev);box-shadow:0 3px 9px #1024320b;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  padding:4px;color:var(--fg);transition:border-color .2s,box-shadow .2s
+}
+.route-stop.active{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft),0 5px 14px #12765914}
+.route-stop strong{display:block;font-size:clamp(14px,3.2cqw,17px);letter-spacing:-.02em}
+.route-stop small{display:block;color:var(--fg-muted);font-size:clamp(12px,2.6cqw,14px);margin-top:3px;font-weight:500}
+.route-stop>div{text-align:left;max-width:69%}
+.route-stop>svg{width:clamp(28px,7.2cqw,38px);flex:none;padding:6px;border-radius:11px}
+.route-stop.chat svg{color:#087b5e;background:#d8f6ea}
+.route-stop.claude svg{color:#c3582f;background:#ffede4}
+.route-stop.gemini svg{color:#3464d9;background:#e7eeff}
+.route-stop.you svg{color:#7243bc;background:#f0eaff}
+.route-label{
+  font:inherit;color:var(--fg-muted);background:var(--bg);
+  font-size:clamp(11px,2.45cqw,13px);font-weight:600;line-height:1.25;
+  border-radius:12px;border:1px solid var(--line);white-space:nowrap;
+  padding:3px 8px 3px 4px;display:flex;align-items:center;gap:5px;cursor:pointer
+}
+.route-label b{border-radius:50%;color:var(--fg-muted);background:var(--bg-soft);display:grid;place-items:center;width:1.45em;height:1.45em;font-size:.94em}
+.route-label:hover,.route-label[aria-pressed=true]{color:var(--accent-strong);border-color:var(--accent);background:var(--accent-soft)}
+.route-label[aria-pressed=true] b{color:var(--bg-elev);background:var(--accent-strong)}
+.route-label:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#workPics{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px;margin:14px 0 0;max-width:none}
+#workPics button{display:inline-flex;align-items:center;justify-content:center;gap:5px;font-size:13px;font-weight:500;color:var(--fg-muted);line-height:1.3;min-height:29px}
+#workPics button:hover{color:var(--accent-strong)}
+#workPics svg{width:15px;flex:none}
+@container (max-width:429px){
+  .route-stop{gap:5px;border-radius:10px}
+  .route-stop>svg{padding:4px;border-radius:8px;width:24px}
+  .route-stop strong{font-size:13px}
+  .route-stop small{font-size:11.5px;line-height:1.12}
+  .route-label{gap:3px;padding:3px 5px 3px 3px}
+  #workPics{gap:2px 10px}
+  #workPics button{font-size:12px}
+}
+@container (max-width:340px){
+  .route-stop{display:block;align-content:center}
+  .route-stop>div{max-width:none;text-align:center}
+  .route-stop>svg{display:none}
+  .route-label{font-size:10.5px}
+}
+@media(max-width:880px){
+  #dispatch .showcase{display:flex;flex-direction:column;align-items:stretch}
+  .team-map{width:100%;max-width:530px;margin:auto}
+  #dispatch .example{max-width:580px;width:100%;margin:auto}
+}
+/* Size the example to its longest step so changing steps keeps controls still. */
+#workStory{display:grid}
+#workStory>div{grid-area:1/1;min-width:0}
+#workStory>div[aria-hidden=true]{visibility:hidden}
+#workStory h3{margin-top:12px}
+@media(pointer:coarse){.route-label:after{position:absolute;content:"";inset:-6px -3px}}
 </style>
 </head>
 <body>
@@ -458,9 +525,13 @@ html:lang(fr) #quotaImage span:nth-child(3):after{top:87%}
   <div class="wrap">
     <span class="eyebrow" data-i18n="dispatch.eyebrow">02 &nbsp;·&nbsp; Orchestrate</span>
     <h2 data-i18n="dispatch.h2">Put your AI team to work.</h2>
-    <p class="lead" data-i18n="dispatch.lead">ChatGPT suggests charging $49. Claude asks, “Did anyone say they’d pay?” Bring that question back before you book the venue.</p>
-    <div class="picks" id="jobs" role="group" aria-label="{{text:chooseJob}}"><button>{{text:cross}}</button><button>{{text:research}}</button><button>{{text:write}}</button><button>{{text:handoff}}</button></div>
-<div class="showcase"><div id="workPics" class="pair"></div>
+    <p class="lead" data-i18n="dispatch.lead">One AI drafts, another spots gaps. You bring the answers together and decide what to use.</p>
+    <div class="picks" id="jobs" role="group" aria-label="{{text:chooseJob}}"><button>{{text:write}}</button><button>{{text:cross}}</button><button>{{text:research}}</button><button>{{text:handoff}}</button></div>
+<div class="showcase">
+  <figure class="team-map">
+    <div class="route-board" id="teamFlow" role="group" aria-labelledby="taskTitle"></div>
+    <figcaption id="workPics"></figcaption>
+  </figure>
 <div class="example"><div class="row"><span class="micro" id="taskTitle"></span><small id="stepN"></small></div>
 <div id="workStory" aria-live="polite"></div><div class="row"><button class="textBtn" id="backStep">{{text:back}}</button><button class="btn btn-primary" id="goStep"></button></div>
 <small>{{text:demo}}</small></div></div>
@@ -855,16 +926,128 @@ const journeys=[
 [[copy.aLimitInterruptsYourDraft,copy.theAudienceAndPriceAre,copy.chatgptClaude,copy.checkThatTheDraftIncludes,copy.seeTheHandoff],
 [copy.pickUpWhereYouLeft,copy.reviewTheContextAndSend,copy.yourDraftInClaude,copy.useThePlanAboveTo,copy.replayExample]]
 ];
-function startJob(i){job=i;step=0;setOptions('jobs',i,startJob);$('taskTitle').textContent=[copy.secondOpinion,copy.independentResearch,copy.teamWriting,copy.continueADraft][i]+copy.demo;const pair=[['second',copy.askForAReview,'board',copy.trackOpenTasks],['ask',copy.askTheSameQuestion,'board',copy.compareInSeparateTabs],['writing',copy.briefTheLeadAgent,'board',copy.trackOpenTasks],['continue',copy.carryOverTheContext,'books',copy.chooseAPlaybook]][i];$('workPics').innerHTML=photo(pair[0],pair[1])+photo(pair[2],pair[3]);renderJob()}
+// The arrows show what people carry between chats. This demo sends no messages.
+const roles = {
+  chat: ['ChatGPT', '<path d="M7 4h10a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-6l-5 3v-3a4 4 0 0 1-3-4V8a4 4 0 0 1 4-4Z"/><path d="M8 9h8M8 13h5"/>'],
+  claude: ['Claude', '<path d="M12 2v20M2 12h20M7 3.34l10 17.32M3.34 7l17.32 10M3.34 17 20.66 7M7 20.66 17 3.34"/>'],
+  gemini: ['Gemini', '<path fill="currentColor" d="M12 2C13 8 16 11 22 12 16 13 13 16 12 22 11 16 8 13 2 12 8 11 11 8 12 2Z"/>'],
+  you: [copy.person, '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-6 8-6s8 2 8 6"/>']
+};
+const mapScreens = [
+  ['second',copy.askForAReview,'board',copy.trackOpenTasks],
+  ['ask',copy.askTheSameQuestion,'board',copy.compareInSeparateTabs],
+  ['writing',copy.briefTheLeadAgent,'board',copy.trackOpenTasks],
+  ['continue',copy.carryOverTheContext,'books',copy.chooseAPlaybook]
+];
+// One entry per conversation. Each numbered route is also a step control.
+// Coordinates use a 500 x 340 canvas. Nodes occupy 200 x 71 units.
+const flows = [
+  {
+    nodes: [['chat',copy.priceRole,250,51],['claude',copy.criticRole,385,208],['you',copy.decisionRole,115,208]],
+    routes: [
+      [copy.passPrice,385,119,[1], 'M350 51 H366 Q385 51 385 70 V167'],
+      [copy.returnReview,250,290,[2], 'M385 244 V271 Q385 290 366 290 H134 Q115 290 115 271 V249'],
+      [copy.revisePlan,115,119,[0], 'M115 172 V70 Q115 51 134 51 H145']
+    ]
+  },
+  {
+    nodes: [['you',copy.askRole,250,46],['claude',copy.depositRole,115,170],['gemini',copy.ticketRole,385,170],['you',copy.compareRole,250,294]],
+    routes: [
+      [copy.sameBrief,250,106,[1,2], 'M250 82 V106 H132 Q115 106 115 123 V129','M250 106 H368 Q385 106 385 123 V129'],
+      [copy.twoFindings,250,234,[3], 'M115 206 V217 Q115 234 132 234 H250 V253','M385 206 V217 Q385 234 368 234 H250']
+    ]
+  },
+  {
+    nodes: [['you',copy.briefRole,250,46],['chat',copy.leadRole,250,170],['claude',copy.writerRole,115,294],['gemini',copy.buyerRole,385,294]],
+    routes: [
+      [copy.briefEdge,250,108,[1], 'M250 82 V129'],
+      [copy.assignEdge,250,232,[2,3], 'M215 206 V213 Q215 232 196 232 H169 Q150 232 150 249 V253','M285 206 V213 Q285 232 304 232 H331 Q350 232 350 249 V253'],
+      [copy.reportEdge,69,213,[1], 'M69 258 V189 Q69 170 88 170 H145','M431 258 V189 Q431 170 412 170 H355'],
+      [copy.contextEdge,65,108,[1], 'M150 46 H84 Q65 46 65 65 V122 Q65 146 89 146 H145']
+    ]
+  },
+  {
+    nodes: [['chat',copy.limitRole,129,54],['you',copy.selectRole,371,170],['claude',copy.finishRole,129,286]],
+    routes: [
+      [copy.saveEdge,316,54,[1], 'M229 54 H353 Q371 54 371 72 V129'],
+      [copy.sendEdge,185,170,[2], 'M271 170 H147 Q129 170 129 188 V245']
+    ]
+  }
+];
+const icon = paths => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">'+paths+'</svg>';
+const photoIcon = icon('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.2"/><path d="m4 17 5-5 3 3 3-4 6 6"/>');
+function buildTeamMap(i) {
+  const {nodes,routes} = flows[i];
+  const board = $('teamFlow');
+  const position = (x,y) => 'left:'+(x/5)+'%;top:'+(y/3.4)+'%';
+  const tip = (id,color) => '<marker id="'+id+'" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L9 5L0 10Z" fill="'+color+'"/></marker>';
+  const wires = routes.map((route,k)=>route.slice(4).map(d=>
+    '<path class="route-wire" data-route="'+k+'" d="'+d+'"/>').join('')).join('');
+  board.innerHTML = '<svg viewBox="0 0 500 340" preserveAspectRatio="none" aria-hidden="true"><defs>'+
+    tip('flowTip','var(--fg-faint)')+tip('flowActive','var(--accent)')+'</defs>'+wires+'</svg>';
+  for (const [id,role,x,y] of nodes) {
+    const node = document.createElement('div');
+    node.className = 'route-stop '+id;
+    node.style.cssText = position(x,y);
+    node.innerHTML = icon(roles[id][1])+'<div><strong></strong><small></small></div>';
+    node.querySelector('strong').textContent = roles[id][0];
+    node.querySelector('small').textContent = role;
+    board.append(node);
+  }
+  routes.forEach(([label,x,y],k)=>{
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'route-label';
+    btn.style.cssText = position(x,y);
+    btn.innerHTML = '<b>'+(k+1)+'</b>';
+    btn.append(label);
+    btn.setAttribute('aria-controls','workStory');
+    btn.onclick = ()=>{step=k;renderJob()};
+    board.append(btn);
+  });
+  const pair = mapScreens[i];
+  $('workPics').replaceChildren();
+  for (const offset of [0,2]) {
+    const btn = document.createElement('button');
+    btn.className = 'textBtn';
+    btn.type = 'button';
+    btn.dataset.photo = pair[offset];
+    btn.innerHTML = photoIcon;
+    btn.append(pair[offset+1]);
+    btn.setAttribute('aria-label',copy.enlarge+pair[offset+1]);
+    btn.setAttribute('aria-haspopup','dialog');
+    $('workPics').append(btn);
+  }
+}
+function showRoute() {
+  const active = flows[job].routes[step][3];
+  const board = $('teamFlow');
+  board.querySelectorAll('.route-stop').forEach((node,k)=>node.classList.toggle('active',active.includes(k)));
+  board.querySelectorAll('.route-wire').forEach(path=>path.classList.toggle('on',Number(path.dataset.route)===step));
+  board.querySelectorAll('.route-label').forEach((btn,k)=>btn.setAttribute('aria-pressed',k===step));
+}
+const jobOrder = [2,0,1,3];
+function startJob(i) {
+  job=i; step=0;
+  setOptions('jobs',jobOrder.indexOf(i),k=>startJob(jobOrder[k]));
+  $('taskTitle').textContent=[copy.secondOpinion,copy.independentResearch,copy.teamWriting,copy.continueADraft][i]+copy.demo;
+  $('workStory').innerHTML=journeys[i].map(([title,body,from,quote])=>
+    '<div aria-hidden="true"><h3>'+title+'</h3><p>'+body+'</p><div class="note"><b>'+from+'</b><br>'+quote+'</div></div>'
+  ).join('');
+  buildTeamMap(i);
+  renderJob();
+}
 function renderJob(){
+ showRoute();
  const seq=journeys[job],a=seq[step];
  $('stepN').textContent=`${step+1} / ${seq.length}`;
- $('workStory').innerHTML=`<h3>${a[0]}</h3><p>${a[1]}</p><div class="note"><b>${a[2]}</b><br>${a[3]}</div>`;
+ [...$('workStory').children].forEach((el,k)=>el.setAttribute('aria-hidden',k!==step));
  $('backStep').disabled=step===0;$('goStep').textContent=a[4];
 }
 $('goStep').onclick=()=>{if(step<journeys[job].length-1){step++;renderJob()}else if(job<3){selectReview(job===0?2:1,job===2?3:0);$('analyze').scrollIntoView()}else{startJob(job)}};
 $('backStep').onclick=()=>{if(step>0){step--;renderJob()}};
-startJob(0);
+startJob(jobOrder[0]);
+document.querySelector('.hero a[href="#dispatch"]').addEventListener('click',()=>startJob(0));
 const habits=[
 [copy.keepReuse,copy.youAskedForIndependentAnswers,copy.claudeSuggestedDepositsGeminiSuggested,copy.saveThisAsAPlaybook,copy.tryItWhenChoosingA,'audit',copy.chooseAReview,'books',copy.saveAPlaybook],
 [copy.change,copy.youCheckedTheWordingBut,copy.youAskedTheSameAi,copy.addAnIndependentFactcheck,copy.askAnotherAgentToFind,'second',copy.getASecondOpinion,'audit',copy.reviewYourProcess],
